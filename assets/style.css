@@ -347,12 +347,18 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 .badge-gold { background: var(--gold-bg); color: var(--gold-ink); border: 1px solid var(--gold-border); }
+.badge-podium { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
 .badge-nom { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+.badge-mention { background: #f5f3ff; color: #5b21b6; border: 1px solid #ddd6fe; }
 .badge-share { background: var(--share-bg); color: var(--share-ink); border: 1px solid var(--share-border); }
 .badge-owned { background: var(--owned-bg); color: var(--owned-ink); border: 1px solid #93c5fd; }
 .badge-ver { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-weight: 600; }
 .badge-steam-link { background: #f0f9ff; color: #0369a1; border: 1px solid #7dd3fc; font-weight: 600; text-decoration: none; }
 .badge-steam-link:hover { background: #e0f2fe; text-decoration: none; }
+.badge-cn-locked { background: #eff6ff; color: #1d4ed8; border: 1px dashed #60a5fa; font-weight: 600; text-decoration: none; }
+.badge-cn-locked:hover { background: #dbeafe; text-decoration: none; }
+.badge-upcoming { background: #f5f3ff; color: #6d28d9; border: 1px solid #c4b5fd; font-weight: 600; text-decoration: none; }
+.badge-upcoming:hover { background: #ede9fe; text-decoration: none; }
 .badge-delisted { background: #fff1f2; color: #be123c; border: 1px solid #fda4af; font-weight: 600; text-decoration: none; }
 .badge-delisted:hover { background: #ffe4e6; text-decoration: none; }
 .badge-deck { background: #ecfccb; color: #3f6212; border: 1px solid #bef264; }
@@ -437,6 +443,39 @@ a:hover { text-decoration: underline; }
   gap: 5px;
   flex-wrap: wrap;
   margin-top: 4px;
+}
+.card-award-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: #f8fafc;
+  border-left: 3px solid #cbd5e1;
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+  line-height: 1.35;
+}
+.card-award-box.is-win {
+  background: #fffbeb;
+  border-left-color: #f59e0b;
+  color: #78350f;
+}
+.card-award-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+.card-award-more {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+.table-award-hl {
+  font-size: 0.77rem;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+  line-height: 1.35;
 }
 
 /* Data Tables */
@@ -529,6 +568,50 @@ a:hover { text-decoration: underline; }
 }
 .year-chip:hover { background: var(--accent); color: #fff; border-color: var(--accent); text-decoration: none; }
 
+.edition-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.edition-strip-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  margin-right: 4px;
+}
+.edition-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  font-size: 0.79rem;
+  font-weight: 550;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+.edition-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  text-decoration: none;
+}
+.edition-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 650;
+}
+
 .edition-banner {
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -557,7 +640,7 @@ a:hover { text-decoration: underline; }
 }
 .ballot-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
   gap: 14px;
 }
 .category-card {
@@ -567,21 +650,86 @@ a:hover { text-decoration: underline; }
   padding: 14px 16px;
   box-shadow: var(--shadow-sm);
 }
+.category-card.is-grand {
+  border-color: #fcd34d;
+  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.08);
+}
 .category-card h4 { margin: 0 0 10px; font-size: 0.96rem; font-weight: 650; border-bottom: 1px solid var(--surface-alt); padding-bottom: 7px; }
 .category-card h4 small { font-weight: 400; color: var(--ink-muted); margin-left: 6px; font-size: 0.78rem; }
-.nominee-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.nominee-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .nominee-item {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 10px;
   font-size: 0.88rem;
-  padding: 5px 7px;
+  padding: 6px 8px;
   border-radius: var(--radius-sm);
+  border: 1px solid transparent;
 }
+.nominee-item:hover { background: #f8fafc; }
 .nominee-item.is-winner {
   background: #fffbeb;
-  border: 1px solid #fde68a;
+  border-color: #fde68a;
+}
+.nominee-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+.nominee-thumb {
+  width: 50px;
+  height: 30px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: #1e293b;
+  flex-shrink: 0;
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.nominee-score {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.award-summary-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 14px;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+}
+.award-series-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: #fff;
+}
+.award-series-group:last-child { margin-bottom: 0; }
+.award-series-group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--surface-alt);
 }
 
 /* Store Summary Cards */

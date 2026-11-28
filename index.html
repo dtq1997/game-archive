@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f172a">
-  <meta name="description" content="电子游戏目录、24 个游戏奖项系列历届名单与跨平台个人收藏及商店版本查询。">
+  <meta name="description" content="电子游戏目录、25 个游戏奖项系列历届名单与跨平台个人收藏及 Steam 动态在售查询。">
   <title>游戏数据库 · 游戏目录、历届奖项与个人收藏</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261129-3">
-  <script type="module" src="./assets/app.js?v=20261129-3"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261129-4">
+  <script type="module" src="./assets/app.js?v=20261129-4"></script>
 </head>
 <body>
   <header class="topbar">
@@ -60,9 +60,11 @@
           <label><span>商店渠道</span>
             <select name="store" id="cat-store">
               <option value="">全部渠道 (不限上架商店)</option>
-              <option value="steam_any">Steam 已上架 (含合集收录与已下架)</option>
-              <option value="steam_live">Steam 当前在售</option>
-              <option value="steam_delisted">Steam 已下架</option>
+              <option value="steam_any">Steam 已上架 (全部状态)</option>
+              <option value="steam_live">Steam 当前在售 (含锁国区，立即可入)</option>
+              <option value="steam_cn">Steam 国区直接可买</option>
+              <option value="steam_upcoming">Steam 未发售 / 即将推出</option>
+              <option value="steam_delisted">Steam 已下架 / 停售</option>
               <option value="steam_comp">Steam 合集收录作品</option>
               <option value="no_steam">未上架 Steam</option>
             </select>
@@ -140,7 +142,7 @@
       <div class="hero-strip">
         <div>
           <h1>历届游戏奖项</h1>
-          <p class="hero-sub">整理 24 个国内外游戏奖项系列共 412 届完整名单（含获奖、提名入围与荣誉提及），直接关联各作的商店版本与个人收藏状态。</p>
+          <p class="hero-sub">整理 25 个国内外游戏奖项与创作赛事（含 Ludum Dare 历届竞赛、TGA、D.I.C.E.、GDCA、IGF、Getchu 等），直接关联各作的 Steam 动态在售状态与个人收藏版本。</p>
         </div>
         <div class="stat-pills" id="awards-hero-stats"></div>
       </div>
@@ -155,7 +157,7 @@
       <div id="awards-explorer" hidden>
         <form id="award-form" class="filter-panel" role="search">
           <div class="search-row">
-            <input id="aw-q" name="q" type="search" placeholder="搜索获奖或提名游戏、具体奖项名称、配音演员或制作人…" autocomplete="off">
+            <input id="aw-q" name="q" type="search" placeholder="搜索获奖或提名游戏、具体奖项名称、参赛原型名、配音演员或作者…" autocomplete="off">
             <div class="quick-toggles">
               <label class="chip-toggle"><input type="checkbox" name="mac" value="1"><span>支持 macOS (对应版本)</span></label>
             </div>
@@ -169,7 +171,7 @@
               <select name="series" id="aw-series"><option value="">全部奖项系列</option></select>
             </label>
             <label><span>颁奖届次</span>
-              <select name="year" id="aw-year"><option value="">全部届次</option></select>
+              <select name="edition" id="aw-edition"><option value="">全部届次</option></select>
             </label>
             <label><span>类别方向</span>
               <select name="domain" id="aw-domain"><option value="">全部类别方向</option></select>
@@ -180,7 +182,7 @@
             <label><span>获奖级别</span>
               <select name="result" id="aw-result">
                 <option value="">全部级别 (获奖、提名与荣誉提及)</option>
-                <option value="win_only">仅看获奖 / 大赏 / 入选</option>
+                <option value="win_only">仅看获奖 / 榜首 / 入选</option>
                 <option value="top3">前三名 / 金银铜赏</option>
                 <option value="finalist">提名 / 入围</option>
                 <option value="mention">荣誉提及 / 评审推荐 (Honorable Mention)</option>
@@ -189,9 +191,12 @@
             <label><span>商店渠道</span>
               <select name="store" id="aw-store">
                 <option value="">不限商店</option>
-                <option value="steam_any">Steam 已上架 (含合集与已下架)</option>
-                <option value="steam_live">Steam 当前在售</option>
-                <option value="steam_delisted">Steam 已下架</option>
+                <option value="steam_any">Steam 已上架 (全部状态)</option>
+                <option value="steam_live">Steam 当前在售 (含锁国区)</option>
+                <option value="steam_cn">Steam 国区直接可买</option>
+                <option value="steam_upcoming">Steam 未发售 / 即将推出</option>
+                <option value="steam_delisted">Steam 已下架 / 停售</option>
+                <option value="steam_comp">Steam 合集收录作品</option>
                 <option value="no_steam">未上架 Steam</option>
               </select>
             </label>
@@ -206,6 +211,7 @@
           </div>
         </form>
 
+        <div id="aw-edition-strip" class="edition-strip" hidden></div>
         <div id="aw-edition-banner" class="edition-banner" hidden></div>
         <div class="toolbar">
           <p id="aw-count" class="result-count"></p>
