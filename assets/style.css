@@ -350,8 +350,35 @@ a:hover { text-decoration: underline; }
 .badge-nom { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
 .badge-share { background: var(--share-bg); color: var(--share-ink); border: 1px solid var(--share-border); }
 .badge-owned { background: var(--owned-bg); color: var(--owned-ink); border: 1px solid #93c5fd; }
+.badge-ver { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-weight: 600; }
 .badge-deck { background: #ecfccb; color: #3f6212; border: 1px solid #bef264; }
 .badge-subtle { background: var(--surface-alt); color: var(--ink-secondary); border: 1px solid var(--border); }
+
+.version-mode-hint {
+  margin: 10px 0 0;
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 0.81rem;
+}
+
+.acq-stamp {
+  color: #1e40af;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.owned-kv-highlight {
+  font-weight: 550;
+  color: #0f172a;
+  background: #f8fafc;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  margin-top: 2px;
+}
 
 .card-body {
   padding: 12px 14px 14px;
