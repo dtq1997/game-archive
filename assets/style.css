@@ -351,6 +351,10 @@ a:hover { text-decoration: underline; }
 .badge-share { background: var(--share-bg); color: var(--share-ink); border: 1px solid var(--share-border); }
 .badge-owned { background: var(--owned-bg); color: var(--owned-ink); border: 1px solid #93c5fd; }
 .badge-ver { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-weight: 600; }
+.badge-steam-link { background: #f0f9ff; color: #0369a1; border: 1px solid #7dd3fc; font-weight: 600; text-decoration: none; }
+.badge-steam-link:hover { background: #e0f2fe; text-decoration: none; }
+.badge-delisted { background: #fff1f2; color: #be123c; border: 1px solid #fda4af; font-weight: 600; text-decoration: none; }
+.badge-delisted:hover { background: #ffe4e6; text-decoration: none; }
 .badge-deck { background: #ecfccb; color: #3f6212; border: 1px solid #bef264; }
 .badge-subtle { background: var(--surface-alt); color: var(--ink-secondary); border: 1px solid var(--border); }
 

@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f172a">
-  <meta name="description" content="电子游戏目录、24 个游戏奖项系列历届名单与跨平台个人收藏及家庭共享筛选。">
+  <meta name="description" content="电子游戏目录、24 个游戏奖项系列历届名单与跨平台个人收藏及商店版本查询。">
   <title>游戏数据库 · 游戏目录、历届奖项与个人收藏</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261129-2">
-  <script type="module" src="./assets/app.js?v=20261129-2"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261129-3">
+  <script type="module" src="./assets/app.js?v=20261129-3"></script>
 </head>
 <body>
   <header class="topbar">
@@ -35,52 +35,65 @@
       <div class="hero-strip">
         <div>
           <h1>游戏目录</h1>
-          <p class="hero-sub">汇总跨平台版本与中英日译名，整合历届奖项记录、个人收藏与家庭共享筛选。勾选个人收藏或共享条件时，系统与掌机筛选均严格匹配手里实际拥有的版本。</p>
+          <p class="hero-sub">汇总跨平台游戏版本、商店上架情况（含改名复刻与合集收录）、历届奖项记录与个人收藏，支持按具体商店和版本对称筛选「已拥有」或「未拥有」。</p>
         </div>
         <div class="stat-pills" id="catalog-hero-stats"></div>
       </div>
 
       <div class="scope-tabs" role="tablist" aria-label="目录范围">
-        <button type="button" class="scope-tab active" data-scope="mainstream">主流与常玩游戏</button>
-        <button type="button" class="scope-tab" data-scope="all">全部游戏 (含视觉小说库)</button>
+        <button type="button" class="scope-tab active" data-scope="mainstream">主流、获奖与已上架游戏</button>
+        <button type="button" class="scope-tab" data-scope="all">全部游戏 (含未上架视觉小说库)</button>
       </div>
 
       <form id="catalog-form" class="filter-panel" role="search">
         <div class="search-row">
-          <input id="cat-q" name="q" type="search" placeholder="搜索中文名、英文名、日文名、开发团队…" autocomplete="off">
+          <input id="cat-q" name="q" type="search" placeholder="搜索中文名、英文名、日文名、Steam 商店名或开发团队…" autocomplete="off">
           <div class="quick-toggles">
             <label class="chip-toggle"><input type="checkbox" name="shareable" value="1"><span>★ 可家庭共享 / 可出借</span></label>
-            <label class="chip-toggle"><input type="checkbox" name="owned" value="1"><span>个人收藏 (已拥有)</span></label>
+            <label class="chip-toggle"><input type="checkbox" name="owned" value="1"><span>个人已拥有</span></label>
             <label class="chip-toggle"><input type="checkbox" name="mac" value="1"><span>支持 macOS</span></label>
-            <label class="chip-toggle"><input type="checkbox" name="awarded" value="1"><span>获奖或提名</span></label>
+            <label class="chip-toggle"><input type="checkbox" name="awarded" value="1"><span>有奖项记录 (含提名/荣誉提及)</span></label>
           </div>
           <button type="reset" id="cat-reset" class="btn-ghost" hidden>重置筛选</button>
         </div>
         <div class="select-grid">
-          <label><span>个人收藏与共享</span>
-            <select name="ownership">
-              <option value="">全部游戏 (不限是否拥有)</option>
-              <option value="owned">个人收藏 (拥有可玩版本)</option>
-              <option value="share_any">★ 支持家庭共享或出借 (朋友可玩)</option>
+          <label><span>商店渠道</span>
+            <select name="store" id="cat-store">
+              <option value="">全部渠道 (不限上架商店)</option>
+              <option value="steam_any">Steam 已上架 (含合集收录与已下架)</option>
+              <option value="steam_live">Steam 当前在售</option>
+              <option value="steam_delisted">Steam 已下架</option>
+              <option value="steam_comp">Steam 合集收录作品</option>
+              <option value="no_steam">未上架 Steam</option>
+            </select>
+          </label>
+          <label><span>个人收藏状态</span>
+            <select name="ownership" id="cat-ownership">
+              <option value="">不限 (已拥有与未拥有)</option>
+              <option value="owned">已拥有 (持有对应渠道/系统版本)</option>
+              <option value="unowned">未拥有 (尚未持有对应渠道/系统版本)</option>
+              <option value="share_any">★ 支持家庭共享或出借</option>
               <option value="steam_family">Steam 家庭共享</option>
               <option value="switch_card">Switch 虚拟游戏卡可借</option>
               <option value="gog_drm_free">GOG 无 DRM 离线版</option>
               <option value="borrowed">家庭共享借入 (非本人购买)</option>
             </select>
           </label>
-          <label><span id="cat-plat-label">发行平台与掌机</span>
+          <label><span>奖项记录</span>
+            <select name="honor" id="cat-honor">
+              <option value="">不限奖项</option>
+              <option value="any_award">全部有奖记录 (获奖、提名与荣誉提及)</option>
+              <option value="winner">曾获大奖 / 入选名人堂</option>
+              <option value="finalist">曾获提名 / 入围 / 前三名</option>
+              <option value="mention">荣誉提及 / 评审推荐 (Honorable Mention)</option>
+              <option value="multi">多项获奖 (≥2 项)</option>
+            </select>
+          </label>
+          <label><span id="cat-plat-label">运行系统与掌机</span>
             <select name="platform" id="cat-platform"><option value="">全部平台</option></select>
           </label>
           <label><span>游戏类型</span>
             <select name="genre" id="cat-genre"><option value="">全部类型</option></select>
-          </label>
-          <label><span>奖项记录</span>
-            <select name="honor">
-              <option value="">不限奖项</option>
-              <option value="winner">曾获大奖 / 入选名人堂</option>
-              <option value="nominated">曾获提名或入围</option>
-              <option value="multi">多项获奖 (≥2 项)</option>
-            </select>
           </label>
           <label><span>发行年代</span>
             <select name="decade" id="cat-decade">
@@ -127,7 +140,7 @@
       <div class="hero-strip">
         <div>
           <h1>历届游戏奖项</h1>
-          <p class="hero-sub">分类整理 24 个国内外游戏奖项系列共 412 届名单，支持按单届榜单查看或按类别跨奖检索。</p>
+          <p class="hero-sub">整理 24 个国内外游戏奖项系列共 412 届完整名单（含获奖、提名入围与荣誉提及），直接关联各作的商店版本与个人收藏状态。</p>
         </div>
         <div class="stat-pills" id="awards-hero-stats"></div>
       </div>
@@ -144,9 +157,7 @@
           <div class="search-row">
             <input id="aw-q" name="q" type="search" placeholder="搜索获奖或提名游戏、具体奖项名称、配音演员或制作人…" autocomplete="off">
             <div class="quick-toggles">
-              <label class="chip-toggle"><input type="checkbox" name="owned" value="1"><span>仅看个人收藏</span></label>
-              <label class="chip-toggle"><input type="checkbox" name="shareable" value="1"><span>★ 仅看可家庭共享</span></label>
-              <label class="chip-toggle"><input type="checkbox" name="mac" value="1"><span>已拥有 macOS 版</span></label>
+              <label class="chip-toggle"><input type="checkbox" name="mac" value="1"><span>支持 macOS (对应版本)</span></label>
             </div>
             <button type="reset" id="aw-reset" class="btn-ghost" hidden>重置筛选</button>
           </div>
@@ -166,13 +177,30 @@
             <label><span>当届具体奖项</span>
               <select name="category" id="aw-category"><option value="">全部具体奖项</option></select>
             </label>
-            <label><span>获奖情况</span>
+            <label><span>获奖级别</span>
               <select name="result" id="aw-result">
-                <option value="">全部结果 (获奖与提名)</option>
+                <option value="">全部级别 (获奖、提名与荣誉提及)</option>
                 <option value="win_only">仅看获奖 / 大赏 / 入选</option>
                 <option value="top3">前三名 / 金银铜赏</option>
                 <option value="finalist">提名 / 入围</option>
-                <option value="mention">荣誉提及 / 评审推荐</option>
+                <option value="mention">荣誉提及 / 评审推荐 (Honorable Mention)</option>
+              </select>
+            </label>
+            <label><span>商店渠道</span>
+              <select name="store" id="aw-store">
+                <option value="">不限商店</option>
+                <option value="steam_any">Steam 已上架 (含合集与已下架)</option>
+                <option value="steam_live">Steam 当前在售</option>
+                <option value="steam_delisted">Steam 已下架</option>
+                <option value="no_steam">未上架 Steam</option>
+              </select>
+            </label>
+            <label><span>个人收藏状态</span>
+              <select name="own_state" id="aw-own-state">
+                <option value="">不限是否拥有</option>
+                <option value="owned">已拥有 (持有对应渠道版本)</option>
+                <option value="unowned">未拥有 (尚未持有对应版本)</option>
+                <option value="shareable">★ 可家庭共享 / 可出借</option>
               </select>
             </label>
           </div>
@@ -273,7 +301,7 @@
       <div class="hero-strip">
         <div>
           <h1>数据说明与收录范围</h1>
-          <p class="hero-sub">整理游戏目录、历届奖项名单与个人跨平台收藏，统一区分「游戏本身发行过的平台」和「手里实际拥有的具体版本」。</p>
+          <p class="hero-sub">统一整理游戏目录、商店版本（含改名复刻、合集收录与下架记录）、历届奖项与个人跨平台收藏。</p>
         </div>
       </div>
       <div id="about-content" class="about-grid"></div>
