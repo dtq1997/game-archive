@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、国港日美四区实时价格与折扣及跨平台个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261130-3">
-  <script type="module" src="./assets/app.js?v=20261130-3"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261130-4">
+  <script type="module" src="./assets/app.js?v=20261130-4"></script>
 </head>
 <body>
   <header class="topbar">
@@ -130,6 +130,20 @@
                       <option value="tag:accessibility">无障碍与视障友好</option>
                       <option value="tag:localization">优秀翻译与本地化</option>
                       <option value="tag:underrated_youth">遗珠发掘与少儿评审</option>
+                    </optgroup>
+                    <optgroup label="参评本底、官方选片与口碑脉络">
+                      <option value="pool:igf_snubbed">IGF 正式报名但零入围 (评委盲区)</option>
+                      <option value="pool:igf_multi">IGF 跨年多次参评打磨 (≥2 届)</option>
+                      <option value="pool:igf_entered">IGF 曾正式报名参评 (含入围与未入围)</option>
+                      <option value="pool:not_igf">从未报名参评 IGF (排除未获奖偏差)</option>
+                      <option value="pool:curated_zero_award">零正式奖项 · 获选片/代表作/同行背书</option>
+                      <option value="pool:showcase_any">入选任一官方独立选片展映 (9 大选片库)</option>
+                      <option value="pool:day_of_devs_megabooth">Day of the Devs / Indie MEGABOOTH 选片</option>
+                      <option value="pool:ludonarracon_wholesome">LudoNarraCon 叙事节 / Wholesome 选片</option>
+                      <option value="pool:cerebral_warp">脑洞解谜节 / Warp Door 先锋选片</option>
+                      <option value="pool:thinky_essential">Thinky 编辑部解谜门类代表作 (32 部)</option>
+                      <option value="pool:ifdb_alltime">intfiction.org 互动小说历史总票选 Top 50</option>
+                      <option value="pool:designer_lineage">同行点名灵感、机制解析与社区再创作</option>
                     </optgroup>
                   </select>
                 </div>
@@ -260,6 +274,7 @@
         <div class="seg-tabs" role="tablist" aria-label="奖项查看方式">
           <button type="button" class="seg-tab active" data-award-mode="overview">按奖项系列浏览</button>
           <button type="button" class="seg-tab" data-award-mode="explorer">跨奖项检索与单届名单</button>
+          <button type="button" class="seg-tab" data-award-mode="pools">参评本底与选片库</button>
         </div>
         <div id="awards-inline-stats" class="inline-stats"></div>
       </div>
@@ -332,6 +347,59 @@
         <div id="aw-edition-banner" class="edition-banner" hidden></div>
         <div id="aw-results"></div>
         <div id="aw-pagination" class="pagination"></div>
+      </div>
+
+      <div id="awards-pools" hidden>
+        <form id="pool-form" class="filter-panel" role="search">
+          <div class="control-bar">
+            <input id="pl-q" name="q" type="search" placeholder="搜索参评原型名、商业发行名、开发者、院校或选片备注…" autocomplete="off">
+            <div class="control-bar-right">
+              <span id="pl-count" class="result-count"></span>
+              <button type="reset" id="pl-reset" class="btn-ghost" hidden>重置</button>
+            </div>
+          </div>
+          <div class="select-grid select-grid-5">
+            <label><span>本底与选片来源</span>
+              <select name="pool" id="pl-pool"><option value="">全部本底与选片库</option></select>
+            </label>
+            <label><span>参评/票选年份</span>
+              <select name="year" id="pl-year"><option value="">全部年份</option></select>
+            </label>
+            <label><span>结果与关联状态</span>
+              <select name="outcome" id="pl-outcome">
+                <option value="">全部条目</option>
+                <option value="snubbed_linked">已上架/入库 · 未获该奖入围</option>
+                <option value="placed">已获正式奖项认可</option>
+                <option value="linked_any">已对齐游戏目录作品</option>
+                <option value="prototype_only">历史原型 / 未上架独立条目</option>
+              </select>
+            </label>
+            <label><span>Steam 与区域状态</span>
+              <select name="store" id="pl-store">
+                <option value="">全部渠道</option>
+                <option value="steam_sale">Steam 当前区打折中</option>
+                <option value="steam_cn">Steam 当前区在售</option>
+                <option value="steam_cn_locked">Steam 锁当前区 (他区在售)</option>
+                <option value="steam_live">Steam 任一区在售</option>
+                <option value="steam_upcoming">Steam 未发售</option>
+                <option value="steam_delisted">Steam 已下架</option>
+                <option value="no_steam">未上架 Steam</option>
+              </select>
+            </label>
+            <label><span>个人持有状态</span>
+              <select name="own_state" id="pl-own-state">
+                <option value="">不限是否拥有</option>
+                <option value="owned">已拥有</option>
+                <option value="unowned">未拥有</option>
+                <option value="shareable">★ 可家庭共享 / 可出借</option>
+              </select>
+            </label>
+          </div>
+        </form>
+        <div id="pl-year-strip" class="edition-strip" hidden></div>
+        <div id="pl-banner" class="edition-banner" hidden></div>
+        <div id="pl-results"></div>
+        <div id="pl-pagination" class="pagination"></div>
       </div>
     </section>
 

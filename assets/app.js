@@ -1,4 +1,4 @@
-import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261130-3";
+import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261130-4";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -58,7 +58,8 @@ const REL_LABELS = {
   expansion_of: ["所属本体", "扩展资料片"],
   dlc_of: ["所属本体", "DLC 内容"],
   soundtrack_of: ["对应游戏", "原声音轨"],
-  requires: ["依赖游戏", "关联内容"],
+  requires: ["依赖本体原作", "衍生社区战役 / 模组"],
+  inspired_by: ["借鉴前作灵感", "启发后续作品"],
 };
 
 const OFFER_KIND_LABELS = {
@@ -111,6 +112,20 @@ const SPEC_TAG_DEFS = [
 ];
 const SPEC_TAG_INDEX = Object.fromEntries(SPEC_TAG_DEFS.map(([k], i) => [k, i]));
 
+const POOL_MASK_BITS = {
+  igf_entered: 1,
+  igf_snubbed: 2,
+  igf_multi: 4,
+  showcase_any: 8,
+  day_of_devs_megabooth: 16,
+  ludonarracon_wholesome: 32,
+  cerebral_warp: 64,
+  thinky_essential: 128,
+  thinky_favorite: 256,
+  ifdb_alltime: 512,
+  designer_lineage: 1024 | 2048,
+};
+
 const FACET_CHIP_LABELS = {
   award: {
     any_award: "奖项: 任意有奖",
@@ -135,6 +150,18 @@ const FACET_CHIP_LABELS = {
     "dom:tech_engineering": "方向: 技术与系统",
     "dom:indie_impact": "方向: 独立与无障碍",
     "dom:goty_grand": "方向: 综合大奖",
+    "pool:igf_snubbed": "本底: IGF 报名但零入围",
+    "pool:igf_multi": "本底: IGF 跨年多次参评",
+    "pool:igf_entered": "本底: 曾报名参评 IGF",
+    "pool:not_igf": "本底: 从未报名 IGF",
+    "pool:curated_zero_award": "脉络: 零正式奖项但获选片/代表作/同行背书",
+    "pool:showcase_any": "选片: 官方独立选片展映",
+    "pool:day_of_devs_megabooth": "选片: Day of the Devs / MEGABOOTH",
+    "pool:ludonarracon_wholesome": "选片: LudoNarraCon / Wholesome",
+    "pool:cerebral_warp": "选片: 脑洞解谜节 / Warp Door",
+    "pool:thinky_essential": "代表作: Thinky 编辑部代表作",
+    "pool:ifdb_alltime": "票选: intfiction.org 历史 Top 50",
+    "pool:designer_lineage": "脉络: 同行灵感 / 机制解析 / 社区再创作",
     ...Object.fromEntries(SPEC_TAG_DEFS.map(([k, v]) => [`tag:${k}`, `荣誉: ${v}`])),
   },
   qual: {
@@ -181,6 +208,7 @@ const FACET_CHIP_LABELS = {
 let CATALOG = null;
 let LIVE = null;
 let AWARDS = null;
+let POOLS = null;
 let COLLECTION = null;
 let RELEASES = null;
 let VN_LOADED = false;
@@ -439,12 +467,12 @@ function hydrateWork(row, isVnSpecialist = false) {
       wins: 0, noms: 0, vers: [], ownVers: [], borrowedVers: [],
       deck: null, spct: null, scnt: null, mc: null, oc: null, vndb: vndb ?? null, vndb_v: null, thinky: 0,
       shard, st: null, stAll: [], awMask: 0, seriesIds: [], domCounts: null, maxDomOrgs: 0, hl: [],
-      specMask: 0, specHl: null,
+      specMask: 0, specHl: null, poolMask: 0, poolTags: [],
       tier: "specialist_vn",
       search: normSearch([title, subtitle, dev].filter(Boolean).join(" ")),
     };
   }
-  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, seriesIds, domCounts, specMask, specHl] = row;
+  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, seriesIds, domCounts, specMask, specHl, poolMask, poolTags] = row;
   const vList = vers ?? [];
   const ownVers = vList.filter(v => v[8] === "owned");
   const borrowedVers = vList.filter(v => v[8] === "borrowed_family");
@@ -456,6 +484,7 @@ function hydrateWork(row, isVnSpecialist = false) {
   const stNotes = stAll.map(s => s[3]).filter(Boolean);
   const hlList = hl ?? [];
   const specHlVals = specHl ? Object.values(specHl) : [];
+  const pTags = poolTags ?? [];
   const maxDomOrgs = domCounts ? Math.max(...domCounts) : 0;
   return {
     id, title, subtitle, year, cov, icon,
@@ -472,8 +501,10 @@ function hydrateWork(row, isVnSpecialist = false) {
     hl: hlList,
     specMask: specMask ?? 0,
     specHl: specHl ?? null,
+    poolMask: poolMask ?? 0,
+    poolTags: pTags,
     tier: "mainstream",
-    search: normSearch([title, subtitle, dev, ...stNotes, ...hlList, ...specHlVals, ...(genres ?? [])].filter(Boolean).join(" ")),
+    search: normSearch([title, subtitle, dev, ...stNotes, ...hlList, ...specHlVals, ...pTags, ...(genres ?? [])].filter(Boolean).join(" ")),
   };
 }
 
@@ -545,6 +576,17 @@ function matchesSingleWorkPreds(w, f) {
     } else if (f.dom.startsWith("tag:")) {
       const ti = SPEC_TAG_INDEX[f.dom.slice(4)];
       if (ti == null || ((w.specMask ?? 0) & (1 << ti)) === 0) return false;
+    } else if (f.dom.startsWith("pool:")) {
+      const pk = f.dom.slice(5);
+      const pm = w.poolMask ?? 0;
+      if (pk === "not_igf") {
+        if ((pm & 1) !== 0) return false;
+      } else if (pk === "curated_zero_award") {
+        if (w.noms > 0 || (pm & ~7) === 0) return false;
+      } else {
+        const reqBits = POOL_MASK_BITS[pk];
+        if (!reqBits || (pm & reqBits) === 0) return false;
+      }
     }
   }
 
@@ -1067,6 +1109,13 @@ async function ensureAwardsLoaded() {
   }
 }
 
+async function ensurePoolsLoaded() {
+  if (!POOLS) {
+    POOLS = await loadJson("./data/pools.json");
+    initPoolsUI();
+  }
+}
+
 async function ensureCollectionLoaded() {
   if (!COLLECTION) {
     COLLECTION = await loadJson("./data/collection.json");
@@ -1156,6 +1205,23 @@ function formatConsensusSummary(w, maxParts = 2) {
   return pairs.slice(0, maxParts).map(p => p.label).join(" · ");
 }
 
+function matchingPoolTagForDom(w, dom) {
+  const tags = w?.poolTags;
+  if (!tags?.length || !dom?.startsWith("pool:")) return null;
+  const pk = dom.slice(5);
+  if (pk.startsWith("igf_")) return tags.find(t => t.startsWith("IGF ")) || tags[0];
+  if (["showcase_any", "day_of_devs_megabooth", "ludonarracon_wholesome", "cerebral_warp"].includes(pk)) {
+    return tags.find(t => t.startsWith("官方选片：")) || tags[0];
+  }
+  if (pk === "thinky_essential") return tags.find(t => t.startsWith("Thinky ")) || tags[0];
+  if (pk === "ifdb_alltime") return tags.find(t => t.startsWith("intfiction.org ")) || tags[0];
+  if (pk === "designer_lineage") {
+    return tags.find(t => !t.startsWith("IGF ") && !t.startsWith("官方选片：") && !t.startsWith("Thinky ") && !t.startsWith("intfiction.org ")) || tags[0];
+  }
+  if (pk === "curated_zero_award") return tags[0];
+  return null;
+}
+
 function effectiveWorkAwardLines(w) {
   const base = w?.hl ?? [];
   const activeDom = ACTIVE_FACETS?.dom || "";
@@ -1165,6 +1231,14 @@ function effectiveWorkAwardLines(w) {
     if (specLine && specLine !== base[0]) {
       return [specLine, base[0]].filter(Boolean);
     }
+  } else if (activeDom.startsWith("pool:") && activeDom !== "pool:not_igf") {
+    const pLine = matchingPoolTagForDom(w, activeDom);
+    if (pLine && pLine !== base[0]) {
+      return [pLine, base[0] || w?.poolTags?.find(t => t !== pLine)].filter(Boolean);
+    }
+  }
+  if (!base.length && w?.poolTags?.length) {
+    return w.poolTags.slice(0, 2);
   }
   return base;
 }
@@ -1172,19 +1246,22 @@ function effectiveWorkAwardLines(w) {
 function renderCardAwardBox(w) {
   const lines = effectiveWorkAwardLines(w);
   if (!lines.length) return "";
-  const extraCnt = Math.max(0, w.noms - lines.length);
+  const extraCnt = w.noms > 0 ? Math.max(0, w.noms - (w.hl?.length ?? 0)) : 0;
   const consText = formatConsensusSummary(w, 1);
   const preTag = (w.awMask & 8) ? "发售前获选" : "";
-  const tailMeta = [consText, !consText && preTag ? preTag : "", extraCnt > 0 ? `另 ${extraCnt} 项` : ""].filter(Boolean).join(" · ");
+  const extraPoolHint = (w.noms > 0 && w.poolTags?.length && !lines.includes(w.poolTags[0])) ? w.poolTags[0] : "";
+  const tailMeta = [consText, !consText && preTag ? preTag : "", !consText && !preTag && extraPoolHint ? extraPoolHint : "", extraCnt > 0 ? `另 ${extraCnt} 项` : ""].filter(Boolean).join(" · ");
   const fullTip = [
     ...lines,
+    ...(w.poolTags ?? []).filter(t => !lines.includes(t)),
     formatConsensusSummary(w, 3),
     preTag ? "正式商业发售前已在节展/资助中获选" : "",
     extraCnt > 0 ? `另有 ${extraCnt} 项获奖或提名记录` : "",
   ].filter(Boolean).join(" / ");
   const firstIsWin = lines[0]?.endsWith("· 获奖") || lines[0]?.endsWith("· 入选") || lines[0]?.includes("第 1 名") || (lines[0] === w.hl?.[0] && w.wins > 0);
+  const firstIsPool = w.noms === 0 && w.poolTags?.includes(lines[0]);
   return `<div class="card-award-box${w.wins > 0 ? " is-win" : ""}" title="${esc(fullTip)}">
-    <div class="card-award-line">${firstIsWin ? "🏆 " : ""}${esc(lines[0])}</div>
+    <div class="card-award-line">${firstIsWin ? "🏆 " : firstIsPool ? "✦ " : ""}${esc(lines[0])}</div>
     ${lines[1]
       ? `<div class="card-award-line" style="font-weight:450;opacity:0.9">${esc(lines[1])}${tailMeta ? ` · ${esc(tailMeta)}` : ""}</div>`
       : tailMeta ? `<div class="card-award-more">${esc(tailMeta)}</div>` : ""}
@@ -1894,13 +1971,19 @@ function initAwardsUI() {
 }
 
 function renderAwardsView(params) {
+  const isPools = params.get("mode") === "pools" || Boolean(params.get("pool"));
   const hasQuery = ["series", "edition", "year", "domain", "sector", "q", "result", "store", "own_state", "mac"].some(k => params.get(k));
-  awardMode = params.get("mode") === "explorer" || hasQuery ? "explorer" : "overview";
+  awardMode = isPools ? "pools" : (params.get("mode") === "explorer" || hasQuery ? "explorer" : "overview");
   $$("[data-award-mode]").forEach(b => b.classList.toggle("active", b.dataset.awardMode === awardMode));
   $("#awards-overview").hidden = awardMode !== "overview";
   $("#awards-explorer").hidden = awardMode !== "explorer";
+  $("#awards-pools").hidden = awardMode !== "pools";
   lastListHash = location.hash || "#awards";
   if (awardMode === "overview") return;
+  if (awardMode === "pools") {
+    renderPoolsView(params);
+    return;
+  }
 
   const form = $("#award-form");
   const sector = params.get("sector") ?? "";
@@ -2212,6 +2295,234 @@ function syncAwardsFromForm(changedName) {
     if (changedName === "sector" && (k === "series" || k === "edition" || k === "category")) continue;
     if (changedName === "series" && (k === "edition" || k === "category")) continue;
     if (changedName === "edition" && k === "category") continue;
+    if (form.elements[k].value) next.set(k, form.elements[k].value);
+  }
+  const q = form.elements.q.value.trim();
+  if (q) next.set("q", q);
+  navigate("awards", next, true);
+}
+
+let POOL_SERIES_BY_ID = new Map();
+
+function initPoolsUI() {
+  if (!POOLS) return;
+  POOL_SERIES_BY_ID = new Map(POOLS.series.map((ps, idx) => [ps.id, { ...ps, idx }]));
+  const kindGroups = [
+    ["submission_pool", "竞赛完整报名本底池"],
+    ["curated_showcase", "官方评审独立选片节展"],
+    ["canonical_poll", "门类编辑代表作与跨届历史票选"],
+    ["designer_lineage", "同行灵感、机制实证与社区再创作"],
+  ];
+  $("#pl-pool").innerHTML = `<option value="">全部 ${POOLS.series.length} 个本底与选片库 (${fmtNum(POOLS.items.length)} 条)</option>` +
+    kindGroups.map(([gk, glbl]) => {
+      const grp = POOLS.series.filter(ps => ps.kind === gk);
+      if (!grp.length) return "";
+      return `<optgroup label="${esc(glbl)}">` +
+        grp.map(ps => `<option value="${esc(ps.id)}">${esc(ps.name)} (${fmtNum(ps.count)})</option>`).join("") +
+        `</optgroup>`;
+    }).join("");
+}
+
+function renderPoolsView(params) {
+  if (!POOLS) return;
+  const form = $("#pool-form");
+  const poolId = params.get("pool") ?? "";
+  const yrParam = params.get("year") ? Number(params.get("year")) : null;
+  const outcome = params.get("outcome") ?? "";
+  const store = params.get("store") ?? "";
+  const ownRaw = params.get("own_state") ?? "";
+  const q = params.get("q") ?? "";
+
+  form.elements.pool.value = POOL_SERIES_BY_ID.has(poolId) ? poolId : "";
+  const activePoolId = form.elements.pool.value;
+  const activePoolMeta = activePoolId ? POOL_SERIES_BY_ID.get(activePoolId) : null;
+  form.elements.outcome.value = outcome;
+  form.elements.store.value = store;
+  form.elements.own_state.value = ownRaw;
+  form.elements.q.value = q;
+
+  const availYears = [...new Set(
+    POOLS.items
+      .filter(it => !activePoolMeta || it[0] === activePoolMeta.idx)
+      .map(it => it[1])
+      .filter(Boolean)
+  )].sort((a, b) => b - a);
+  const yrSel = $("#pl-year");
+  yrSel.innerHTML = `<option value="">全部年份${availYears.length ? ` (${availYears.length})` : ""}</option>` +
+    availYears.map(y => `<option value="${y}">${y} 年</option>`).join("");
+  yrSel.value = (yrParam && availYears.includes(yrParam)) ? String(yrParam) : "";
+  const activeYr = yrSel.value ? Number(yrSel.value) : null;
+
+  const stripEl = $("#pl-year-strip");
+  if (activePoolMeta && availYears.length > 1) {
+    const makeYrHref = y => {
+      const p = new URLSearchParams(params);
+      p.set("mode", "pools");
+      p.set("pool", activePoolId);
+      p.delete("page");
+      if (y) p.set("year", String(y));
+      else p.delete("year");
+      return `#awards?${p.toString()}`;
+    };
+    stripEl.hidden = false;
+    stripEl.innerHTML = `<span class="edition-strip-label">届次</span>` +
+      `<a class="edition-pill${!activeYr ? " active" : ""}" href="${esc(makeYrHref(null))}">全部</a>` +
+      availYears.map(y => `<a class="edition-pill${y === activeYr ? " active" : ""}" href="${esc(makeYrHref(y))}">${y}</a>`).join("");
+  } else {
+    stripEl.hidden = true;
+  }
+
+  const bannerEl = $("#pl-banner");
+  if (activePoolMeta) {
+    bannerEl.hidden = false;
+    bannerEl.innerHTML = `<div>
+      <h2>${activeYr ? `${activeYr} · ` : ""}${esc(activePoolMeta.name)}</h2>
+      <p>${esc(activePoolMeta.organizer)} · ${esc(activePoolMeta.desc || "")}</p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-shrink:0">
+      <span class="badge badge-subtle">共 ${fmtNum(activePoolMeta.count)} 条 · 已关联作品 ${fmtNum(activePoolMeta.linked)} 款</span>
+      ${activePoolMeta.url ? `<a class="btn-ghost" style="display:inline-flex;align-items:center" href="${esc(activePoolMeta.url)}" target="_blank" rel="noopener noreferrer">官方来源 ↗</a>` : ""}
+    </div>`;
+  } else {
+    bannerEl.hidden = true;
+  }
+
+  const hasAnyFilter = Boolean(activePoolId || activeYr || outcome || store || ownRaw || q.trim());
+  $("#pl-reset").hidden = !hasAnyFilter;
+
+  // Overview grid when no specific pool or filter is active
+  if (!hasAnyFilter) {
+    $("#pl-count").innerHTML = `共 <strong>${POOLS.series.length}</strong> 个本底与选片库 · <strong>${fmtNum(POOLS.items.length)}</strong> 条记录`;
+    $("#pl-pagination").innerHTML = "";
+    const kindLabels = {
+      submission_pool: "竞赛完整报名本底池（区分未报名 · 报名未入围 · 跨年打磨）",
+      curated_showcase: "官方评审独立游戏选片节展（9 大选片库）",
+      canonical_poll: "专业编辑部代表作与社群跨届历史总票选",
+      designer_lineage: "同行点名设计灵感、机制实证与衍生社区战役",
+    };
+    const blocksHtml = Object.entries(kindLabels).map(([gk, gtitle]) => {
+      const list = POOLS.series.filter(ps => ps.kind === gk);
+      if (!list.length) return "";
+      const cards = list.map(ps => `<article class="series-card">
+        <div class="series-card-head">
+          <div>
+            <h3><a href="#awards?mode=pools&pool=${encodeURIComponent(ps.id)}">${esc(ps.name)}</a></h3>
+            <small>${esc(ps.organizer)}</small>
+          </div>
+          <div style="text-align:right">
+            <span class="badge badge-gold">${fmtNum(ps.count)} 条</span>
+            <span class="badge badge-subtle">关联 ${fmtNum(ps.linked)} 作</span>
+          </div>
+        </div>
+        <p class="series-desc">${esc(ps.desc || "")}</p>
+      </article>`).join("");
+      return `<section class="sector-block">
+        <div class="sector-heading"><h2>${esc(gtitle)}</h2><span style="font-size:0.82rem;color:#64748b">${list.length} 个来源</span></div>
+        <div class="sector-grid">${cards}</div>
+      </section>`;
+    }).join("");
+    $("#pl-results").innerHTML = blocksHtml;
+    return;
+  }
+
+  const needWorkCheck = Boolean(store || ownRaw);
+  const subParams = new URLSearchParams();
+  if (store) subParams.set("store", store);
+  if (ownRaw === "shareable") subParams.set("own", "share_any");
+  else if (ownRaw) subParams.set("own", ownRaw);
+  const { f: plRelFacets } = parseFacetsFromParams("works", subParams);
+  const tokens = normSearch(q).split(/\s+/).filter(Boolean);
+
+  const matches = POOLS.items.filter(it => {
+    const [pIdx, yr, trk, , title, creator, wid, note, , outCode] = it;
+    if (activePoolMeta && pIdx !== activePoolMeta.idx) return false;
+    if (activeYr && yr !== activeYr) return false;
+    const oc = outCode ?? (wid ? 1 : 0);
+    if (outcome === "snubbed_linked" && oc !== 1) return false;
+    if (outcome === "placed" && oc !== 2) return false;
+    if (outcome === "linked_any" && !wid) return false;
+    if (outcome === "prototype_only" && Boolean(wid)) return false;
+
+    const w = wid ? WORK_BY_ID.get(wid) : null;
+    if (needWorkCheck) {
+      if (store === "no_steam" && !w) {
+        if (ownRaw) return false;
+      } else if (!w || !matchWorkReleases(w, plRelFacets, activeRegion).ok) {
+        return false;
+      }
+    }
+    if (tokens.length) {
+      const hay = normSearch([title, creator, trk, note, w?.title, w?.subtitle].filter(Boolean).join(" "));
+      if (!tokens.every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
+
+  const linkedSet = new Set(matches.map(it => it[6]).filter(Boolean));
+  $("#pl-count").innerHTML = `<strong>${fmtNum(matches.length)}</strong> 条记录` +
+    (linkedSet.size ? `（已对齐目录作品 <strong>${fmtNum(linkedSet.size)}</strong> 款）` : "");
+
+  const pg = paginateList(matches, params.get("page"), 50);
+  const rowsHtml = pg.slice.map(it => {
+    const [pIdx, yr, trk, rk, title, creator, wid, note, url, outCode] = it;
+    const ps = POOLS.series[pIdx];
+    const w = wid ? WORK_BY_ID.get(wid) : null;
+    const verSum = w ? summarizeOwnedVersions(w.ownVers, 2) : null;
+    const stLink = w ? steamStoreLinkHtml(w, false, true) : "";
+    const oc = outCode ?? (wid ? 1 : 0);
+    const rankOrOutBadge = rk
+      ? `<span class="badge ${rk <= 10 ? "badge-gold" : "badge-nom"}">#${rk}</span>`
+      : oc === 2
+        ? `<span class="badge badge-gold">${ps.id === "igf-entrants" ? "已获 IGF 入围/奖" : "另有正式奖项"}</span>`
+        : wid
+          ? `<span class="badge badge-subtle">${ps.id === "igf-entrants" ? "报名未入围" : "入选名录"}</span>`
+          : `<span class="badge badge-subtle">历史原型条目</span>`;
+    return `<tr>
+      <td style="white-space:nowrap">
+        <a href="#awards?mode=pools&pool=${encodeURIComponent(ps.id)}${yr ? `&year=${yr}` : ""}"><strong>${esc(ps.short)}${yr ? ` ${yr}` : ""}</strong></a>
+        ${trk ? `<div style="font-size:0.75rem;color:#64748b">${esc(trk)}</div>` : ""}
+      </td>
+      <td>
+        ${wid ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w?.title || title)}</strong></a>` : `<strong>${esc(title)}</strong>`}
+        ${wid && w?.title && normSearch(w.title) !== normSearch(title) ? `<small style="color:#64748b;margin-left:4px">(参评名: ${esc(title)})</small>` : ""}
+        ${creator ? `<div style="font-size:0.76rem;color:#64748b">${esc(creator)}</div>` : ""}
+      </td>
+      <td>
+        ${rankOrOutBadge}
+        ${note ? `<div style="font-size:0.76rem;color:#475569;margin-top:3px">${esc(note)}</div>` : ""}
+      </td>
+      <td>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+          ${w?.ownVers.length ? shareBadgeFromVers(w.ownVers) : ""}
+          ${stLink || (!w ? `<span style="color:#94a3b8;font-size:0.79rem">历史原型 / 未上架</span>` : (!w.ownVers.length ? `<span style="color:#94a3b8;font-size:0.79rem">未上架 Steam</span>` : ""))}
+        </div>
+        ${w?.ownVers.length ? `<div style="font-size:0.75rem;color:#1e3a8a;margin-top:2px">已拥有: ${esc(verSum.text)}</div>` : ""}
+      </td>
+      <td>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">来源 ↗</a>` : "—"}</td>
+    </tr>`;
+  }).join("");
+
+  $("#pl-results").innerHTML = pg.slice.length
+    ? `<div class="data-table-wrap"><table class="data-table">
+        <thead><tr><th>来源与年份</th><th>作品与制作团队</th><th>状态、名次与备注</th><th>版本状态与${esc(REGION_META[activeRegion].name)}价格</th><th>链接</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table></div>`
+    : `<div class="empty-state">没有同时满足当前条件的本底或选片条目。</div>`;
+
+  renderPagination($("#pl-pagination"), pg.page, pg.totalPages, nextP => {
+    const next = new URLSearchParams(params);
+    next.set("mode", "pools");
+    next.set("page", String(nextP));
+    navigate("awards", next, false);
+  });
+}
+
+function syncPoolsFromForm(changedName) {
+  const form = $("#pool-form");
+  const next = new URLSearchParams();
+  next.set("mode", "pools");
+  for (const k of ["pool", "year", "outcome", "store", "own_state"]) {
+    if (changedName === "pool" && k === "year") continue;
     if (form.elements[k].value) next.set(k, form.elements[k].value);
   }
   const q = form.elements.q.value.trim();
@@ -2697,6 +3008,32 @@ async function renderWorkDetail(workId) {
     </section>`;
   }
 
+  // 3b. Layer-1.5 Submission Pools, Official Showcases, Canonical Polls & Peer Lineage Panel
+  let poolsHtml = "";
+  if (detail.pools?.length) {
+    const pItemsHtml = detail.pools.map(pRow => {
+      const [pid, pshort, pyr, ptrk, prk, diffTitle, pnote, purl] = pRow;
+      const poolLink = `#awards?mode=pools&pool=${encodeURIComponent(pid)}${pyr && pid === "igf-entrants" ? `&year=${pyr}` : ""}`;
+      const badgeCls = prk && prk <= 10 ? "badge-gold" : (pid === "thinky-essentials" || pid === "designer-lineage" || pid === "creative-ecosystem") ? "badge-thinky" : "badge-subtle";
+      return `<li class="nominee-item">
+        <div>
+          <a href="${esc(poolLink)}"><strong>${esc(pshort)}${pyr && pid !== "ifdb-top50" ? ` ${pyr}` : ""}</strong></a>
+          ${ptrk ? `<span class="badge ${badgeCls}" style="margin-left:6px">${esc(ptrk)}</span>` : ""}
+          ${diffTitle ? `<small style="color:#64748b;margin-left:6px">(原参评名: ${esc(diffTitle)})</small>` : ""}
+          ${pnote ? `<div style="font-size:0.8rem;color:#334155;margin-top:3px;line-height:1.45">${esc(pnote)}</div>` : ""}
+        </div>
+        <div style="text-align:right;flex-shrink:0">
+          ${prk ? `<span class="badge ${prk <= 10 ? "badge-gold" : "badge-nom"}">第 ${prk} 名</span>` : ""}
+          ${purl ? `<div style="margin-top:2px;font-size:0.73rem"><a href="${esc(purl)}" target="_blank" rel="noopener noreferrer">来源 ↗</a></div>` : ""}
+        </div>
+      </li>`;
+    }).join("");
+    poolsHtml = `<section class="panel-box">
+      <h2>参评本底、官方选片与口碑脉络 (${detail.pools.length} 项)</h2>
+      <ul class="nominee-list">${pItemsHtml}</ul>
+    </section>`;
+  }
+
   // 4. Editions & Related Works Panel
   let editionsHtml = "";
   if (detail.editions?.length > 1 || detail.rels?.length) {
@@ -2758,6 +3095,7 @@ async function renderWorkDetail(workId) {
       ${offersHtml}
       ${addonsHtml}
       ${awardsHtml}
+      ${poolsHtml}
       ${editionsHtml}
       ${extHtml}
     </div>
@@ -2808,6 +3146,9 @@ async function route(keepScroll = false) {
     await renderUnifiedBrowser(view, params);
   } else if (view === "awards") {
     await ensureAwardsLoaded();
+    if (params.get("mode") === "pools" || params.get("pool")) {
+      await ensurePoolsLoaded();
+    }
     renderAwardsView(params);
   } else if (view === "collection") {
     await ensureCollectionLoaded();
@@ -2928,7 +3269,9 @@ async function boot() {
 
     $$("[data-award-mode]").forEach(btn => btn.addEventListener("click", () => {
       const m = btn.dataset.awardMode;
-      navigate("awards", m === "explorer" ? new URLSearchParams("mode=explorer") : new URLSearchParams(), false);
+      const next = new URLSearchParams();
+      if (m === "explorer" || m === "pools") next.set("mode", m);
+      navigate("awards", next, false);
     }));
     const awForm = $("#award-form");
     awForm.elements.q.addEventListener("input", e => {
@@ -2941,6 +3284,19 @@ async function boot() {
     awForm.addEventListener("reset", e => {
       e.preventDefault();
       navigate("awards", new URLSearchParams("mode=explorer"), false);
+    });
+
+    const plForm = $("#pool-form");
+    plForm.elements.q.addEventListener("input", e => {
+      if (e.isComposing) return;
+      clearTimeout(qTimer);
+      qTimer = setTimeout(() => syncPoolsFromForm("q"), 160);
+    });
+    plForm.addEventListener("change", e => { if (e.target.name !== "q") syncPoolsFromForm(e.target.name); });
+    plForm.addEventListener("submit", e => e.preventDefault());
+    plForm.addEventListener("reset", e => {
+      e.preventDefault();
+      navigate("awards", new URLSearchParams("mode=pools"), false);
     });
 
     $$("[data-coll-mode]").forEach(btn => btn.addEventListener("click", () => {
