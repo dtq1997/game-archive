@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import ssl
@@ -440,6 +441,7 @@ def collect_steam_store(
     targets: TargetGraph,
     state: dict,
     state_path: Path | None = None,
+    out_path: Path | None = None,
     batch_size: int = 240,
     pace_sec: float = 0.46,
     force: bool = False,
@@ -454,14 +456,149 @@ def collect_steam_store(
     cls_code = {"missing": 0, "live": 1, "delisted": 2, "upcoming": 3}
     today_str = datetime.now(CST).strftime("%Y-%m-%d")
 
+    steam_ts = (state.get("steam_meta") or {}).get("updated_at")
+    if not steam_ts and out_path and out_path.is_file():
+        try:
+            steam_ts = (json.loads(out_path.read_text(encoding="utf-8")).get("providers") or {}).get("steam_store")
+        except Exception:
+            steam_ts = None
+
+    # Local IP-safe delta mode: when non-CI local run has <6h fresh steam_v3, only query newly added AppIDs!
+    if (
+        not force
+        and os.environ.get("GITHUB_ACTIONS") != "true"
+        and prev_steam
+        and len(prev_steam) >= 60000
+        and hours_since(steam_ts) < 6.0
+    ):
+        missing_aids = [a for a in appids if str(a) not in prev_steam]
+        print(
+            f"[steam_store] Reusing <6h steam_v3 state ({len(prev_steam)} items, updated {steam_ts}) "
+            f"+ fetching {len(missing_aids)} newly added AppIDs across CN/HK/JP/US...",
+            flush=True,
+        )
+        inc_reg: dict[str, dict[str, list]] = {rk: {} for _, _, _, rk, _, _ in STEAM_REGIONS}
+        if missing_aids:
+            client_delta = SteamKeepAliveClient()
+            for cc, lang, cur_code, rkey, whole_unit, with_meta in STEAM_REGIONS:
+                for b_idx in range(0, len(missing_aids), batch_size):
+                    chunk = missing_aids[b_idx:b_idx + batch_size]
+                    res = client_delta.fetch_batch(chunk, cc, lang, with_meta=with_meta)
+                    if res is not None:
+                        for aid in chunk:
+                            k = str(aid)
+                            it = res.get(aid)
+                            st_c = cls_code[_classify_region_item(it)]
+                            p_enc, _ = _encode_region_price(
+                                it, st_c, cur_code, rkey, k, price_lows, cs_top_deals, today_str, whole_unit=whole_unit
+                            )
+                            spct = scnt = deck_c = 0
+                            if with_meta and it:
+                                rev = (it.get("reviews") or {}).get("summary_filtered") or {}
+                                if rev.get("review_count"):
+                                    scnt = int(rev["review_count"])
+                                    spct = int(rev.get("percent_positive") or 0)
+                                dc = int((it.get("platforms") or {}).get("steam_deck_compat_category") or 0)
+                                deck_c = 2 if dc == 3 else (1 if dc == 2 else 0)
+                            inc_reg[rkey][k] = [st_c, p_enc, spct, scnt, deck_c] if with_meta else [st_c, p_enc]
+                    time.sleep(pace_sec)
+            client_delta.reset()
+
+        live_steam_inc: dict[str, list] = {}
+        sale_counts_inc = {"cn": 0, "hk": 0, "jp": 0, "us": 0}
+        cn_locked_inc = 0
+        for aid in appids:
+            k = str(aid)
+            if k in prev_steam:
+                row = list(prev_steam[k])
+            else:
+                cn_r = inc_reg["cn"].get(k) or [0, 0, 0, 0, 0]
+                hk_r = inc_reg["hk"].get(k) or [0, 0]
+                jp_r = inc_reg["jp"].get(k) or [0, 0]
+                us_r = inc_reg["us"].get(k) or [0, 0, 0, 0, 0]
+                cn_st, hk_st, jp_st, us_st = cn_r[0], hk_r[0], jp_r[0], us_r[0]
+                if cn_st == 0 and hk_st == 0 and jp_st == 0 and us_st == 0:
+                    base = targets.baseline_st_code.get(aid, 1)
+                    if base == 1:
+                        cn_st = hk_st = jp_st = us_st = 1
+                    elif base == 4:
+                        cn_st, hk_st, jp_st, us_st = 0, 1, 1, 1
+                    elif base == 3:
+                        cn_st = hk_st = jp_st = us_st = 3
+                    else:
+                        cn_st = hk_st = jp_st = us_st = 2
+                mask8 = cn_st | (hk_st << 2) | (jp_st << 4) | (us_st << 6)
+                spct, scnt, deck_code = cn_r[2], cn_r[3], cn_r[4]
+                if us_r[3] > scnt:
+                    spct, scnt = us_r[2], us_r[3]
+                if us_r[4] > deck_code:
+                    deck_code = us_r[4]
+                row = [mask8, spct, scnt, deck_code, cn_r[1], hk_r[1], jp_r[1], us_r[1]]
+                while len(row) > 1 and row[-1] == 0:
+                    row.pop()
+            live_steam_inc[k] = row
+            m8 = int(row[0]) if row else 0
+            if (m8 & 3) == 0 and (((m8 >> 2) & 3) == 1 or ((m8 >> 4) & 3) == 1 or ((m8 >> 6) & 3) == 1):
+                cn_locked_inc += 1
+            for idx_p, rk in ((4, "cn"), (5, "hk"), (6, "jp"), (7, "us")):
+                if len(row) > idx_p and isinstance(row[idx_p], list) and len(row[idx_p]) >= 3 and row[idx_p][2] > 0:
+                    sale_counts_inc[rk] += 1
+
+        meta_inc = {
+            "updated_at": steam_ts or now_iso(),
+            "checked": len(live_steam_inc),
+            "on_sale": sale_counts_inc,
+            "cn_locked": cn_locked_inc,
+        }
+        state["steam_v3"] = live_steam_inc
+        state["steam_meta"] = meta_inc
+        state.pop("reg_scan_v3", None)
+        state.pop("steam_v2", None)
+        state.pop("steam", None)
+        return live_steam_inc, meta_inc
+
     per_reg: dict[str, dict[str, list]] = {}
     failed_by_reg: dict[str, set[int]] = defaultdict(set)
 
     for cc, lang, cur_code, rkey, whole_unit, with_meta in STEAM_REGIONS:
         cached_block = reg_cache.get(rkey)
-        if not force and cached_block and hours_since(cached_block.get("ts")) < 1.5 and cached_block.get("data"):
-            print(f"[steam_store] Reusing <1.5h checkpoint for {cc} ({len(cached_block['data'])} items)", flush=True)
-            per_reg[rkey] = cached_block["data"]
+        if not force and cached_block and hours_since(cached_block.get("ts")) < 6.0 and cached_block.get("data"):
+            reg_data = cached_block["data"]
+            missing_aids = [a for a in appids if str(a) not in reg_data]
+            if not missing_aids:
+                print(f"[steam_store] Reusing <6h checkpoint for {cc} ({len(reg_data)} items, 0 new)", flush=True)
+                per_reg[rkey] = reg_data
+                continue
+            print(f"[steam_store] Reusing <6h checkpoint for {cc} ({len(reg_data)} items) + fetching {len(missing_aids)} newly added AppIDs...", flush=True)
+            client_inc = SteamKeepAliveClient()
+            for b_idx in range(0, len(missing_aids), batch_size):
+                chunk = missing_aids[b_idx:b_idx + batch_size]
+                res = client_inc.fetch_batch(chunk, cc, lang, with_meta=with_meta)
+                if res is None:
+                    failed_by_reg[rkey].update(chunk)
+                else:
+                    for aid in chunk:
+                        k = str(aid)
+                        it = res.get(aid)
+                        st_c = cls_code[_classify_region_item(it)]
+                        p_enc, _ = _encode_region_price(
+                            it, st_c, cur_code, rkey, k, price_lows, cs_top_deals, today_str, whole_unit=whole_unit
+                        )
+                        spct = scnt = deck_c = 0
+                        if with_meta and it:
+                            rev = (it.get("reviews") or {}).get("summary_filtered") or {}
+                            if rev.get("review_count"):
+                                scnt = int(rev["review_count"])
+                                spct = int(rev.get("percent_positive") or 0)
+                            dc = int((it.get("platforms") or {}).get("steam_deck_compat_category") or 0)
+                            deck_c = 2 if dc == 3 else (1 if dc == 2 else 0)
+                        reg_data[k] = [st_c, p_enc, spct, scnt, deck_c] if with_meta else [st_c, p_enc]
+                time.sleep(pace_sec)
+            client_inc.reset()
+            per_reg[rkey] = reg_data
+            if state_path is not None:
+                state_path.parent.mkdir(parents=True, exist_ok=True)
+                state_path.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
             continue
 
         client = SteamKeepAliveClient()
@@ -567,6 +704,8 @@ def collect_steam_store(
         "on_sale": sale_counts,
         "cn_locked": cn_locked_count,
     }
+    state["steam_meta"] = meta
+    state.pop("steam", None)
     return live_steam, meta
 
 
@@ -817,8 +956,8 @@ def build_live_overlay(data_dir: Path, out_path: Path, state_path: Path, force_a
     wd_critics, wd_meta = collect_wikidata_critics(targets, state, force=force_all)
     # 3. Run VNDB live ratings
     vn_map, vn_meta = collect_vndb_ratings(targets, state, force=force_all)
-    # 4. Run full 4-Region (CN, HK, JP, US) Steam batch storefront scan
-    live_steam, st_meta = collect_steam_store(targets, state, state_path=state_path, force=force_all)
+    # 4. Run full 4-Region (CN, HK, JP, US) Steam batch storefront scan (or <6h local delta refresh)
+    live_steam, st_meta = collect_steam_store(targets, state, state_path=state_path, out_path=out_path, force=force_all)
 
     # Merge work-level extensible dynamic metrics
     works_overlay: dict[str, dict] = defaultdict(dict)

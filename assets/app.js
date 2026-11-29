@@ -1,4 +1,4 @@
-import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261129-7";
+import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261130-1";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -90,6 +90,13 @@ const ADDON_KIND_BADGES = {
   dlc_minor: ["非实质性 DLC", "badge-subtle"],
 };
 
+const DOM_KEYS = [
+  "goty_grand", "design_innovation", "narrative_character", "visual_art",
+  "audio_performance", "tech_engineering", "indie_impact", "genre_platform",
+];
+const DOM_INDEX = Object.fromEntries(DOM_KEYS.map((k, i) => [k, i]));
+const DOM_SHORT_ZH = ["综合大奖", "设计", "叙事", "美术", "音乐", "技术", "新秀与人文", "类型单项"];
+
 const FACET_CHIP_LABELS = {
   award: {
     any_award: "奖项: 任意有奖",
@@ -97,7 +104,23 @@ const FACET_CHIP_LABELS = {
     finalist: "奖项: 提名/前三",
     mention: "奖项: 荣誉提及",
     multi: "奖项: 多项获奖",
+    prerelease: "奖项: 发售前获选",
     none: "奖项: 无奖项记录",
+  },
+  dom: {
+    "cons:any": "同项长处获 ≥2 家认可",
+    "cons:design_innovation": "设计长处获 ≥2 家认可",
+    "cons:narrative_character": "叙事长处获 ≥2 家认可",
+    "cons:visual_art": "美术长处获 ≥2 家认可",
+    "cons:audio_performance": "音乐长处获 ≥2 家认可",
+    "cons:goty_grand": "综合大奖获 ≥2 家认可",
+    "dom:design_innovation": "方向: 设计与创新",
+    "dom:narrative_character": "方向: 叙事与角色",
+    "dom:visual_art": "方向: 美术与画面",
+    "dom:audio_performance": "方向: 音乐与演出",
+    "dom:tech_engineering": "方向: 技术与系统",
+    "dom:indie_impact": "方向: 独立与无障碍",
+    "dom:goty_grand": "方向: 综合大奖",
   },
   qual: {
     thinky: "Thinky 精选解谜",
@@ -393,12 +416,12 @@ function hydrateWork(row, isVnSpecialist = false) {
       genres: ["视觉小说"], plats: plats ?? [], dev,
       wins: 0, noms: 0, vers: [], ownVers: [], borrowedVers: [],
       deck: null, spct: null, scnt: null, mc: null, oc: null, vndb: vndb ?? null, vndb_v: null, thinky: 0,
-      shard, st: null, stAll: [], awMask: 0, seriesIds: [], hl: [],
+      shard, st: null, stAll: [], awMask: 0, seriesIds: [], domCounts: null, maxDomOrgs: 0, hl: [],
       tier: "specialist_vn",
       search: normSearch([title, subtitle, dev].filter(Boolean).join(" ")),
     };
   }
-  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, seriesIds] = row;
+  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, seriesIds, domCounts] = row;
   const vList = vers ?? [];
   const ownVers = vList.filter(v => v[8] === "owned");
   const borrowedVers = vList.filter(v => v[8] === "borrowed_family");
@@ -406,9 +429,10 @@ function hydrateWork(row, isVnSpecialist = false) {
   // Normalize all Steam offers of this Work: [0:aid, 1:stCode, 2:viaRole, 3:noteLabel, 4:stSys, 5:prodCode, 6:isOwned]
   const stAll = stAllRaw?.length
     ? stAllRaw
-    : (st ? [[st[0], st[1], st[2], st[3], st[4], st[5] ?? 0, ownsSteamAny ? 1 : 0]] : []);
+    : (st ? [[st[0], st[1], st[2], st[3], st[4], st[5] ?? 0, st[6] ?? (ownsSteamAny ? 1 : 0)]] : []);
   const stNotes = stAll.map(s => s[3]).filter(Boolean);
   const hlList = hl ?? [];
+  const maxDomOrgs = domCounts ? Math.max(...domCounts) : 0;
   return {
     id, title, subtitle, year, cov, icon,
     genres: genres ?? [], plats: plats ?? [], dev,
@@ -419,6 +443,8 @@ function hydrateWork(row, isVnSpecialist = false) {
     shard, st: st ?? null, stAll,
     awMask: awMask ?? 0,
     seriesIds: seriesIds ?? [],
+    domCounts: domCounts ?? null,
+    maxDomOrgs,
     hl: hlList,
     tier: "mainstream",
     search: normSearch([title, subtitle, dev, ...stNotes, ...hlList, ...(genres ?? [])].filter(Boolean).join(" ")),
@@ -476,9 +502,21 @@ function matchesSingleWorkPreds(w, f) {
   if (f.award === "finalist" && (w.awMask & 2) === 0) return false;
   if (f.award === "mention" && (w.awMask & 4) === 0) return false;
   if (f.award === "multi" && w.wins < 2) return false;
+  if (f.award === "prerelease" && (w.awMask & 8) === 0) return false;
   if (f.award === "none" && w.noms > 0) return false;
 
   if (f.series && !w.seriesIds.includes(f.series)) return false;
+  if (f.dom) {
+    if (f.dom === "cons:any") {
+      if ((w.maxDomOrgs ?? 0) < 2) return false;
+    } else if (f.dom.startsWith("cons:")) {
+      const di = DOM_INDEX[f.dom.slice(5)];
+      if (di == null || (w.domCounts?.[di] ?? 0) < 2) return false;
+    } else if (f.dom.startsWith("dom:")) {
+      const di = DOM_INDEX[f.dom.slice(4)];
+      if (di == null || (w.domCounts?.[di] ?? 0) < 1) return false;
+    }
+  }
 
   for (const q of f.quals) {
     if (q === "thinky" && !w.thinky) return false;
@@ -710,6 +748,7 @@ function parseFacetsFromParams(viewName, params) {
     rkind: params.get("rkind") ?? "",
     award: params.get("award") ?? "",
     series: params.get("series") ?? "",
+    dom: params.get("dom") ?? "",
     quals: new Set((params.get("qual") || "").split(",").map(s => s.trim()).filter(Boolean)),
     genre: params.get("genre") ?? "",
     year: params.get("year") || (params.get("decade") ? `decade:${params.get("decade")}` : ""),
@@ -775,6 +814,7 @@ function facetsToParams(f, mode) {
   if (mode === "releases" && f.rkind) p.set("rkind", f.rkind);
   if (f.award) p.set("award", f.award);
   if (f.series) p.set("series", f.series);
+  if (f.dom) p.set("dom", f.dom);
   if (f.quals.size) p.set("qual", [...f.quals].join(","));
   if (f.genre) p.set("genre", f.genre);
   if (f.year) p.set("year", f.year);
@@ -1047,15 +1087,35 @@ function resultBadgeClass(res, place) {
   return "badge-nom";
 }
 
+function formatConsensusSummary(w, maxParts = 2) {
+  if (!w?.domCounts) return "";
+  const pairs = [];
+  // Prefer specific craft strengths (1..6) before overall GOTY (0) so e.g. "叙事获 2 家认可" stands out clearly
+  for (const idx of [1, 2, 3, 4, 5, 6, 0]) {
+    const cnt = w.domCounts[idx] ?? 0;
+    if (cnt >= 2) pairs.push({ idx, cnt, label: `${DOM_SHORT_ZH[idx]}获 ${cnt} 家认可` });
+  }
+  pairs.sort((a, b) => b.cnt - a.cnt);
+  return pairs.slice(0, maxParts).map(p => p.label).join(" · ");
+}
+
 function renderCardAwardBox(w) {
   if (!w?.hl?.length) return "";
   const extraCnt = Math.max(0, w.noms - w.hl.length);
-  const fullTip = [...w.hl, extraCnt > 0 ? `另有 ${extraCnt} 项获奖或提名记录` : ""].filter(Boolean).join(" / ");
+  const consText = formatConsensusSummary(w, 1);
+  const preTag = (w.awMask & 8) ? "发售前获选" : "";
+  const tailMeta = [consText, !consText && preTag ? preTag : "", extraCnt > 0 ? `另 ${extraCnt} 项` : ""].filter(Boolean).join(" · ");
+  const fullTip = [
+    ...w.hl,
+    formatConsensusSummary(w, 3),
+    preTag ? "正式商业发售前已在节展/资助中获选" : "",
+    extraCnt > 0 ? `另有 ${extraCnt} 项获奖或提名记录` : "",
+  ].filter(Boolean).join(" / ");
   return `<div class="card-award-box${w.wins > 0 ? " is-win" : ""}" title="${esc(fullTip)}">
     <div class="card-award-line">${w.wins > 0 ? "🏆 " : ""}${esc(w.hl[0])}</div>
     ${w.hl[1]
-      ? `<div class="card-award-line" style="font-weight:450;opacity:0.9">${esc(w.hl[1])}${extraCnt > 0 ? ` · 另 ${extraCnt} 项` : ""}</div>`
-      : extraCnt > 0 ? `<div class="card-award-more">另有 ${extraCnt} 项记录</div>` : ""}
+      ? `<div class="card-award-line" style="font-weight:450;opacity:0.9">${esc(w.hl[1])}${tailMeta ? ` · ${esc(tailMeta)}` : ""}</div>`
+      : tailMeta ? `<div class="card-award-more">${esc(tailMeta)}</div>` : ""}
   </div>`;
 }
 
@@ -1321,6 +1381,17 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
       (w.scnt ?? 0) >= 50 ? (w.spct ?? -1) : -1,
     );
     copy.sort((a, b) => scoreOf(b) - scoreOf(a) || b.wins - a.wins || (b.scnt ?? 0) - (a.scnt ?? 0));
+  } else if (mode === "consensus") {
+    const consScore = w => {
+      const craftMax = w.domCounts ? Math.max(...[1, 2, 3, 4, 5, 6].map(i => w.domCounts[i] ?? 0)) : 0;
+      const multiCnt = w.domCounts ? w.domCounts.filter(c => c >= 2).length : 0;
+      return [craftMax >= 2 ? 1 : (w.maxDomOrgs >= 2 ? 0 : -1), Math.max(craftMax, w.maxDomOrgs ?? 0), multiCnt, w.seriesIds.length, w.wins * 5 + w.noms];
+    };
+    copy.sort((a, b) => {
+      const sa = consScore(a), sb = consScore(b);
+      for (let i = 0; i < sa.length; i++) if (sb[i] !== sa[i]) return sb[i] - sa[i];
+      return a.title.localeCompare(b.title, "zh-CN");
+    });
   } else if (mode === "title") {
     copy.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
   } else {
@@ -1370,6 +1441,19 @@ function sortReleases(list, mode) {
     copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (b.year ?? 0) - (a.year ?? 0) || a.name.localeCompare(b.name, "zh-CN"));
   } else if (mode === "oldest") {
     copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (a.year ?? 0) - (b.year ?? 0) || a.name.localeCompare(b.name, "zh-CN"));
+  } else if (mode === "consensus") {
+    const consRelScore = r => {
+      const w = r.primaryWork;
+      if (!w) return [-1, 0, 0, 0, 0];
+      const craftMax = w.domCounts ? Math.max(...[1, 2, 3, 4, 5, 6].map(i => w.domCounts[i] ?? 0)) : 0;
+      const multiCnt = w.domCounts ? w.domCounts.filter(c => c >= 2).length : 0;
+      return [craftMax >= 2 ? 1 : (w.maxDomOrgs >= 2 ? 0 : -1), Math.max(craftMax, w.maxDomOrgs ?? 0), multiCnt, w.seriesIds.length, w.wins * 5 + w.noms];
+    };
+    copy.sort((a, b) => {
+      const sa = consRelScore(a), sb = consRelScore(b);
+      for (let i = 0; i < sa.length; i++) if (sb[i] !== sa[i]) return sb[i] - sa[i];
+      return a.name.localeCompare(b.name, "zh-CN");
+    });
   } else if (mode === "title") {
     copy.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   } else {
@@ -1414,9 +1498,10 @@ function updateRegionUI() {
 }
 
 function initCatalogFilters() {
-  SERIES_SHORT_MAP = new Map((CATALOG.award_series_list ?? []).map(sr => [sr.id, sr]));
-  $("#f-award-series").innerHTML = `<option value="">全部 30 个奖项系列</option>` +
-    (CATALOG.award_series_list ?? []).map(sr => `<option value="${esc(sr.id)}">${esc(sr.name)}</option>`).join("");
+  const srList = CATALOG.award_series_list ?? [];
+  SERIES_SHORT_MAP = new Map(srList.map(sr => [sr.id, sr]));
+  $("#f-award-series").innerHTML = `<option value="">全部 ${srList.length} 个奖项系列</option>` +
+    srList.map(sr => `<option value="${esc(sr.id)}">${esc(sr.name)}</option>`).join("");
 
   const platCounts = new Map();
   const genreCounts = new Map();
@@ -1472,6 +1557,7 @@ function syncFacetControlsUI(f, mode) {
   }
   $$("#f-qual-pills .fpill").forEach(b => b.classList.toggle("active", f.quals.has(b.dataset.qual)));
   $("#f-award-series").value = f.series;
+  $("#f-domain").value = f.dom;
   $("#f-genre").value = f.genre;
   $("#f-year").value = f.year;
   $("#f-system").value = f.system;
@@ -1482,6 +1568,9 @@ function syncFacetControlsUI(f, mode) {
   if (f.series) {
     const srName = SERIES_SHORT_MAP.get(f.series)?.short || f.series;
     chips.push({ label: `奖项系列: ${srName}`, clear: () => { f.series = ""; } });
+  }
+  if (f.dom) {
+    chips.push({ label: FACET_CHIP_LABELS.dom[f.dom] || f.dom, clear: () => { f.dom = ""; } });
   }
   for (const qv of f.quals) {
     chips.push({ label: FACET_CHIP_LABELS.qual[qv] || qv, clear: () => { f.quals.delete(qv); } });
@@ -1587,7 +1676,7 @@ async function renderUnifiedBrowser(viewName, params) {
       if (f.system && f.system !== "__deck" && !rel.systems.includes(f.system)) return false;
 
       // 5. Pullback of Work predicates along π(rel): matches if ANY linked Work satisfies Work predicates!
-      const hasWorkFilter = Boolean(f.award || f.series || f.quals.size || f.genre);
+      const hasWorkFilter = Boolean(f.award || f.series || f.dom || f.quals.size || f.genre);
       if (hasWorkFilter) {
         if (!rel.allWorks.length || !rel.allWorks.some(w => matchesSingleWorkPreds(w, { ...f, year: "" }))) return false;
       }
@@ -2501,6 +2590,7 @@ async function renderWorkDetail(workId) {
       </div>`;
     }).join("");
 
+    const consSummary = formatConsensusSummary(summary, 3);
     awardsHtml = `<section class="panel-box">
       <h2>作品获奖与提名记录 (${rawRecs.length} 项)</h2>
       <div class="award-summary-bar">
@@ -2508,6 +2598,8 @@ async function renderWorkDetail(workId) {
         ${winCnt > 0 ? `<span class="badge badge-gold">🏆 获奖 / 榜首 ×${winCnt}</span>` : ""}
         ${nomCnt > 0 ? `<span class="badge badge-nom">提名 / 入围 ×${nomCnt}</span>` : ""}
         ${mentionCnt > 0 ? `<span class="badge badge-mention">荣誉提及 / 推荐 ×${mentionCnt}</span>` : ""}
+        ${consSummary ? `<span class="badge badge-thinky" title="不同奖项主办方在同一专业长处方向上独立给出认可">${esc(consSummary)}</span>` : ""}
+        ${(summary.awMask & 8) ? `<span class="badge badge-subtle" title="正式商业发售前已在独立节展、试玩展或原型资助中获选">发售前获选</span>` : ""}
       </div>
       ${groupsHtml}
     </section>`;
@@ -2702,6 +2794,7 @@ async function boot() {
     });
 
     $("#f-award-series").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.series = e.target.value; pushFacetState(); } });
+    $("#f-domain").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.dom = e.target.value; pushFacetState(); } });
     $("#f-genre").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.genre = e.target.value; pushFacetState(); } });
     $("#f-year").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.year = e.target.value; pushFacetState(); } });
     $("#f-system").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.system = e.target.value; pushFacetState(); } });

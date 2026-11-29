@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f172a">
-  <meta name="description" content="游戏作品与商店版本双层数据库：30 个游戏奖项系列历届名单、国港日美四区实时价格与折扣及跨平台个人收藏。">
+  <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、国港日美四区实时价格与折扣及跨平台个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261129-7">
-  <script type="module" src="./assets/app.js?v=20261129-7"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261130-1">
+  <script type="module" src="./assets/app.js?v=20261130-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -51,6 +51,7 @@
             <span id="cat-count" class="result-count">正在载入…</span>
             <select id="cat-sort" aria-label="排序方式">
               <option value="prestige">默认排序 (奖项与口碑优先)</option>
+              <option value="consensus">跨机构同项长处共识优先</option>
               <option value="disc_desc">当前区折扣：从大到小</option>
               <option value="price_asc">当前区价格：从低到高</option>
               <option value="price_desc">当前区价格：从高到低</option>
@@ -102,6 +103,7 @@
                   <button type="button" data-val="finalist" class="fpill">提名 / 前三</button>
                   <button type="button" data-val="mention" class="fpill">荣誉提及</button>
                   <button type="button" data-val="multi" class="fpill">多项获奖 (≥2)</button>
+                  <button type="button" data-val="prerelease" class="fpill" title="在正式商业发售年份之前已在独立节展、试玩展或原型资助中获选">发售前获选</button>
                   <button type="button" data-val="none" class="fpill">无奖项记录</button>
                 </div>
               </div>
@@ -109,7 +111,27 @@
               <div class="facet-row">
                 <span class="facet-label">指定奖项</span>
                 <div class="facet-inline-selects">
-                  <select id="f-award-series" aria-label="指定奖项系列"><option value="">全部 30 个奖项系列</option></select>
+                  <select id="f-award-series" aria-label="指定奖项系列"><option value="">全部奖项系列</option></select>
+                  <select id="f-domain" aria-label="长处共识与奖项方向">
+                    <option value="">全部长处方向</option>
+                    <optgroup label="跨机构同项长处共识 (≥2 家认可)">
+                      <option value="cons:any">任意同项长处获 ≥2 家认可</option>
+                      <option value="cons:design_innovation">设计与创新获 ≥2 家认可</option>
+                      <option value="cons:narrative_character">叙事与剧本获 ≥2 家认可</option>
+                      <option value="cons:visual_art">美术与画面获 ≥2 家认可</option>
+                      <option value="cons:audio_performance">音乐与音效获 ≥2 家认可</option>
+                      <option value="cons:goty_grand">综合大奖获 ≥2 家认可</option>
+                    </optgroup>
+                    <optgroup label="按单项长处筛选 (≥1 家认可)">
+                      <option value="dom:design_innovation">游戏设计与玩法创新</option>
+                      <option value="dom:narrative_character">剧情、剧本与角色</option>
+                      <option value="dom:visual_art">美术、画面与动画</option>
+                      <option value="dom:audio_performance">音乐、音效与演出</option>
+                      <option value="dom:tech_engineering">技术与系统表现</option>
+                      <option value="dom:indie_impact">独立新秀与无障碍关怀</option>
+                      <option value="dom:goty_grand">年度最佳与综合大奖</option>
+                    </optgroup>
+                  </select>
                 </div>
               </div>
 
