@@ -132,6 +132,7 @@ def load_target_graph(data_dir: Path) -> TargetGraph:
                 if noms > 0 and not owned_steam:
                     awarded_unowned_work_appids.add(aid)
 
+    rel_kinds_list = releases.get("kinds") or ["game", "dlc_substantive", "soundtrack", "dlc_minor", "demo"]
     for rel in releases.get("items", []):
         # [0:storeCode(0=steam), 1:extId, 2:relKindCode, 3:name, ..., 6:saleCode, 7:ownCode, ..., 12:workIds]
         if rel[0] == 0 and str(rel[1]).isdigit():
@@ -142,7 +143,8 @@ def load_target_graph(data_dir: Path) -> TargetGraph:
             for wid in wids:
                 if wid not in steam_to_works[aid]:
                     steam_to_works[aid].append(wid)
-            if rel[2] in {3, 4} and rel[7] != 1 and any(w in awarded_work_ids for w in wids):
+            rk_name = rel_kinds_list[rel[2]] if 0 <= int(rel[2]) < len(rel_kinds_list) else ""
+            if rk_name in {"dlc_substantive", "soundtrack"} and rel[7] != 1 and any(w in awarded_work_ids for w in wids):
                 awarded_unowned_addon_appids.add(aid)
 
     for ad in addons.get("items", []):

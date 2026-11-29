@@ -24,6 +24,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { font-size: 15px; scroll-behavior: smooth; }
 body {
   margin: 0;
@@ -242,35 +243,6 @@ a:hover { text-decoration: underline; }
   color: #fff;
   font-size: 0.72rem;
   font-weight: 700;
-}
-
-.scope-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 9px;
-  padding-top: 9px;
-  border-top: 1px solid var(--surface-alt);
-}
-.scope-pill {
-  appearance: none;
-  border: 1px solid var(--border);
-  background: var(--surface-alt);
-  color: var(--ink-secondary);
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.8rem;
-  font-weight: 550;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.scope-pill:hover { border-color: var(--border-strong); color: var(--ink); }
-.scope-pill.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #fff;
-  font-weight: 600;
 }
 
 .active-chips-bar {

@@ -1,4 +1,4 @@
-import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261130-1";
+import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261130-2";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -76,12 +76,10 @@ const OFFER_KIND_LABELS = {
 
 const RELEASE_KIND_BADGES = {
   game: ["游戏本体", "badge-steam-link"],
-  bundle: ["合集 / 套装", "badge-ver"],
-  dlc_work: ["独立参评 · DLC", "badge-dlc"],
   dlc_substantive: ["实质性 DLC", "badge-dlc"],
   soundtrack: ["原声音轨 · Music", "badge-music"],
   dlc_minor: ["非实质性 DLC", "badge-subtle"],
-  demo: ["试玩 / 测试", "badge-nom"],
+  demo: ["试玩版", "badge-nom"],
 };
 
 const ADDON_KIND_BADGES = {
@@ -132,6 +130,13 @@ const FACET_CHIP_LABELS = {
     vndb_85: "VNDB ≥ 8.5",
     vndb_80: "VNDB ≥ 8.0",
     recognized_any: "有奖或任一高口碑",
+  },
+  rkind: {
+    game: "内容: 游戏本体",
+    dlc_substantive: "内容: 实质性 DLC",
+    soundtrack: "内容: 原声音轨",
+    dlc_minor: "内容: 非实质性 DLC",
+    demo: "内容: 试玩版",
   },
   prod: {
     game: "形态: 游戏本体",
@@ -452,7 +457,7 @@ function hydrateWork(row, isVnSpecialist = false) {
 }
 
 function hydrateRelease(row, meta) {
-  // [0:storeIdx, 1:extId, 2:kindIdx, 3:name, 4:secOrEd, 5:year, 6:saleCode, 7:ownCode, 8:shareIdx, 9:acqAt, 10:acqOrd, 11:systems, 12:workIds, 13:deckCode, 14:cov, 15:nonSteamUrl]
+  // [0:storeIdx, 1:extId, 2:kindIdx, 3:name, 4:secOrEd, 5:year, 6:saleCode, 7:ownCode, 8:shareIdx, 9:acqAt, 10:acqOrd, 11:systems, 12:workIds, 13:deckCode, 14:cov, 15:nonSteamUrl, 16:prodFlags]
   const store = meta.stores[row[0]] || "steam";
   const extId = row[1];
   const kind = meta.kinds[row[2]] || "game";
@@ -470,11 +475,12 @@ function hydrateRelease(row, meta) {
   const allWorks = workIds.map(wid => WORK_BY_ID.get(wid)).filter(Boolean);
   const rawDeck = row[13] === 2 ? "verified" : row[13] === 1 ? "playable" : null;
   const url = store === "steam" && extId ? `https://store.steampowered.com/app/${extId}/` : (row[15] || null);
+  const prodFlags = row[16] ?? 0;
   const inf = store === "steam" && extId ? getSteamRegionInfo(extId, "cn", saleCode) : null;
 
   return {
     id: `${store}:${extId}:${workIds[0] || name}`,
-    store, extId, kind, name, secName,
+    store, extId, kind, prodFlags, name, secName,
     year: row[5] ?? primaryWork?.year ?? null,
     saleCode,
     ownSt, shareMode, acqAt, acqOrd,
@@ -741,11 +747,34 @@ function pickBestSteamOfferFromList(stList, reg = activeRegion, sortMode = "pres
 
 /* ==================== URL <-> FACET STATE PARSER ==================== */
 
+const VALID_RKINDS = ["game", "dlc_substantive", "soundtrack", "dlc_minor", "demo"];
+
+function expandRkindParam(rawStr) {
+  const out = new Set();
+  let impliedProd = "";
+  for (const tok of (rawStr || "").split(",").map(s => s.trim()).filter(Boolean)) {
+    if (tok === "all") return { rkinds: new Set(), impliedProd: "" };
+    if (tok === "addons_core") {
+      out.add("dlc_substantive");
+      out.add("soundtrack");
+    } else if (tok === "game_only" || tok === "bundle") {
+      out.add("game");
+    } else if (tok === "dlc_work") {
+      out.add("dlc_substantive");
+      impliedProd = "dlc";
+    } else if (VALID_RKINDS.includes(tok)) {
+      out.add(tok);
+    }
+  }
+  return { rkinds: out, impliedProd };
+}
+
 function parseFacetsFromParams(viewName, params) {
+  const parsedRk = expandRkindParam(params.get("rkind") ?? "");
   const f = {
     q: params.get("q") ?? "",
     sort: params.get("sort") || "prestige",
-    rkind: params.get("rkind") ?? "",
+    rkinds: parsedRk.rkinds,
     award: params.get("award") ?? "",
     series: params.get("series") ?? "",
     dom: params.get("dom") ?? "",
@@ -754,19 +783,23 @@ function parseFacetsFromParams(viewName, params) {
     year: params.get("year") || (params.get("decade") ? `decade:${params.get("decade")}` : ""),
     incVn: params.get("vn") === "1" || params.get("scope") === "all",
     store: params.get("store") ?? "",
-    prod: params.get("prod") ?? "",
+    prod: params.get("prod") || parsedRk.impliedProd || "",
     avail: params.get("avail") ?? "",
     deal: params.get("deal") ?? "",
     own: params.get("own") || params.get("ownership") || "",
     system: params.get("system") || params.get("platform") || (params.get("mac") === "1" ? "macOS" : ""),
   };
 
-  // Seamless backward compatibility with all legacy `?kind=...`, `?honor=...`, `?store=steam_...`, `?owned=1` URLs
+  // Seamless backward compatibility with legacy `?kind=...`, `?honor=...`, `?store=steam_...`, `?owned=1` URLs
   const legacyKind = params.get("kind") ?? "";
   let mode = viewName === "releases" ? "releases" : "works";
   if (["addons_core", "dlc_substantive", "soundtrack", "dlc_minor", "addons_all"].includes(legacyKind)) {
     mode = "releases";
-    f.rkind = legacyKind === "addons_all" ? "all" : legacyKind;
+    if (legacyKind === "addons_all") {
+      f.rkinds = new Set(["dlc_substantive", "soundtrack", "dlc_minor"]);
+    } else {
+      f.rkinds = expandRkindParam(legacyKind).rkinds;
+    }
   } else if (legacyKind === "all_vn") {
     f.incVn = true;
   }
@@ -793,10 +826,8 @@ function parseFacetsFromParams(viewName, params) {
     else if (rawStore === "steam_cn_locked") f.avail = "locked";
     else if (rawStore === "steam_upcoming") f.avail = "upcoming";
     else if (rawStore === "steam_delisted") f.avail = "delisted";
-    else if (rawStore === "steam_dlc_type") {
-      if (mode === "releases" && !f.rkind) f.rkind = "dlc_substantive";
-      else f.prod = "dlc";
-    } else if (rawStore === "steam_game_type") f.prod = "game";
+    else if (rawStore === "steam_dlc_type") f.prod = "dlc";
+    else if (rawStore === "steam_game_type") f.prod = "game";
     else if (rawStore === "steam_comp") f.prod = "comp";
     else if (rawStore === "steam_sale") f.deal = "sale";
     else if (rawStore === "steam_sale_50") f.deal = "sale_50";
@@ -811,7 +842,7 @@ function facetsToParams(f, mode) {
   const p = new URLSearchParams();
   if (activeRegion !== "cn") p.set("reg", activeRegion);
   if (f.q.trim()) p.set("q", f.q.trim());
-  if (mode === "releases" && f.rkind) p.set("rkind", f.rkind);
+  if (mode === "releases" && f.rkinds.size) p.set("rkind", [...f.rkinds].join(","));
   if (f.award) p.set("award", f.award);
   if (f.series) p.set("series", f.series);
   if (f.dom) p.set("dom", f.dom);
@@ -820,7 +851,7 @@ function facetsToParams(f, mode) {
   if (f.year) p.set("year", f.year);
   if (mode === "works" && f.incVn) p.set("vn", "1");
   if (f.store) p.set("store", f.store);
-  if (mode === "works" && f.prod) p.set("prod", f.prod);
+  if (f.prod) p.set("prod", f.prod);
   if (f.avail) p.set("avail", f.avail);
   if (f.deal) p.set("deal", f.deal);
   if (f.own) p.set("own", f.own);
@@ -914,8 +945,10 @@ function releaseStoreBadgeHtml(rel, compact = false) {
       ? `<a class="badge badge-subtle" href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">${esc(stLbl)} ↗</a>`
       : `<span class="badge badge-subtle">${esc(stLbl)}</span>`;
   }
-  const prodCode = rel.kind === "soundtrack" ? 2 : (rel.kind.startsWith("dlc") ? 1 : 0);
-  const viaRole = rel.kind === "bundle" ? 1 : 0;
+  const prodCode = ((rel.prodFlags & 2) || rel.kind === "soundtrack")
+    ? 2
+    : (((rel.prodFlags & 1) || rel.kind.startsWith("dlc")) ? 1 : 0);
+  const viaRole = (rel.prodFlags & 4) ? 1 : 0;
   return renderSteamOfferPill(rel.extId, rel.saleCode, {
     viaRole,
     prodCode,
@@ -1402,7 +1435,7 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
 
 function sortReleases(list, mode) {
   const copy = [...list];
-  const kindPrio = { game: 0, dlc_work: 1, bundle: 2, dlc_substantive: 3, soundtrack: 4, dlc_minor: 5, demo: 6 };
+  const kindPrio = { game: 0, dlc_substantive: 1, soundtrack: 2, dlc_minor: 3, demo: 4 };
   if (mode === "disc_desc") {
     copy.sort((a, b) => {
       const ia = a.store === "steam" ? getSteamRegionInfo(a.extId, activeRegion, a.saleCode) : null;
@@ -1475,8 +1508,8 @@ function updateRegionUI() {
   $$("#region-switch button").forEach(b => b.classList.toggle("active", b.dataset.region === activeRegion));
   $("#f-reg-avail-label").textContent = `${regMeta.name}上架`;
   $("#f-reg-deal-label").textContent = `${regMeta.name}特卖`;
-  $("#fpill-reg-live").textContent = `${regMeta.name}在售可购`;
-  $("#fpill-reg-locked").textContent = `锁${regMeta.name} (他区在售)`;
+  $("#fpill-reg-live").textContent = `${regMeta.name}在售`;
+  $("#fpill-reg-locked").textContent = `锁${regMeta.name}`;
   $("#fpill-reg-only").textContent = `仅${regMeta.name}在售`;
 
   if (CATALOG) {
@@ -1541,16 +1574,16 @@ function syncFacetControlsUI(f, mode) {
     ? "搜索具体数字商品、版本名、DLC、原声音轨、AppID 或所属作品…"
     : "搜索作品中文名、原名、制作团队或关联版本名称…";
 
-  $("#release-scope-bar").hidden = mode !== "releases";
+  $("#f-rkind-row").hidden = mode !== "releases";
   if (mode === "releases") {
-    $$("#release-scope-bar .scope-pill").forEach(b => b.classList.toggle("active", b.dataset.rkind === f.rkind));
+    $$("#f-rkind-pills .fpill").forEach(b => {
+      const rk = b.dataset.rkind;
+      b.classList.toggle("active", rk === "" ? f.rkinds.size === 0 : f.rkinds.has(rk));
+    });
   }
 
-  $("#f-work-prod-row").hidden = mode !== "works";
   $("#f-include-vn").hidden = mode !== "works";
   $("#f-include-vn").classList.toggle("active", Boolean(f.incVn));
-  $("#facet-work-hint").textContent = mode === "works" ? "作用于抽象游戏本身" : "按所属作品的奖项与口碑筛选该商品";
-  $("#facet-rel-hint").textContent = mode === "works" ? "筛出至少存在一个满足全部条件版本的作品" : "直接作用于当前数字商品版本";
 
   for (const key of ["award", "store", "prod", "avail", "deal", "own"]) {
     $$(`[data-facet="${key}"] .fpill`).forEach(b => b.classList.toggle("active", b.dataset.val === (f[key] || "")));
@@ -1564,6 +1597,11 @@ function syncFacetControlsUI(f, mode) {
 
   // Build active removable filter chips
   const chips = [];
+  if (mode === "releases" && f.rkinds.size) {
+    for (const rk of f.rkinds) {
+      chips.push({ label: FACET_CHIP_LABELS.rkind[rk] || rk, clear: () => { f.rkinds.delete(rk); } });
+    }
+  }
   if (f.award) chips.push({ label: FACET_CHIP_LABELS.award[f.award] || f.award, clear: () => { f.award = ""; } });
   if (f.series) {
     const srName = SERIES_SHORT_MAP.get(f.series)?.short || f.series;
@@ -1582,7 +1620,7 @@ function syncFacetControlsUI(f, mode) {
     const stName = f.store === "no_steam" ? "未上架 Steam" : (CATALOG.stores[f.store] || "Steam");
     chips.push({ label: `渠道: ${stName}`, clear: () => { f.store = ""; } });
   }
-  if (mode === "works" && f.prod) chips.push({ label: FACET_CHIP_LABELS.prod[f.prod] || f.prod, clear: () => { f.prod = ""; } });
+  if (f.prod) chips.push({ label: FACET_CHIP_LABELS.prod[f.prod] || f.prod, clear: () => { f.prod = ""; } });
   if (f.avail) {
     const availMap = {
       live: `${regName}在售`, locked: `锁${regName}`, any_live: "任一区在售",
@@ -1646,16 +1684,20 @@ async function renderUnifiedBrowser(viewName, params) {
     }
     const ownMode = f.own || "";
     const filteredRel = RELEASES.filter(rel => {
-      // 1. Release concrete product scope
-      if (!f.rkind) {
-        if (rel.kind === "dlc_minor" || rel.kind === "demo") return false;
-      } else if (f.rkind === "game_only" && rel.kind !== "game" && rel.kind !== "bundle") return false;
-      else if (f.rkind === "addons_core" && rel.kind !== "dlc_substantive" && rel.kind !== "soundtrack" && rel.kind !== "dlc_work") return false;
-      else if (["dlc_substantive", "soundtrack", "dlc_work", "dlc_minor"].includes(f.rkind) && rel.kind !== f.rkind) return false;
+      // 1. Disjoint 5-basis content role filter (empty = 不限)
+      if (f.rkinds.size > 0 && !f.rkinds.has(rel.kind)) return false;
 
-      // 2. Store & Region Availability + Deal
+      // 2. Store, Store Packaging (prod), Region Availability & Deal
       if (f.store === "no_steam" && rel.store === "steam") return false;
       if (f.store && f.store !== "no_steam" && rel.store !== f.store) return false;
+      if (f.prod) {
+        const isDlcPkg = Boolean((rel.prodFlags & 1) || rel.kind.startsWith("dlc"));
+        const isMusicPkg = Boolean((rel.prodFlags & 2) || rel.kind === "soundtrack");
+        const isCompPkg = Boolean(rel.prodFlags & 4);
+        if (f.prod === "dlc" && !(rel.store === "steam" && isDlcPkg)) return false;
+        if (f.prod === "game" && (isDlcPkg || isMusicPkg)) return false;
+        if (f.prod === "comp" && !isCompPkg) return false;
+      }
       if (f.avail || f.deal) {
         if (rel.store !== "steam") return false;
         const inf = getSteamRegionInfo(rel.extId, activeRegion, rel.saleCode);
@@ -2761,13 +2803,6 @@ async function boot() {
       $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
     });
 
-    $("#release-scope-bar").addEventListener("click", e => {
-      const btn = e.target.closest("button[data-rkind]");
-      if (!btn || !ACTIVE_FACETS) return;
-      ACTIVE_FACETS.rkind = btn.dataset.rkind;
-      pushFacetState();
-    });
-
     $("#facet-drawer").addEventListener("click", e => {
       const pill = e.target.closest("button.fpill");
       if (!pill || !ACTIVE_FACETS) return;
@@ -2776,10 +2811,31 @@ async function boot() {
         pushFacetState();
         return;
       }
+      if (pill.dataset.rkind !== undefined) {
+        const rk = pill.dataset.rkind;
+        if (rk === "") {
+          ACTIVE_FACETS.rkinds.clear();
+        } else {
+          if (ACTIVE_FACETS.rkinds.has(rk)) ACTIVE_FACETS.rkinds.delete(rk);
+          else ACTIVE_FACETS.rkinds.add(rk);
+          if (ACTIVE_FACETS.rkinds.size >= VALID_RKINDS.length) ACTIVE_FACETS.rkinds.clear();
+        }
+        pushFacetState();
+        return;
+      }
       if (pill.dataset.qual) {
         const qk = pill.dataset.qual;
-        if (ACTIVE_FACETS.quals.has(qk)) ACTIVE_FACETS.quals.delete(qk);
-        else ACTIVE_FACETS.quals.add(qk);
+        if (ACTIVE_FACETS.quals.has(qk)) {
+          ACTIVE_FACETS.quals.delete(qk);
+        } else {
+          const fam = qk.startsWith("mc_") ? "mc_" : qk.startsWith("oc_") ? "oc_" : qk.startsWith("vndb_") ? "vndb_" : "";
+          if (fam) {
+            for (const ex of [...ACTIVE_FACETS.quals]) {
+              if (ex.startsWith(fam)) ACTIVE_FACETS.quals.delete(ex);
+            }
+          }
+          ACTIVE_FACETS.quals.add(qk);
+        }
         pushFacetState();
         return;
       }
@@ -2787,7 +2843,6 @@ async function boot() {
       if (group) {
         const fk = group.dataset.facet;
         const val = pill.dataset.val;
-        // Clicking an already-active non-empty pill toggles it back to "" ("不限")!
         ACTIVE_FACETS[fk] = (ACTIVE_FACETS[fk] === val && val !== "") ? "" : val;
         pushFacetState();
       }
