@@ -1,10 +1,18 @@
-import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261129-6";
+import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261129-7";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtNum = n => Number(n ?? 0).toLocaleString("zh-CN");
 const normSearch = s => String(s ?? "").normalize("NFKC").toLowerCase().trim();
+
+const REGION_META = {
+  cn: { code: "cn", name: "国区", sym: "¥", idx: 4, shift: 0, whole: false },
+  hk: { code: "hk", name: "港区", sym: "HK$", idx: 5, shift: 2, whole: false },
+  jp: { code: "jp", name: "日区", sym: "JP¥", idx: 6, shift: 4, whole: true },
+  us: { code: "us", name: "美区", sym: "$", idx: 7, shift: 6, whole: false },
+};
+const REGION_KEYS = ["cn", "hk", "jp", "us"];
 
 const SHARE_LABELS = {
   steam_family: "Steam 家庭共享",
@@ -55,7 +63,9 @@ const REL_LABELS = {
 
 const OFFER_KIND_LABELS = {
   game: "游戏本体",
+  bundle: "合集 / 完全版",
   edition_bundle: "套装 / 豪华版",
+  dlc_work: "独立参评 DLC",
   dlc: "DLC / 扩展",
   dlc_substantive: "实质性 DLC",
   dlc_minor: "非实质性 DLC",
@@ -64,28 +74,87 @@ const OFFER_KIND_LABELS = {
   other: "其他",
 };
 
+const RELEASE_KIND_BADGES = {
+  game: ["游戏本体", "badge-steam-link"],
+  bundle: ["合集 / 套装", "badge-ver"],
+  dlc_work: ["独立参评 · DLC", "badge-dlc"],
+  dlc_substantive: ["实质性 DLC", "badge-dlc"],
+  soundtrack: ["原声音轨 · Music", "badge-music"],
+  dlc_minor: ["非实质性 DLC", "badge-subtle"],
+  demo: ["试玩 / 测试", "badge-nom"],
+};
+
 const ADDON_KIND_BADGES = {
   dlc_substantive: ["实质性 DLC", "badge-dlc"],
   soundtrack: ["原声音轨 · Music", "badge-music"],
   dlc_minor: ["非实质性 DLC", "badge-subtle"],
 };
 
+const FACET_CHIP_LABELS = {
+  award: {
+    any_award: "奖项: 任意有奖",
+    winner: "奖项: 获奖/榜首",
+    finalist: "奖项: 提名/前三",
+    mention: "奖项: 荣誉提及",
+    multi: "奖项: 多项获奖",
+    none: "奖项: 无奖项记录",
+  },
+  qual: {
+    thinky: "Thinky 精选解谜",
+    steam_overwhelming: "Steam 好评如潮",
+    mc_90: "MC ≥ 90",
+    mc_85: "MC ≥ 85",
+    oc_90: "OC ≥ 90",
+    oc_85: "OC ≥ 85",
+    vndb_85: "VNDB ≥ 8.5",
+    vndb_80: "VNDB ≥ 8.0",
+    recognized_any: "有奖或任一高口碑",
+  },
+  prod: {
+    game: "形态: 游戏本体",
+    dlc: "形态: Steam DLC",
+    comp: "形态: 合集收录",
+  },
+  deal: {
+    sale: "价格: 当前打折中",
+    sale_50: "价格: ≥50% OFF",
+    sale_75: "价格: ≥75% OFF",
+    free: "价格: 免费",
+    priced: "价格: 付费标价",
+  },
+  own: {
+    owned: "持有: 已拥有",
+    unowned: "持有: 未拥有",
+    share_any: "共享: ★ 可共享/出借",
+    steam_family: "共享: Steam 家庭共享",
+    switch_card: "共享: Switch 虚拟卡",
+    gog_drm_free: "共享: GOG 无 DRM",
+    borrowed: "持有: 家庭借入",
+  },
+};
+
 let CATALOG = null;
 let LIVE = null;
 let AWARDS = null;
 let COLLECTION = null;
-let ADDONS = null;
+let RELEASES = null;
 let VN_LOADED = false;
 let ALL_WORKS = [];
 let MAINSTREAM_WORKS = [];
 let WORK_BY_ID = new Map();
+let SERIES_SHORT_MAP = new Map();
 const SHARD_CACHE = new Map();
 const STEAM_URL_AID_RE = /store\.steampowered\.com\/app\/(\d+)/;
 
+let activeRegion = localStorage.getItem("ga_region") || "cn";
+if (!REGION_META[activeRegion]) activeRegion = "cn";
+
 let currentLayout = "grid";
+let objMode = "works"; // "works" | "releases"
+let facetDrawerOpen = false;
 let awardMode = "overview";
 let collMode = "works";
-let lastListHash = "#catalog";
+let lastListHash = "#works";
 
 async function loadJson(path) {
   const res = await fetch(path);
@@ -93,44 +162,23 @@ async function loadJson(path) {
   return res.json();
 }
 
-/**
- * Resolve real-time Steam metrics & price for an AppID with exact-second sale expiration guard.
- * Tuple in LIVE.steam[appid]:
- *   [0:st_code, 1:cur(0=free,1=CNY,2=USD,3=noprice), 2:final_cents, 3:spct, 4:scnt,
- *    5:deck_code(0=none,1=playable,2=verified), 6:orig_cents, 7:disc_pct, 8:end_ts, 9:low_flag]
- */
-function getLiveSteam(aid) {
-  if (!LIVE?.steam || !aid) return null;
-  const row = LIVE.steam[String(aid)];
-  if (!row) return null;
-  const stCode = row[0] ?? 1;
-  const cur = row[1] ?? 3;
-  let finalCents = row[2] ?? 0;
-  const spct = row[3] || null;
-  const scnt = row[4] || null;
-  const deck = row[5] === 2 ? "verified" : row[5] === 1 ? "playable" : null;
-  let origCents = row[6] ?? 0;
-  let discPct = row[7] ?? 0;
-  let endTs = row[8] ?? 0;
-  let lowFlag = row[9] ?? 0;
-
-  if (discPct > 0 && endTs > 0 && endTs <= Math.floor(Date.now() / 1000)) {
-    finalCents = origCents > 0 ? origCents : finalCents;
-    origCents = 0;
-    discPct = 0;
-    endTs = 0;
-    lowFlag = 0;
-  }
-  return { stCode, cur, finalCents, origCents, discPct, endTs, lowFlag, spct, scnt, deck };
+function extractSteamAid(url) {
+  const m = url ? STEAM_URL_AID_RE.exec(url) : null;
+  return m ? Number(m[1]) : null;
 }
 
-function fmtPrice(cur, cents) {
-  if (cur === 0) return "免费";
-  if (cur === 3 || cents == null || cents <= 0) return "";
-  const v = cents / 100;
-  if (cur === 1) return `¥${Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, "")}`;
-  if (cur === 2) return `$${v.toFixed(2)}`;
-  return "";
+/* ==================== 4-REGION LIVE STEAM ENGINE ==================== */
+
+function fmtRegPrice(reg, val) {
+  const meta = REGION_META[reg] || REGION_META.cn;
+  if (val == null || val < 0) return "";
+  if (val === 0) return "免费";
+  if (meta.whole) {
+    return `${meta.sym}${Math.round(val).toLocaleString("en-US")}`;
+  }
+  const num = val / 100;
+  if (reg === "us") return `$${num.toFixed(2)}`;
+  return `${meta.sym}${Number.isInteger(num) ? num : num.toFixed(2).replace(/0$/, "")}`;
 }
 
 function fmtSaleEnd(endTs) {
@@ -140,18 +188,176 @@ function fmtSaleEnd(endTs) {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function normCnyCents(ls) {
-  if (!ls || (ls.stCode !== 1 && ls.stCode !== 4)) return null;
-  if (ls.cur === 0) return 0;
-  if (ls.cur === 1 && ls.finalCents > 0) return ls.finalCents;
-  if (ls.cur === 2 && ls.finalCents > 0) return Math.round(ls.finalCents * 7.2);
+/**
+ * Resolve Steam item status & price strictly in `reg` ("cn" | "hk" | "jp" | "us").
+ * Supports both v3 4-region live.json and v1 fallback seamlessly.
+ */
+function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
+  if (!aid) return null;
+  const meta = REGION_META[reg] || REGION_META.cn;
+  const row = LIVE?.steam?.[String(aid)];
+
+  // Fallback when LIVE is absent or still v1 format
+  if (!row) {
+    const status = fallbackStCode === 2 ? "delisted"
+      : fallbackStCode === 3 ? "upcoming"
+      : (fallbackStCode === 4 && reg === "cn") ? "locked"
+      : "live";
+    return {
+      reg, status, onlyHere: false, anyLive: status === "live" || fallbackStCode === 4,
+      priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0,
+      spct: null, scnt: null, deck: null,
+    };
+  }
+
+  if ((LIVE.v ?? 1) < 3) {
+    // Legacy v1 compatibility: [0:st_code, 1:cur(0=free,1=CNY,2=USD,3=noprice), 2:final, 3:spct, 4:scnt, 5:deck, 6:orig, 7:disc, 8:end, 9:low]
+    const st1 = row[0] ?? 1;
+    const cur1 = row[1] ?? 3;
+    const deck1 = row[5] === 2 ? "verified" : row[5] === 1 ? "playable" : null;
+    let status = "live";
+    if (st1 === 2) status = "delisted";
+    else if (st1 === 3) status = "upcoming";
+    else if (st1 === 4 && reg === "cn") status = "locked";
+    const matchesCur = (reg === "cn" && cur1 === 1) || (reg === "us" && cur1 === 2) || cur1 === 0 || cur1 === 3;
+    if (status !== "live" || !matchesCur) {
+      return {
+        reg, status, onlyHere: false, anyLive: st1 === 1 || st1 === 4,
+        priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0,
+        spct: row[3] || null, scnt: row[4] || null, deck: deck1,
+      };
+    }
+    if (cur1 === 0) {
+      return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: "free", finalVal: 0, origVal: 0, discPct: 0, endTs: 0, lowFlag: 0, spct: row[3] || null, scnt: row[4] || null, deck: deck1 };
+    }
+    if (cur1 === 3 || !row[2]) {
+      return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: "noprice", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct: row[3] || null, scnt: row[4] || null, deck: deck1 };
+    }
+    let f = row[2], o = row[6] ?? 0, d = row[7] ?? 0, e = row[8] ?? 0, l = row[9] ?? 0;
+    if (d > 0 && e > 0 && e <= Math.floor(Date.now() / 1000)) { f = o > 0 ? o : f; o = 0; d = 0; e = 0; l = 0; }
+    return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: d > 0 ? "sale" : "regular", finalVal: f, origVal: o, discPct: d, endTs: e, lowFlag: l, spct: row[3] || null, scnt: row[4] || null, deck: deck1 };
+  }
+
+  // v3 4-Region schema: [0:mask8(cn|hk<<2|jp<<4|us<<6), 1:spct, 2:scnt, 3:deck, 4:cn_p, 5:hk_p, 6:jp_p, 7:us_p]
+  const mask = row[0] ?? 0;
+  const states = {
+    cn: mask & 3,
+    hk: (mask >> 2) & 3,
+    jp: (mask >> 4) & 3,
+    us: (mask >> 6) & 3,
+  };
+  const regSt = states[reg];
+  const anyLive = REGION_KEYS.some(k => states[k] === 1);
+  const otherLive = REGION_KEYS.some(k => k !== reg && states[k] === 1);
+  const anyUpcoming = REGION_KEYS.some(k => states[k] === 3);
+
+  let status = "delisted";
+  if (regSt === 1) status = "live";
+  else if (regSt === 0 && otherLive) status = "locked";
+  else if (regSt === 3 || (regSt === 0 && anyUpcoming)) status = "upcoming";
+
+  const onlyHere = regSt === 1 && !otherLive;
+  const spct = row[1] || null;
+  const scnt = row[2] || null;
+  const deck = row[3] === 2 ? "verified" : row[3] === 1 ? "playable" : null;
+
+  if (status !== "live") {
+    return { reg, status, onlyHere: false, anyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+  }
+
+  const rawP = row[meta.idx] ?? 0;
+  if (rawP === 1) {
+    return { reg, status: "live", onlyHere, anyLive, priceKind: "free", finalVal: 0, origVal: 0, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+  }
+  if (rawP === 2) {
+    return { reg, status: "live", onlyHere, anyLive, priceKind: "noprice", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+  }
+  if (!Array.isArray(rawP) || !rawP[0]) {
+    return { reg, status: "live", onlyHere, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+  }
+
+  let finalVal = rawP[0];
+  let origVal = rawP[1] ?? 0;
+  let discPct = rawP[2] ?? 0;
+  let endTs = rawP[3] ?? 0;
+  let lowFlag = rawP[4] ?? 0;
+
+  if (discPct > 0 && endTs > 0 && endTs <= Math.floor(Date.now() / 1000)) {
+    finalVal = origVal > 0 ? origVal : finalVal;
+    origVal = 0;
+    discPct = 0;
+    endTs = 0;
+    lowFlag = 0;
+  }
+
+  return {
+    reg, status: "live", onlyHere, anyLive,
+    priceKind: discPct > 0 ? "sale" : "regular",
+    finalVal, origVal, discPct, endTs, lowFlag,
+    spct, scnt, deck,
+  };
+}
+
+/**
+ * Pure regional comparable numeric value for strict regional sorting (no cross-currency mixing!).
+ * Returns null if item has no valid price in `reg`.
+ */
+function regComparableVal(info) {
+  if (!info || info.status !== "live") return null;
+  if (info.priceKind === "free") return 0;
+  if ((info.priceKind === "regular" || info.priceKind === "sale") && info.finalVal != null) return info.finalVal;
   return null;
 }
 
-function extractSteamAid(url) {
-  const m = url ? STEAM_URL_AID_RE.exec(url) : null;
-  return m ? Number(m[1]) : null;
+function otherUnlockedSummary(aid, excludeReg = activeRegion) {
+  const parts = [];
+  for (const rk of REGION_KEYS) {
+    if (rk === excludeReg) continue;
+    const inf = getSteamRegionInfo(aid, rk, 1);
+    if (inf?.status === "live") {
+      const m = REGION_META[rk];
+      if (inf.priceKind === "free") parts.push(`${m.name} 免费`);
+      else if (inf.priceKind === "sale") parts.push(`${m.name} ${fmtRegPrice(rk, inf.finalVal)} (-${inf.discPct}%)`);
+      else if (inf.priceKind === "regular") parts.push(`${m.name} ${fmtRegPrice(rk, inf.finalVal)}`);
+      else parts.push(`${m.name}在售`);
+    }
+  }
+  return parts.join(" / ");
 }
+
+function renderFourRegionMatrixHtml(aid, fallbackStCode = 1) {
+  if (!aid || !LIVE?.steam?.[String(aid)] || (LIVE.v ?? 1) < 3) return "";
+  const cells = REGION_KEYS.map(rk => {
+    const m = REGION_META[rk];
+    const inf = getSteamRegionInfo(aid, rk, fallbackStCode);
+    const isAct = rk === activeRegion;
+    if (!inf || inf.status === "locked") {
+      return `<span class="reg-cell is-locked${isAct ? " is-active-reg" : ""}" title="${m.name}未上架 / 锁区">${m.name} 锁区</span>`;
+    }
+    if (inf.status === "upcoming") {
+      return `<span class="reg-cell${isAct ? " is-active-reg" : ""}">${m.name} 未发售</span>`;
+    }
+    if (inf.status === "delisted") {
+      return `<span class="reg-cell is-locked${isAct ? " is-active-reg" : ""}">${m.name} 已下架</span>`;
+    }
+    if (inf.priceKind === "free") {
+      return `<span class="reg-cell${isAct ? " is-active-reg" : ""}">${m.name} 免费</span>`;
+    }
+    if (inf.priceKind === "noprice") {
+      return `<span class="reg-cell${isAct ? " is-active-reg" : ""}">${m.name} 无单价</span>`;
+    }
+    if (inf.priceKind === "sale") {
+      return `<span class="reg-cell is-sale${isAct ? " is-active-reg" : ""}" title="原价 ${fmtRegPrice(rk, inf.origVal)}">${m.name} -${inf.discPct}% ${fmtRegPrice(rk, inf.finalVal)}</span>`;
+    }
+    if (inf.priceKind === "regular") {
+      return `<span class="reg-cell${isAct ? " is-active-reg" : ""}">${m.name} ${fmtRegPrice(rk, inf.finalVal)}</span>`;
+    }
+    return `<span class="reg-cell${isAct ? " is-active-reg" : ""}">${m.name} 在售</span>`;
+  }).join("");
+  return `<div class="region-matrix-row">${cells}</div>`;
+}
+
+/* ==================== DATA HYDRATION & TWO-OBJECT MODEL ==================== */
 
 function applyLiveToWork(w) {
   if (!LIVE || !w) return w;
@@ -164,28 +370,21 @@ function applyLiveToWork(w) {
       if ((lw.vnv ?? 99) >= 15) w.vndb = lw.vn;
     }
     if (lw.thinky != null) w.thinky = lw.thinky ? 1 : 0;
-    w.liveExtra = lw;
   }
-  if (w.st?.[0]) {
-    const ls = getLiveSteam(w.st[0]);
-    if (ls) {
-      w.st[1] = ls.stCode;
-      if (ls.spct != null) w.spct = ls.spct;
-      if (ls.scnt != null) w.scnt = ls.scnt;
-      if (ls.deck === "verified") w.deck = "verified";
-      else if (!w.deck && ls.deck === "playable") w.deck = "playable";
+  for (const sOff of w.stAll) {
+    const inf = getSteamRegionInfo(sOff[0], "cn", sOff[1]);
+    if (inf) {
+      if (inf.spct != null && (inf.scnt ?? 0) >= (w.scnt ?? 0)) {
+        w.spct = inf.spct;
+        w.scnt = inf.scnt;
+      }
+      if (inf.deck === "verified") w.deck = "verified";
+      else if (!w.deck && inf.deck === "playable") w.deck = "playable";
     }
   }
   return w;
 }
 
-/*
- * Version tuple v:
- *   [0:store, 1:systems, 2:share_mode, 3:deck_st, 4:acquired_at, 5:acquired_order, 6:acq_prec, 7:edition_label, 8:own_st, 9:prod_kind]
- * Steam availability tuple st:
- *   [0:best_appid, 1:status_code (1=live, 2=delisted, 3=upcoming, 4=cn_locked), 2:via_role (0=standalone, 1=compilation),
- *    3:note_label, 4:steam_systems, 5:steam_prod_code (0=game, 1=dlc, 2=music)]
- */
 function hydrateWork(row, isVnSpecialist = false) {
   if (isVnSpecialist) {
     const [id, title, subtitle, year, cov, dev, plats, shard, vndb] = row;
@@ -194,16 +393,21 @@ function hydrateWork(row, isVnSpecialist = false) {
       genres: ["视觉小说"], plats: plats ?? [], dev,
       wins: 0, noms: 0, vers: [], ownVers: [], borrowedVers: [],
       deck: null, spct: null, scnt: null, mc: null, oc: null, vndb: vndb ?? null, vndb_v: null, thinky: 0,
-      liveExtra: null, shard, st: null, awMask: 0, hl: [],
+      shard, st: null, stAll: [], awMask: 0, seriesIds: [], hl: [],
       tier: "specialist_vn",
       search: normSearch([title, subtitle, dev].filter(Boolean).join(" ")),
     };
   }
-  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky] = row;
+  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, seriesIds] = row;
   const vList = vers ?? [];
   const ownVers = vList.filter(v => v[8] === "owned");
   const borrowedVers = vList.filter(v => v[8] === "borrowed_family");
-  const stNote = st?.[3] || "";
+  const ownsSteamAny = ownVers.some(v => v[0] === "steam");
+  // Normalize all Steam offers of this Work: [0:aid, 1:stCode, 2:viaRole, 3:noteLabel, 4:stSys, 5:prodCode, 6:isOwned]
+  const stAll = stAllRaw?.length
+    ? stAllRaw
+    : (st ? [[st[0], st[1], st[2], st[3], st[4], st[5] ?? 0, ownsSteamAny ? 1 : 0]] : []);
+  const stNotes = stAll.map(s => s[3]).filter(Boolean);
   const hlList = hl ?? [];
   return {
     id, title, subtitle, year, cov, icon,
@@ -212,60 +416,92 @@ function hydrateWork(row, isVnSpecialist = false) {
     vers: vList, ownVers, borrowedVers,
     deck, spct, scnt: scnt ?? null, mc, oc: null,
     vndb: vndb ?? null, vndb_v: null, thinky: thinky ? 1 : 0,
-    liveExtra: null, shard, st: st ?? null,
+    shard, st: st ?? null, stAll,
     awMask: awMask ?? 0,
+    seriesIds: seriesIds ?? [],
     hl: hlList,
     tier: "mainstream",
-    search: normSearch([title, subtitle, dev, stNote, ...hlList, ...(genres ?? [])].filter(Boolean).join(" ")),
+    search: normSearch([title, subtitle, dev, ...stNotes, ...hlList, ...(genres ?? [])].filter(Boolean).join(" ")),
   };
 }
 
-function hydrateAddon(row) {
-  const [extId, store, kind, name, secName, year, saleCode, ownSt, acqAt, parentWid, systems, cov, nonSteamUrl] = row;
-  const parent = WORK_BY_ID.get(parentWid) || null;
-  const url = store === "steam" ? `https://store.steampowered.com/app/${extId}/` : (nonSteamUrl || null);
-  const ls = store === "steam" ? getLiveSteam(extId) : null;
+function hydrateRelease(row, meta) {
+  // [0:storeIdx, 1:extId, 2:kindIdx, 3:name, 4:secOrEd, 5:year, 6:saleCode, 7:ownCode, 8:shareIdx, 9:acqAt, 10:acqOrd, 11:systems, 12:workIds, 13:deckCode, 14:cov, 15:nonSteamUrl]
+  const store = meta.stores[row[0]] || "steam";
+  const extId = row[1];
+  const kind = meta.kinds[row[2]] || "game";
+  const name = row[3];
+  const secName = row[4] || null;
+  const saleCode = row[6] ?? 1;
+  const ownCode = row[7] ?? 0;
+  const ownSt = ownCode === 1 ? "owned" : ownCode === 2 ? "borrowed_family" : null;
+  const shareMode = meta.shares[row[8] ?? 0] || "none";
+  const acqAt = row[9] || null;
+  const acqOrd = row[10] ?? null;
+  const systems = row[11] ?? [];
+  const workIds = row[12] ?? [];
+  const primaryWork = workIds.length ? WORK_BY_ID.get(workIds[0]) || null : null;
+  const allWorks = workIds.map(wid => WORK_BY_ID.get(wid)).filter(Boolean);
+  const rawDeck = row[13] === 2 ? "verified" : row[13] === 1 ? "playable" : null;
+  const url = store === "steam" && extId ? `https://store.steampowered.com/app/${extId}/` : (row[15] || null);
+  const inf = store === "steam" && extId ? getSteamRegionInfo(extId, "cn", saleCode) : null;
+
   return {
-    id: `${store}:${extId}:${parentWid}`,
-    extId, store, kind, name, secName: secName || null,
-    year: year ?? parent?.year ?? null,
-    saleCode: ls?.stCode ?? saleCode ?? 1,
-    spct: ls?.spct ?? null,
-    scnt: ls?.scnt ?? null,
-    ownSt: ownSt || null,
-    acqAt: acqAt || null,
-    parentWid, parent,
-    systems: systems ?? ["Windows"],
-    cov: cov || parent?.cov || null,
+    id: `${store}:${extId}:${workIds[0] || name}`,
+    store, extId, kind, name, secName,
+    year: row[5] ?? primaryWork?.year ?? null,
+    saleCode,
+    ownSt, shareMode, acqAt, acqOrd,
+    acqPrec: acqOrd != null && !acqAt ? "purchase_order" : (acqAt ? "day" : "unknown"),
+    systems,
+    workIds, primaryWork, allWorks,
+    deck: inf?.deck || rawDeck || primaryWork?.deck || null,
+    spct: inf?.spct ?? null,
+    scnt: inf?.scnt ?? null,
+    cov: row[14] || primaryWork?.cov || null,
     url,
-    search: normSearch([name, secName, parent?.title, parent?.subtitle, parent?.dev].filter(Boolean).join(" ")),
+    search: normSearch([
+      name, secName, extId,
+      ...allWorks.slice(0, 4).flatMap(w => [w.title, w.subtitle, w.dev]),
+    ].filter(Boolean).join(" ")),
   };
 }
 
-function matchesHonor(w, honor) {
-  if (!honor) return true;
+/* ==================== ORTHOGONAL PREDICATE ENGINE (WORK <-> RELEASE) ==================== */
+
+function matchesSingleWorkPreds(w, f) {
   if (!w) return false;
-  if (honor === "any_award") return w.noms > 0;
-  if (honor === "winner") return w.wins > 0;
-  if (honor === "finalist") return (w.awMask & 2) !== 0;
-  if (honor === "mention") return (w.awMask & 4) !== 0;
-  if (honor === "multi") return w.wins >= 2;
-  if (honor === "steam_overwhelming") return (w.spct ?? 0) >= 95 && (w.scnt ?? 0) >= 500;
-  if (honor === "mc_90") return (w.mc ?? 0) >= 90;
-  if (honor === "mc_85") return (w.mc ?? 0) >= 85;
-  if (honor === "oc_90") return (w.oc ?? 0) >= 90;
-  if (honor === "oc_85") return (w.oc ?? 0) >= 85;
-  if (honor === "vndb_85") return (w.vndb ?? 0) >= 850;
-  if (honor === "vndb_80") return (w.vndb ?? 0) >= 800;
-  if (honor === "thinky") return Boolean(w.thinky);
-  if (honor === "recognized_any") {
-    return w.noms > 0
-      || ((w.spct ?? 0) >= 95 && (w.scnt ?? 0) >= 500)
-      || (w.mc ?? 0) >= 85
-      || (w.oc ?? 0) >= 85
-      || (w.vndb ?? 0) >= 800
-      || Boolean(w.thinky);
+  if (f.award === "any_award" && w.noms <= 0) return false;
+  if (f.award === "winner" && w.wins <= 0) return false;
+  if (f.award === "finalist" && (w.awMask & 2) === 0) return false;
+  if (f.award === "mention" && (w.awMask & 4) === 0) return false;
+  if (f.award === "multi" && w.wins < 2) return false;
+  if (f.award === "none" && w.noms > 0) return false;
+
+  if (f.series && !w.seriesIds.includes(f.series)) return false;
+
+  for (const q of f.quals) {
+    if (q === "thinky" && !w.thinky) return false;
+    if (q === "steam_overwhelming" && !((w.spct ?? 0) >= 95 && (w.scnt ?? 0) >= 500)) return false;
+    if (q === "mc_90" && (w.mc ?? 0) < 90) return false;
+    if (q === "mc_85" && (w.mc ?? 0) < 85) return false;
+    if (q === "oc_90" && (w.oc ?? 0) < 90) return false;
+    if (q === "oc_85" && (w.oc ?? 0) < 85) return false;
+    if (q === "vndb_85" && (w.vndb ?? 0) < 850) return false;
+    if (q === "vndb_80" && (w.vndb ?? 0) < 800) return false;
+    if (q === "recognized_any") {
+      const ok = w.noms > 0
+        || ((w.spct ?? 0) >= 95 && (w.scnt ?? 0) >= 500)
+        || (w.mc ?? 0) >= 85
+        || (w.oc ?? 0) >= 85
+        || (w.vndb ?? 0) >= 800
+        || Boolean(w.thinky);
+      if (!ok) return false;
+    }
   }
+
+  if (f.genre && !w.genres.includes(f.genre)) return false;
+  if (f.year && !matchesYearFilter(w.year, f.year)) return false;
   return true;
 }
 
@@ -284,9 +520,24 @@ function matchesYearFilter(yr, yearParam) {
   return yr === Number(yearParam);
 }
 
-/**
- * Filter concrete playable versions v of game w that satisfy all active predicates simultaneously.
- */
+function matchesSteamAvailAndDeal(inf, avail, deal) {
+  if (!inf) return false;
+  if (avail === "live" && inf.status !== "live") return false;
+  if (avail === "locked" && inf.status !== "locked") return false;
+  if (avail === "any_live" && !inf.anyLive) return false;
+  if (avail === "only_here" && !inf.onlyHere) return false;
+  if (avail === "upcoming" && inf.status !== "upcoming") return false;
+  if (avail === "delisted" && inf.status !== "delisted") return false;
+  if (avail === "noprice" && !(inf.status === "live" && inf.priceKind === "noprice")) return false;
+
+  if (deal === "sale" && !(inf.status === "live" && inf.discPct > 0)) return false;
+  if (deal === "sale_50" && !(inf.status === "live" && inf.discPct >= 50)) return false;
+  if (deal === "sale_75" && !(inf.status === "live" && inf.discPct >= 75)) return false;
+  if (deal === "free" && !(inf.status === "live" && inf.priceKind === "free")) return false;
+  if (deal === "priced" && !(inf.status === "live" && (inf.priceKind === "regular" || inf.priceKind === "sale") && (inf.finalVal ?? 0) > 0)) return false;
+  return true;
+}
+
 function matchingVersions(w, pred = {}) {
   const pool = pred.onlyBorrowed ? w.borrowedVers : w.ownVers;
   if (!pool.length) return [];
@@ -302,7 +553,6 @@ function matchingVersions(w, pred = {}) {
       if (pred.share === "gog_drm_free" && share !== "gog_drm_free") return false;
     }
     if (pred.mac && !systems.includes("macOS")) return false;
-    if (pred.deck && deck !== "verified" && deck !== "playable") return false;
     if (pred.system) {
       if (pred.system === "__deck") {
         if (deck !== "verified" && deck !== "playable") return false;
@@ -311,94 +561,331 @@ function matchingVersions(w, pred = {}) {
       }
     }
     if (pred.acqYear) {
-      if (pred.acqYear === "dated") {
-        if (!acq) return false;
-      } else if (pred.acqYear === "switch_order") {
-        if (prec !== "purchase_order") return false;
-      } else if (pred.acqYear === "older") {
-        if (!acq || Number(acq.slice(0, 4)) > 2017) return false;
-      } else if (!acq || !acq.startsWith(pred.acqYear)) {
-        return false;
-      }
+      if (pred.acqYear === "dated" && !acq) return false;
+      else if (pred.acqYear === "switch_order" && prec !== "purchase_order") return false;
+      else if (pred.acqYear === "older" && (!acq || Number(acq.slice(0, 4)) > 2017)) return false;
+      else if (!["dated", "switch_order", "older"].includes(pred.acqYear) && (!acq || !acq.startsWith(pred.acqYear))) return false;
     }
     return true;
   });
 }
 
 /**
- * Symmetric Store Availability + Live Discount + Version Ownership matcher across Catalog and Awards.
+ * Evaluate existential Release predicate (∃r ∈ π⁻¹(w)) across ALL offers of Work w in `reg`.
+ * Eliminates the static single-offer bias ("默认选一个").
  */
-function matchesStoreAndOwnership(w, { store = "", ownState = "", shareMode = "", shareable = false, mac = false, system = "" }) {
-  const st = w.st; // [aid, stCode, viaRole, noteLabel, stSys, prodCode(0=game,1=dlc,2=music)]
-  const ls = st?.[0] ? getLiveSteam(st[0]) : null;
-  const effStCode = ls?.stCode ?? st?.[1];
-  const isSteamScope = store.startsWith("steam_");
-  const isOtherStoreScope = Boolean(store && !isSteamScope && store !== "no_steam");
+function matchWorkReleases(w, f, reg = activeRegion) {
+  if (f.store === "no_steam") {
+    if (w.stAll.length > 0) return { ok: false, vers: [], steamOff: null };
+  }
 
-  if (store === "steam_any" && !st) return { ok: false, vers: [] };
-  if (store === "steam_live" && (!st || (effStCode !== 1 && effStCode !== 4))) return { ok: false, vers: [] };
-  if (store === "steam_cn" && (!st || effStCode !== 1)) return { ok: false, vers: [] };
-  if (store === "steam_cn_locked" && (!st || effStCode !== 4)) return { ok: false, vers: [] };
-  if (store === "steam_upcoming" && (!st || effStCode !== 3)) return { ok: false, vers: [] };
-  if (store === "steam_delisted" && (!st || effStCode !== 2)) return { ok: false, vers: [] };
-  if (store === "steam_sale" && (!st || (effStCode !== 1 && effStCode !== 4) || (ls?.discPct ?? 0) <= 0)) return { ok: false, vers: [] };
-  if (store === "steam_sale_50" && (!st || (effStCode !== 1 && effStCode !== 4) || (ls?.discPct ?? 0) < 50)) return { ok: false, vers: [] };
-  if (store === "steam_sale_75" && (!st || (effStCode !== 1 && effStCode !== 4) || (ls?.discPct ?? 0) < 75)) return { ok: false, vers: [] };
-  if (store === "steam_free" && (!st || (effStCode !== 1 && effStCode !== 4) || ls?.cur !== 0)) return { ok: false, vers: [] };
-  if (store === "steam_dlc_type" && (!st || st[5] !== 1)) return { ok: false, vers: [] };
-  if (store === "steam_game_type" && (!st || (st[5] ?? 0) !== 0)) return { ok: false, vers: [] };
-  if (store === "steam_comp" && (!st || st[2] !== 1)) return { ok: false, vers: [] };
-  if (store === "no_steam" && st) return { ok: false, vers: [] };
+  const impliesSteam = f.store === "steam" || Boolean(f.prod || f.avail || f.deal);
+  const isOtherStore = Boolean(f.store && f.store !== "steam" && f.store !== "no_steam");
+  const ownMode = f.own || "";
+  const sharePred = ["share_any", "steam_family", "switch_card", "gog_drm_free"].includes(ownMode) ? ownMode : "";
+  const effOwn = ownMode === "unowned" ? "unowned" : ownMode === "borrowed" ? "borrowed" : (ownMode ? "owned" : "");
 
-  const targetStore = isSteamScope ? "steam" : isOtherStoreScope ? store : "";
-  const steamProdKind = store === "steam_dlc_type" ? "dlc" : store === "steam_game_type" ? "game" : "";
+  // Case 1: Steam release predicates active — check across ALL Steam offers w.stAll!
+  if (impliesSteam) {
+    if (!w.stAll.length) return { ok: false, vers: [], steamOff: null };
+    if (effOwn === "unowned") {
+      // Work is unowned on Steam iff user does not already own a matching Steam version of w
+      const ownedSt = matchingVersions(w, { store: "steam", system: f.system });
+      if (ownedSt.length > 0) return { ok: false, vers: [], steamOff: null };
+    }
+    let matchedVers = [];
+    if (effOwn === "owned" || effOwn === "borrowed") {
+      matchedVers = matchingVersions(w, {
+        store: "steam",
+        steamProdKind: f.prod === "dlc" ? "dlc" : f.prod === "game" ? "game" : "",
+        onlyBorrowed: effOwn === "borrowed",
+        shareable: sharePred === "share_any",
+        share: sharePred,
+        system: f.system,
+      });
+      if (!matchedVers.length) return { ok: false, vers: [], steamOff: null };
+    }
 
-  if (ownState === "owned" || ownState === "borrowed" || shareable || shareMode || (isOtherStoreScope && ownState !== "unowned")) {
-    const mv = matchingVersions(w, {
-      store: targetStore,
-      steamProdKind,
-      onlyBorrowed: ownState === "borrowed",
-      shareable: shareable || ownState === "shareable",
-      share: shareMode,
-      mac,
-      system,
+    const candidates = w.stAll.filter(sOff => {
+      const [aid, baseSt, viaRole, , stSys, prodCode] = sOff;
+      if (f.prod === "dlc" && prodCode !== 1) return false;
+      if (f.prod === "game" && prodCode !== 0) return false;
+      if (f.prod === "comp" && viaRole !== 1) return false;
+      const inf = getSteamRegionInfo(aid, reg, baseSt);
+      if ((f.avail || f.deal) && !matchesSteamAvailAndDeal(inf, f.avail, f.deal)) return false;
+      if (f.system) {
+        if (f.system === "__deck") {
+          const dk = inf?.deck || w.deck;
+          if (dk !== "verified" && dk !== "playable") return false;
+        } else if (!(stSys ?? ["Windows"]).includes(f.system)) {
+          return false;
+        }
+      }
+      return true;
     });
-    return { ok: mv.length > 0, vers: mv };
+
+    if (!candidates.length) return { ok: false, vers: [], steamOff: null };
+    return {
+      ok: true,
+      vers: effOwn ? matchedVers : w.ownVers.filter(v => v[0] === "steam"),
+      steamOff: pickBestSteamOfferFromList(candidates, reg, f.sort),
+    };
   }
 
-  if (ownState === "unowned") {
-    if (isSteamScope) {
-      const stSys = st[4] ?? ["Windows"];
-      if (mac && !stSys.includes("macOS")) return { ok: false, vers: [] };
-      if (system === "__deck" && !w.deck) return { ok: false, vers: [] };
-      if (system && system !== "__deck" && !stSys.includes(system)) return { ok: false, vers: [] };
-      const ownedSteam = matchingVersions(w, { store: "steam", mac, system });
-      if (ownedSteam.length > 0) return { ok: false, vers: [] };
-      return { ok: true, vers: [] };
+  // Case 2: Specific non-Steam store selected
+  if (isOtherStore) {
+    if (effOwn === "unowned") {
+      const ownedStore = matchingVersions(w, { store: f.store, system: f.system });
+      return { ok: ownedStore.length === 0, vers: [], steamOff: null };
     }
-    if (isOtherStoreScope) {
-      const ownedThatStore = matchingVersions(w, { store: targetStore, mac, system });
-      return { ok: ownedThatStore.length === 0, vers: [] };
-    }
-    if (mac && !w.plats.includes("macOS")) return { ok: false, vers: [] };
-    if (system === "__deck" && !w.deck) return { ok: false, vers: [] };
-    if (system && system !== "__deck" && !w.plats.includes(system)) return { ok: false, vers: [] };
-    const ownedAny = matchingVersions(w, { mac, system });
-    return { ok: ownedAny.length === 0, vers: [] };
+    const mv = matchingVersions(w, {
+      store: f.store,
+      onlyBorrowed: effOwn === "borrowed",
+      shareable: sharePred === "share_any",
+      share: sharePred,
+      system: f.system,
+    });
+    return { ok: mv.length > 0, vers: mv, steamOff: null };
   }
 
-  if (isSteamScope) {
-    const stSys = st[4] ?? ["Windows"];
-    if (mac && !stSys.includes("macOS")) return { ok: false, vers: [] };
-    if (system === "__deck" && !w.deck) return { ok: false, vers: [] };
-    if (system && system !== "__deck" && !stSys.includes(system)) return { ok: false, vers: [] };
-    return { ok: true, vers: w.ownVers.filter(v => v[0] === "steam") };
+  // Case 3: Store = Any (or no_steam)
+  if (effOwn === "owned" || effOwn === "borrowed") {
+    const mv = matchingVersions(w, {
+      onlyBorrowed: effOwn === "borrowed",
+      shareable: sharePred === "share_any",
+      share: sharePred,
+      system: f.system,
+    });
+    return { ok: mv.length > 0, vers: mv, steamOff: pickBestSteamOfferFromList(w.stAll, reg, f.sort) };
   }
-  if (mac && !w.plats.includes("macOS")) return { ok: false, vers: [] };
-  if (system === "__deck" && !w.deck) return { ok: false, vers: [] };
-  if (system && system !== "__deck" && !w.plats.includes(system)) return { ok: false, vers: [] };
-  return { ok: true, vers: w.ownVers };
+
+  if (effOwn === "unowned") {
+    if (f.system === "__deck" && !w.deck) return { ok: false, vers: [], steamOff: null };
+    if (f.system && f.system !== "__deck" && !w.plats.includes(f.system)) return { ok: false, vers: [], steamOff: null };
+    const ownedAny = matchingVersions(w, { system: f.system });
+    return { ok: ownedAny.length === 0, vers: [], steamOff: pickBestSteamOfferFromList(w.stAll, reg, f.sort) };
+  }
+
+  if (f.system === "__deck" && !w.deck) return { ok: false, vers: [], steamOff: null };
+  if (f.system && f.system !== "__deck" && !w.plats.includes(f.system)) return { ok: false, vers: [], steamOff: null };
+  return { ok: true, vers: w.ownVers, steamOff: pickBestSteamOfferFromList(w.stAll, reg, f.sort) };
 }
+
+function pickBestSteamOfferFromList(stList, reg = activeRegion, sortMode = "prestige") {
+  if (!stList?.length) return null;
+  if (stList.length === 1) return stList[0];
+  const scored = stList.map(sOff => {
+    const inf = getSteamRegionInfo(sOff[0], reg, sOff[1]);
+    const compVal = regComparableVal(inf);
+    const stPrio = inf?.status === "live" ? 0 : inf?.status === "locked" ? 1 : inf?.status === "upcoming" ? 2 : 3;
+    return { sOff, inf, compVal, stPrio };
+  });
+  scored.sort((a, b) => {
+    if (sortMode === "disc_desc") {
+      const da = a.inf?.status === "live" ? (a.inf.discPct ?? 0) : 0;
+      const db = b.inf?.status === "live" ? (b.inf.discPct ?? 0) : 0;
+      if (db !== da) return db - da;
+    } else if (sortMode === "price_asc") {
+      const hasA = a.compVal !== null ? 0 : 1;
+      const hasB = b.compVal !== null ? 0 : 1;
+      if (hasA !== hasB) return hasA - hasB;
+      if (a.compVal !== b.compVal) return (a.compVal ?? 0) - (b.compVal ?? 0);
+    } else if (sortMode === "price_desc") {
+      const hasA = a.compVal !== null ? 0 : 1;
+      const hasB = b.compVal !== null ? 0 : 1;
+      if (hasA !== hasB) return hasA - hasB;
+      if (a.compVal !== b.compVal) return (b.compVal ?? 0) - (a.compVal ?? 0);
+    }
+    return a.stPrio - b.stPrio || (a.sOff[5] - b.sOff[5]) || (a.sOff[2] - b.sOff[2]);
+  });
+  return scored[0].sOff;
+}
+
+/* ==================== URL <-> FACET STATE PARSER ==================== */
+
+function parseFacetsFromParams(viewName, params) {
+  const f = {
+    q: params.get("q") ?? "",
+    sort: params.get("sort") || "prestige",
+    rkind: params.get("rkind") ?? "",
+    award: params.get("award") ?? "",
+    series: params.get("series") ?? "",
+    quals: new Set((params.get("qual") || "").split(",").map(s => s.trim()).filter(Boolean)),
+    genre: params.get("genre") ?? "",
+    year: params.get("year") || (params.get("decade") ? `decade:${params.get("decade")}` : ""),
+    incVn: params.get("vn") === "1" || params.get("scope") === "all",
+    store: params.get("store") ?? "",
+    prod: params.get("prod") ?? "",
+    avail: params.get("avail") ?? "",
+    deal: params.get("deal") ?? "",
+    own: params.get("own") || params.get("ownership") || "",
+    system: params.get("system") || params.get("platform") || (params.get("mac") === "1" ? "macOS" : ""),
+  };
+
+  // Seamless backward compatibility with all legacy `?kind=...`, `?honor=...`, `?store=steam_...`, `?owned=1` URLs
+  const legacyKind = params.get("kind") ?? "";
+  let mode = viewName === "releases" ? "releases" : "works";
+  if (["addons_core", "dlc_substantive", "soundtrack", "dlc_minor", "addons_all"].includes(legacyKind)) {
+    mode = "releases";
+    f.rkind = legacyKind === "addons_all" ? "all" : legacyKind;
+  } else if (legacyKind === "all_vn") {
+    f.incVn = true;
+  }
+
+  if (!f.own) {
+    if (params.get("shareable") === "1") f.own = "share_any";
+    else if (params.get("owned") === "1") f.own = "owned";
+  }
+
+  const legacyHonor = params.get("honor") || (params.get("awarded") === "1" ? "any_award" : "");
+  if (legacyHonor) {
+    if (["any_award", "winner", "finalist", "mention", "multi", "none"].includes(legacyHonor)) {
+      f.award = legacyHonor;
+    } else {
+      f.quals.add(legacyHonor);
+    }
+  }
+
+  const rawStore = f.store;
+  if (rawStore.startsWith("steam_")) {
+    f.store = "steam";
+    if (rawStore === "steam_live") f.avail = "any_live";
+    else if (rawStore === "steam_cn") f.avail = "live";
+    else if (rawStore === "steam_cn_locked") f.avail = "locked";
+    else if (rawStore === "steam_upcoming") f.avail = "upcoming";
+    else if (rawStore === "steam_delisted") f.avail = "delisted";
+    else if (rawStore === "steam_dlc_type") {
+      if (mode === "releases" && !f.rkind) f.rkind = "dlc_substantive";
+      else f.prod = "dlc";
+    } else if (rawStore === "steam_game_type") f.prod = "game";
+    else if (rawStore === "steam_comp") f.prod = "comp";
+    else if (rawStore === "steam_sale") f.deal = "sale";
+    else if (rawStore === "steam_sale_50") f.deal = "sale_50";
+    else if (rawStore === "steam_sale_75") f.deal = "sale_75";
+    else if (rawStore === "steam_free") f.deal = "free";
+  }
+
+  return { mode, f };
+}
+
+function facetsToParams(f, mode) {
+  const p = new URLSearchParams();
+  if (activeRegion !== "cn") p.set("reg", activeRegion);
+  if (f.q.trim()) p.set("q", f.q.trim());
+  if (mode === "releases" && f.rkind) p.set("rkind", f.rkind);
+  if (f.award) p.set("award", f.award);
+  if (f.series) p.set("series", f.series);
+  if (f.quals.size) p.set("qual", [...f.quals].join(","));
+  if (f.genre) p.set("genre", f.genre);
+  if (f.year) p.set("year", f.year);
+  if (mode === "works" && f.incVn) p.set("vn", "1");
+  if (f.store) p.set("store", f.store);
+  if (mode === "works" && f.prod) p.set("prod", f.prod);
+  if (f.avail) p.set("avail", f.avail);
+  if (f.deal) p.set("deal", f.deal);
+  if (f.own) p.set("own", f.own);
+  if (f.system) p.set("system", f.system);
+  if (f.sort && f.sort !== "prestige") p.set("sort", f.sort);
+  return p;
+}
+
+/* ==================== CLEAN STORE & PRICE PILL RENDERING ==================== */
+
+function renderSteamOfferPill(aid, baseStCode, { viaRole = 0, noteLabel = null, prodCode = 0, compact = false, ownsSteam = false, forcePrice = false } = {}) {
+  if (!aid) return "";
+  const isDlcProd = prodCode === 1;
+  const isMusicProd = prodCode === 2;
+  if (ownsSteam && compact && !isDlcProd && !forcePrice) return "";
+
+  const url = `https://store.steampowered.com/app/${aid}/`;
+  const regMeta = REGION_META[activeRegion];
+  const inf = getSteamRegionInfo(aid, activeRegion, baseStCode);
+  const prodTag = isMusicProd ? "Music" : isDlcProd ? "DLC" : viaRole === 1 ? "合集" : "";
+
+  if (inf?.status === "delisted") {
+    const lbl = `Steam 已下架${prodTag ? ` · ${prodTag}` : ""}`;
+    return `<a class="badge badge-delisted" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Steam 已停售下架 (AppID: ${aid})">${esc(lbl)} ↗</a>`;
+  }
+  if (inf?.status === "upcoming") {
+    const lbl = `Steam 未发售${prodTag ? ` · ${prodTag}` : ""}`;
+    return `<a class="badge badge-upcoming" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Steam 商店页面已开启，尚未发售 (AppID: ${aid})">${esc(lbl)} ↗</a>`;
+  }
+  if (inf?.status === "locked") {
+    const otherStr = otherUnlockedSummary(aid, activeRegion);
+    const lbl = `Steam 锁${regMeta.name}${prodTag ? ` · ${prodTag}` : ""}`;
+    const tip = `${regMeta.name}未上架（当前区域无价格）${otherStr ? ` · 他区在售：${otherStr}` : ""} · AppID: ${aid}`;
+    return `<a class="badge badge-cn-locked" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}">${esc(lbl)} ↗</a>`;
+  }
+
+  // Live in activeRegion!
+  if (inf?.priceKind === "sale" && inf.discPct > 0) {
+    const finalStr = fmtRegPrice(activeRegion, inf.finalVal);
+    const origStr = fmtRegPrice(activeRegion, inf.origVal);
+    const endStr = fmtSaleEnd(inf.endTs);
+    const prefix = prodTag || (inf.onlyHere ? `仅${regMeta.name}` : "Steam");
+    const lowHtml = inf.lowFlag ? `<span class="sale-low-dot">·新低</span>` : "";
+    const tip = [
+      `Steam ${regMeta.name}特卖 -${inf.discPct}%：现价 ${finalStr}${origStr ? `（原价 ${origStr}）` : ""}`,
+      endStr ? `截止 ${endStr}` : "",
+      inf.onlyHere ? `仅${regMeta.name}在售` : "",
+      noteLabel ? `商品名：${noteLabel}` : "",
+      `AppID: ${aid}`,
+    ].filter(Boolean).join(" · ");
+    if (compact) {
+      return `<a class="badge badge-steam-sale" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}"><span class="sale-chip">-${inf.discPct}%</span><span>${esc(prefix)} ${esc(finalStr)}</span>${lowHtml} ↗</a>`;
+    }
+    return `<a class="badge badge-steam-sale" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}"><span class="sale-chip">-${inf.discPct}%</span><span>${esc(prefix)}</span>${origStr ? ` <del class="orig-price">${esc(origStr)}</del>` : ""} <strong>${esc(finalStr)}</strong>${lowHtml} ↗</a>`;
+  }
+
+  let priceTail = "";
+  if (inf?.priceKind === "free") priceTail = " · 免费";
+  else if (inf?.priceKind === "regular") priceTail = ` · ${fmtRegPrice(activeRegion, inf.finalVal)}`;
+  else if (inf?.priceKind === "noprice") priceTail = " · 无单价";
+
+  const cls = isMusicProd ? "badge-music" : isDlcProd ? "badge-dlc" : "badge-steam-link";
+  let label = `Steam${prodTag ? ` · ${prodTag}` : ""}${priceTail || " 在售"}`;
+  if (ownsSteam && isDlcProd && !forcePrice && !priceTail) {
+    label = "Steam 形态: DLC";
+  }
+  const tip = [
+    `Steam ${regMeta.name}商店`,
+    inf?.onlyHere ? `仅${regMeta.name}在售` : "",
+    inf?.priceKind === "noprice" ? "当前区域仅捆绑销售或附赠，无单独购买价" : "",
+    noteLabel ? `商品名：${noteLabel}` : "",
+    `AppID: ${aid}`,
+  ].filter(Boolean).join(" · ");
+
+  if (label.length > 28) label = label.slice(0, 27) + "…";
+  return `<a class="badge ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}">${esc(label)} ↗</a>`;
+}
+
+function steamStoreLinkHtml(w, compact = false, showOwnedPrice = false, explicitOffer = null) {
+  const sOff = explicitOffer || pickBestSteamOfferFromList(w?.stAll, activeRegion, "prestige");
+  if (!sOff) return "";
+  const [aid, baseSt, viaRole, noteLabel, , prodCode] = sOff;
+  const ownsSteam = w.ownVers.some(v => v[0] === "steam");
+  return renderSteamOfferPill(aid, baseSt, { viaRole, noteLabel, prodCode, compact, ownsSteam, forcePrice: showOwnedPrice });
+}
+
+function releaseStoreBadgeHtml(rel, compact = false) {
+  if (rel.store !== "steam") {
+    const stLbl = CATALOG.stores[rel.store] || rel.store;
+    return rel.url
+      ? `<a class="badge badge-subtle" href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">${esc(stLbl)} ↗</a>`
+      : `<span class="badge badge-subtle">${esc(stLbl)}</span>`;
+  }
+  const prodCode = rel.kind === "soundtrack" ? 2 : (rel.kind.startsWith("dlc") ? 1 : 0);
+  const viaRole = rel.kind === "bundle" ? 1 : 0;
+  return renderSteamOfferPill(rel.extId, rel.saleCode, {
+    viaRole,
+    prodCode,
+    compact,
+    ownsSteam: false,
+    forcePrice: true,
+  });
+}
+
+/* ==================== SHARED HELPERS & CARDS / TABLES ==================== */
 
 function formatAcqLabel(acq, ord, prec, forCard = false) {
   if (acq) return `${acq} 入库`;
@@ -445,130 +932,6 @@ function summarizeOwnedVersions(vers, maxShow = 2) {
   };
 }
 
-/**
- * Render direct Steam store pill with 4-state live status, live price/discount, and Game vs DLC product type.
- */
-function steamStoreLinkHtml(w, compact = false, showOwnedPrice = false) {
-  if (!w?.st) return "";
-  const [aid, rawStCode, viaRole, noteLabel, , prodCode] = w.st;
-  const ls = getLiveSteam(aid);
-  const stCode = ls?.stCode ?? rawStCode;
-  const isDlcProd = prodCode === 1;
-  const prodSuffix = isDlcProd ? " · DLC" : "";
-  const ownsSteam = w.ownVers.some(v => v[0] === "steam");
-  const url = `https://store.steampowered.com/app/${aid}/`;
-
-  if (ownsSteam && compact && !isDlcProd && !showOwnedPrice) return "";
-
-  if ((stCode === 1 || stCode === 4) && (ls?.discPct ?? 0) > 0) {
-    const finalStr = fmtPrice(ls.cur, ls.finalCents);
-    const origStr = fmtPrice(ls.cur, ls.origCents);
-    const endStr = fmtSaleEnd(ls.endTs);
-    const tagPrefix = stCode === 4
-      ? (isDlcProd ? "锁区·DLC" : "锁区")
-      : isDlcProd
-        ? "DLC"
-        : viaRole === 1
-          ? "合集"
-          : "Steam";
-    const lowHtml = ls.lowFlag ? `<span class="sale-low-dot">·新低</span>` : "";
-    const tipParts = [
-      `Steam 实时特卖 -${ls.discPct}%：现价 ${finalStr}${origStr ? `（原价 ${origStr}）` : ""}`,
-      endStr ? `特卖截止 ${endStr}` : "",
-      ls.lowFlag ? "处于观测最低价 / 精选高性价比区间" : "",
-      noteLabel ? `商品名：${noteLabel}` : "",
-      `AppID: ${aid}`,
-    ].filter(Boolean).join(" · ");
-    if (compact) {
-      return `<a class="badge badge-steam-sale" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tipParts)}"><span class="sale-chip">-${ls.discPct}%</span><span>${esc(tagPrefix)} ${esc(finalStr)}</span>${lowHtml} ↗</a>`;
-    }
-    return `<a class="badge badge-steam-sale" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tipParts)}"><span class="sale-chip">-${ls.discPct}%</span><span>${esc(tagPrefix)}</span>${origStr ? ` <del class="orig-price">${esc(origStr)}</del>` : ""} <strong>${esc(finalStr)}</strong>${lowHtml} ↗</a>`;
-  }
-
-  const priceStr = (stCode === 1 || stCode === 4) && ls ? fmtPrice(ls.cur, ls.finalCents) : "";
-  const priceTail = priceStr ? ` · ${priceStr}` : "";
-
-  let label = `Steam 商店${prodSuffix}${priceTail}`;
-  let cls = isDlcProd ? "badge-dlc" : "badge-steam-link";
-  let tip = `打开 Steam 商店页面 (AppID: ${aid}${isDlcProd ? " · Steam 售卖形态为 DLC" : ""}${priceStr ? ` · 当前价格 ${priceStr}` : ""})`;
-
-  if (stCode === 2) {
-    label = `Steam 已下架${prodSuffix}`;
-    cls = "badge-delisted";
-    tip = `曾上架 Steam，目前已停售下架 (AppID: ${aid}${noteLabel ? ` · ${noteLabel}` : ""})`;
-  } else if (stCode === 3) {
-    label = `Steam 未发售${prodSuffix}`;
-    cls = "badge-upcoming";
-    tip = `Steam 商店页面已开启，尚未发售 (AppID: ${aid}${noteLabel ? ` · ${noteLabel}` : ""})`;
-  } else if (stCode === 4) {
-    cls = "badge-cn-locked";
-    if (viaRole === 1) {
-      label = compact ? `Steam 合集 (锁区${isDlcProd ? "·DLC" : ""})${priceTail}` : `Steam 合集 (锁国区${prodSuffix})${priceTail}`;
-    } else {
-      label = compact ? `Steam 锁国区${prodSuffix}${priceTail}` : `Steam 在售 · 锁国区${prodSuffix}${priceTail}`;
-    }
-    tip = `外区 Steam 当前在售，国区锁区 (AppID: ${aid}${priceStr ? ` · 美区 ${priceStr}` : ""}${noteLabel ? ` · ${noteLabel}` : ""})`;
-  } else if (viaRole === 1) {
-    label = compact ? `Steam 合集${prodSuffix}${priceTail}` : `Steam 合集${prodSuffix}: ${noteLabel || aid}${priceTail}`;
-    tip = `收录于 Steam《${noteLabel || aid}》(AppID: ${aid}${isDlcProd ? " · DLC 形态" : ""}${priceStr ? ` · ${priceStr}` : ""})`;
-  } else if (ownsSteam && isDlcProd && !showOwnedPrice) {
-    label = `Steam 形态: DLC${priceTail}`;
-  } else if (noteLabel && !ownsSteam && !priceStr) {
-    label = compact ? `Steam 在售${prodSuffix}` : `Steam${prodSuffix}: ${noteLabel}`;
-    tip = `Steam 当前商品名: ${noteLabel} (AppID: ${aid})`;
-  } else if (!ownsSteam) {
-    label = priceStr ? `Steam${prodSuffix} · ${priceStr}` : `Steam 在售${prodSuffix}`;
-  }
-
-  if (label.length > 28) label = label.slice(0, 27) + "…";
-  return `<a class="badge ${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}">${esc(label)} ↗</a>`;
-}
-
-function addonSteamBadgeHtml(ad, compact = false) {
-  if (ad.store !== "steam") {
-    const stLbl = CATALOG.stores[ad.store] || ad.store;
-    return ad.url
-      ? `<a class="badge badge-subtle" href="${esc(ad.url)}" target="_blank" rel="noopener noreferrer">${esc(stLbl)} ↗</a>`
-      : `<span class="badge badge-subtle">${esc(stLbl)}</span>`;
-  }
-  const prodTag = ad.kind === "soundtrack" ? "Music" : "DLC";
-  const ls = getLiveSteam(ad.extId);
-  const stCode = ls?.stCode ?? ad.saleCode;
-
-  if ((stCode === 1 || stCode === 4) && (ls?.discPct ?? 0) > 0) {
-    const finalStr = fmtPrice(ls.cur, ls.finalCents);
-    const origStr = fmtPrice(ls.cur, ls.origCents);
-    const endStr = fmtSaleEnd(ls.endTs);
-    const prefix = stCode === 4 ? `锁区·${prodTag}` : prodTag;
-    const lowHtml = ls.lowFlag ? `<span class="sale-low-dot">·新低</span>` : "";
-    const tip = [
-      `Steam 实时特卖 -${ls.discPct}%：现价 ${finalStr}${origStr ? `（原价 ${origStr}）` : ""}`,
-      endStr ? `截止 ${endStr}` : "",
-      `AppID: ${ad.extId}`,
-    ].filter(Boolean).join(" · ");
-    if (compact) {
-      return `<a class="badge badge-steam-sale" href="${esc(ad.url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}"><span class="sale-chip">-${ls.discPct}%</span><span>${esc(prefix)} ${esc(finalStr)}</span>${lowHtml} ↗</a>`;
-    }
-    return `<a class="badge badge-steam-sale" href="${esc(ad.url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}"><span class="sale-chip">-${ls.discPct}%</span><span>${esc(prefix)}</span>${origStr ? ` <del class="orig-price">${esc(origStr)}</del>` : ""} <strong>${esc(finalStr)}</strong>${lowHtml} ↗</a>`;
-  }
-
-  const priceStr = (stCode === 1 || stCode === 4) && ls ? fmtPrice(ls.cur, ls.finalCents) : "";
-  const priceTail = priceStr ? ` · ${priceStr}` : "";
-  let label = priceStr ? `Steam ${prodTag}${priceTail}` : `Steam 在售 · ${prodTag}`;
-  let cls = ad.kind === "soundtrack" ? "badge-music" : "badge-dlc";
-  if (stCode === 2) {
-    label = `Steam 已下架 · ${prodTag}`;
-    cls = "badge-delisted";
-  } else if (stCode === 3) {
-    label = `Steam 未发售 · ${prodTag}`;
-    cls = "badge-upcoming";
-  } else if (stCode === 4) {
-    label = compact ? `锁区 · ${prodTag}${priceTail}` : `Steam 锁国区 · ${prodTag}${priceTail}`;
-    cls = "badge-cn-locked";
-  }
-  return `<a class="badge ${cls}" href="${esc(ad.url)}" target="_blank" rel="noopener noreferrer" title="AppID: ${esc(ad.extId)}${priceStr ? ` · ${priceStr}` : ""}">${esc(label)} ↗</a>`;
-}
-
 function versionAcqSortTuple(vers, direction = "desc") {
   if (!vers.length) return [3, 0, 999999];
   const dated = vers.filter(v => v[4]).map(v => Number(v[4].replaceAll("-", "")));
@@ -593,10 +956,10 @@ async function ensureVnLoaded() {
   VN_LOADED = true;
 }
 
-async function ensureAddonsLoaded() {
-  if (!ADDONS) {
-    const raw = await loadJson("./data/addons.json");
-    ADDONS = (raw.items ?? []).map(hydrateAddon);
+async function ensureReleasesLoaded() {
+  if (!RELEASES) {
+    const raw = await loadJson("./data/releases.json");
+    RELEASES = (raw.items ?? []).map(r => hydrateRelease(r, raw));
   }
 }
 
@@ -705,7 +1068,7 @@ function formatQualityMeta(w, platFallback = "") {
   return platFallback;
 }
 
-function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = false) {
+function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = false, matchedSteamOff = null) {
   const versToDisplay = activeVers !== null ? activeVers : w.ownVers;
   const borrowedOnly = !versToDisplay.length && !w.ownVers.length && w.borrowedVers.length > 0;
   const ownsOtherPlatformOnly = activeVers !== null && !activeVers.length && w.ownVers.length > 0;
@@ -713,7 +1076,7 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
   const topLeft = awardBadgeHtml(w.wins, w.noms, w.awMask)
     || (w.thinky ? `<span class="badge badge-thinky">Thinky 精选</span>` : "");
   const topRight = ownsOtherPlatformOnly
-    ? `<span class="badge badge-subtle" title="已持有其他平台版本，尚未拥有当前所选渠道版本">仅他平台版</span>`
+    ? `<span class="badge badge-subtle" title="已持有其他平台版本，尚未拥有当前筛选条件对应的版本">仅他平台版</span>`
     : shareBadgeFromVers(versToDisplay, borrowedOnly);
   const verSummary = summarizeOwnedVersions(ownsOtherPlatformOnly ? w.ownVers : versToDisplay);
   const deckOwned = versToDisplay.find(v => v[3] === "verified" || v[3] === "playable")?.[3];
@@ -721,7 +1084,8 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
   const platText = w.plats.slice(0, 3).map(p => SYS_SHORT[p] || p).join(" · ") + (w.plats.length > 3 ? ` +${w.plats.length - 3}` : "");
   const hasCardAcq = Boolean(showAcq && verSummary.cardAcq);
   const rightMeta = hasCardAcq ? verSummary.cardAcq : formatQualityMeta(w, platText);
-  const stLink = steamStoreLinkHtml(w, true, showOwnedPrice);
+  const stLink = steamStoreLinkHtml(w, true, showOwnedPrice, matchedSteamOff);
+  const multiSteamBadge = w.stAll.length > 1 ? `<span class="badge badge-subtle" title="该作品在 Steam 关联 ${w.stAll.length} 个不同版本或合集条目">${w.stAll.length} 个Steam版</span>` : "";
 
   return `<article class="game-card">
     <a href="#work?id=${encodeURIComponent(w.id)}" class="card-cover-link">
@@ -738,6 +1102,7 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
       <div class="card-tags">
         ${verSummary.text ? `<span class="badge badge-ver" title="${esc(verSummary.fullTitle)}">已拥有: ${esc(verSummary.text)}</span>` : ""}
         ${stLink}
+        ${multiSteamBadge}
         ${deckToShow === "verified" ? `<span class="badge badge-deck">Deck 绿标</span>` : deckToShow === "playable" ? `<span class="badge badge-subtle">Deck 可玩</span>` : ""}
         ${w.genres.slice(0, (verSummary.text || stLink) ? 1 : 2).map(g => `<span class="badge badge-subtle">${esc(g)}</span>`).join("")}
       </div>
@@ -749,13 +1114,13 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
   </article>`;
 }
 
-function renderGameTable(items, getVers = w => w.ownVers) {
+function renderGameTable(items, getVers = w => w.ownVers, getSteamOff = () => null) {
   const rows = items.map(w => {
     const thumb = coverUrl(w.cov, "card");
     const vers = getVers(w);
     const borrowedOnly = !vers.length && !w.ownVers.length && w.borrowedVers.length > 0;
     const verSummary = summarizeOwnedVersions(vers.length ? vers : w.ownVers, 3);
-    const stLink = steamStoreLinkHtml(w, false);
+    const stLink = steamStoreLinkHtml(w, false, true, getSteamOff(w));
     const hlHtml = (w.hl ?? []).map(h => `<div class="table-award-hl">${esc(h)}</div>`).join("");
     const qualTag = formatQualityMeta(w, "");
     return `<tr>
@@ -785,54 +1150,71 @@ function renderGameTable(items, getVers = w => w.ownVers) {
     </tr>`;
   }).join("");
   return `<div class="data-table-wrap"><table class="data-table">
-    <thead><tr><th>作品名称</th><th>首发年</th><th>平台</th><th>奖项与口碑</th><th>商店形态与个人收藏</th><th>入库时间</th></tr></thead>
+    <thead><tr><th>作品名称</th><th>首发年</th><th>平台</th><th>作品奖项与口碑</th><th>关联版本与${esc(REGION_META[activeRegion].name)}价格</th><th>入库时间</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
 
-function renderAddonCard(ad) {
-  const [kindLbl, kindCls] = ADDON_KIND_BADGES[ad.kind] || ["附加内容", "badge-subtle"];
-  const p = ad.parent;
+function renderReleaseCard(rel) {
+  const [kindLbl, kindCls] = RELEASE_KIND_BADGES[rel.kind] || ["商品条目", "badge-subtle"];
+  const p = rel.primaryWork;
   const topLeft = `<span class="badge ${kindCls}">${esc(kindLbl)}</span>`;
-  const topRight = ad.ownSt === "owned"
-    ? `<span class="badge badge-owned">已拥有</span>`
-    : ad.ownSt === "borrowed_family"
+  const topRight = rel.ownSt === "owned"
+    ? (rel.shareMode !== "none"
+      ? `<span class="badge badge-share">★ ${esc(SHARE_LABELS[rel.shareMode] || "可共享")}</span>`
+      : `<span class="badge badge-owned">已拥有</span>`)
+    : rel.ownSt === "borrowed_family"
       ? `<span class="badge badge-subtle">家庭借入</span>`
       : "";
-  const stBadge = addonSteamBadgeHtml(ad, true);
-  const href = p ? `#work?id=${encodeURIComponent(p.id)}` : (ad.url || "#catalog");
+  const stBadge = releaseStoreBadgeHtml(rel, true);
+  const href = p ? `#work?id=${encodeURIComponent(p.id)}` : (rel.url || "#releases");
+  const sysText = rel.systems.slice(0, 3).map(s => SYS_SHORT[s] || s).join("·");
+  const rightMeta = rel.acqAt
+    ? `${rel.acqAt} 入库`
+    : rel.acqOrd != null
+      ? `Switch 顺位 #${rel.acqOrd}`
+      : rel.spct != null
+        ? `好评 ${rel.spct}%`
+        : (sysText || (rel.ownSt === "owned" ? "已入库" : "未拥有"));
+
+  const subLine = p && normSearch(p.title) !== normSearch(rel.name)
+    ? `所属作品：${p.title}${rel.workIds.length > 1 ? ` 等 ${rel.workIds.length} 部` : ""}`
+    : (rel.secName || (p?.dev ? `开发：${p.dev}` : ""));
 
   return `<article class="game-card">
     <a href="${esc(href)}" class="card-cover-link">
-      ${renderCoverHtml(ad.cov, ad.name, "card")}
+      ${renderCoverHtml(rel.cov, rel.name, "card")}
       <div class="cover-badges"><span>${topLeft}</span><span>${topRight}</span></div>
     </a>
     <div class="card-body">
       <div class="card-title-row">
-        <a class="card-title" href="${esc(href)}">${esc(ad.name)}</a>
+        <a class="card-title" href="${esc(href)}">${esc(rel.name)}</a>
       </div>
-      ${p ? `<div class="card-sub" title="所属本体：${esc(p.title)}">本体：${esc(p.title)}</div>` : (ad.secName ? `<div class="card-sub">${esc(ad.secName)}</div>` : "")}
+      ${subLine ? `<div class="card-sub" title="${esc(subLine)}">${esc(subLine)}</div>` : ""}
       ${p ? renderCardAwardBox(p) : ""}
       <div class="card-tags">
         ${stBadge}
+        ${rel.deck === "verified" ? `<span class="badge badge-deck">Deck 绿标</span>` : rel.deck === "playable" ? `<span class="badge badge-subtle">Deck 可玩</span>` : ""}
       </div>
       <div class="card-meta">
-        <span>${ad.year ?? "—"}${p?.dev ? ` · ${esc(p.dev)}` : ""}</span>
-        <span class="${ad.acqAt ? "acq-stamp" : ""}">${esc(ad.acqAt ? `${ad.acqAt} 入库` : ad.ownSt === "owned" ? "已入库" : ad.spct != null ? `好评 ${ad.spct}%` : "未拥有")}</span>
+        <span>${rel.year ?? "—"}${sysText ? ` · ${esc(sysText)}` : ""}</span>
+        <span class="${rel.acqAt || rel.acqOrd != null ? "acq-stamp" : ""}">${esc(rightMeta)}</span>
       </div>
     </div>
   </article>`;
 }
 
-function renderAddonTable(items) {
-  const rows = items.map(ad => {
-    const [kindLbl, kindCls] = ADDON_KIND_BADGES[ad.kind] || ["附加内容", "badge-subtle"];
-    const p = ad.parent;
-    const thumb = coverUrl(ad.cov, "card");
-    const stBadge = addonSteamBadgeHtml(ad, false);
-    const ownBadge = ad.ownSt === "owned"
-      ? `<span class="badge badge-owned">已拥有</span>`
-      : ad.ownSt === "borrowed_family"
+function renderReleaseTable(items) {
+  const rows = items.map(rel => {
+    const [kindLbl, kindCls] = RELEASE_KIND_BADGES[rel.kind] || ["商品条目", "badge-subtle"];
+    const p = rel.primaryWork;
+    const thumb = coverUrl(rel.cov, "card");
+    const stBadge = releaseStoreBadgeHtml(rel, false);
+    const ownBadge = rel.ownSt === "owned"
+      ? (rel.shareMode !== "none"
+        ? `<span class="badge badge-share">★ ${esc(SHARE_LABELS[rel.shareMode] || "可共享")}</span>`
+        : `<span class="badge badge-owned">已拥有</span>`)
+      : rel.ownSt === "borrowed_family"
         ? `<span class="badge badge-subtle">家庭借入</span>`
         : `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
     return `<tr>
@@ -840,23 +1222,23 @@ function renderAddonTable(items) {
         <div class="table-work-cell">
           ${thumb ? `<img class="table-thumb" src="${esc(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
           <span class="table-title-stack">
-            ${ad.url ? `<a href="${esc(ad.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(ad.name)}</strong></a>` : `<strong>${esc(ad.name)}</strong>`}
-            ${ad.secName ? `<small>${esc(ad.secName)}</small>` : ""}
+            ${rel.url ? `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(rel.name)}</strong></a>` : `<strong>${esc(rel.name)}</strong>`}
+            ${rel.secName ? `<small>${esc(rel.secName)}</small>` : ""}
           </span>
         </div>
       </td>
       <td><span class="badge ${kindCls}">${esc(kindLbl)}</span></td>
       <td>
-        ${p ? `<a href="#work?id=${encodeURIComponent(p.id)}"><strong>${esc(p.title)}</strong></a>` : "—"}
+        ${p ? `<a href="#work?id=${encodeURIComponent(p.id)}"><strong>${esc(p.title)}</strong></a>${rel.workIds.length > 1 ? ` <small style="color:#64748b">+${rel.workIds.length - 1}</small>` : ""}` : "—"}
         ${p?.hl?.[0] ? `<div class="table-award-hl">${esc(p.hl[0])}</div>` : ""}
       </td>
-      <td>${ad.year ?? "—"}</td>
+      <td>${esc(rel.systems.map(s => SYS_SHORT[s] || s).join("·") || "—")}</td>
       <td><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">${ownBadge} ${stBadge}</div></td>
-      <td style="white-space:nowrap;font-variant-numeric:tabular-nums;font-size:0.81rem;color:#475569">${esc(ad.acqAt ? `${ad.acqAt} 入库` : "—")}</td>
+      <td style="white-space:nowrap;font-variant-numeric:tabular-nums;font-size:0.81rem;color:#475569">${esc(formatAcqLabel(rel.acqAt, rel.acqOrd, rel.acqPrec, true) || "—")}</td>
     </tr>`;
   }).join("");
   return `<div class="data-table-wrap"><table class="data-table">
-    <thead><tr><th>附加内容名称</th><th>分类</th><th>关联游戏本体与奖项</th><th>年份</th><th>持有与商店状态</th><th>入库时间</th></tr></thead>
+    <thead><tr><th>数字商品 / 版本名称</th><th>形态</th><th>关联作品与奖项</th><th>支持系统</th><th>持有与${esc(REGION_META[activeRegion].name)}价格</th><th>入库时间</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
@@ -890,30 +1272,35 @@ function renderPagination(el, page, totalPages, onPage) {
   };
 }
 
-function sortWorks(list, mode, getVers = w => w.ownVers) {
+/* ==================== STRICT REGIONAL SORTING (WORKS & RELEASES) ==================== */
+
+function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pickBestSteamOfferFromList(w.stAll, activeRegion, mode)) {
   const copy = [...list];
   if (mode === "disc_desc") {
     copy.sort((a, b) => {
-      const la = a.st?.[0] ? getLiveSteam(a.st[0]) : null;
-      const lb = b.st?.[0] ? getLiveSteam(b.st[0]) : null;
-      const da = (la && (la.stCode === 1 || la.stCode === 4)) ? (la.discPct ?? 0) : 0;
-      const db = (lb && (lb.stCode === 1 || lb.stCode === 4)) ? (lb.discPct ?? 0) : 0;
+      const sa = getSteamOff(a);
+      const sb = getSteamOff(b);
+      const ia = sa ? getSteamRegionInfo(sa[0], activeRegion, sa[1]) : null;
+      const ib = sb ? getSteamRegionInfo(sb[0], activeRegion, sb[1]) : null;
+      const da = ia?.status === "live" ? (ia.discPct ?? 0) : 0;
+      const db = ib?.status === "live" ? (ib.discPct ?? 0) : 0;
       if ((db > 0) !== (da > 0)) return (db > 0 ? 1 : 0) - (da > 0 ? 1 : 0);
       if (db !== da) return db - da;
       const pa = a.wins * 5 + a.noms;
       const pb = b.wins * 5 + b.noms;
       if (pb !== pa) return pb - pa;
-      return (normCnyCents(la) ?? 9e9) - (normCnyCents(lb) ?? 9e9);
+      return (regComparableVal(ia) ?? 9e12) - (regComparableVal(ib) ?? 9e12);
     });
-  } else if (mode === "price_asc") {
+  } else if (mode === "price_asc" || mode === "price_desc") {
+    const dir = mode === "price_asc" ? 1 : -1;
     copy.sort((a, b) => {
-      const la = a.st?.[0] ? getLiveSteam(a.st[0]) : null;
-      const lb = b.st?.[0] ? getLiveSteam(b.st[0]) : null;
-      const ca = normCnyCents(la);
-      const cb = normCnyCents(lb);
-      if ((ca !== null) !== (cb !== null)) return (ca !== null ? 0 : 1) - (cb !== null ? 0 : 1);
-      if (ca !== cb) return (ca ?? 9e9) - (cb ?? 9e9);
-      return (lb?.discPct ?? 0) - (la?.discPct ?? 0) || (b.wins * 5 + b.noms) - (a.wins * 5 + a.noms);
+      const sa = getSteamOff(a);
+      const sb = getSteamOff(b);
+      const va = sa ? regComparableVal(getSteamRegionInfo(sa[0], activeRegion, sa[1])) : null;
+      const vb = sb ? regComparableVal(getSteamRegionInfo(sb[0], activeRegion, sb[1])) : null;
+      if ((va !== null) !== (vb !== null)) return (va !== null ? 0 : 1) - (vb !== null ? 0 : 1);
+      if (va !== vb) return dir * ((va ?? 0) - (vb ?? 0));
+      return (b.wins * 5 + b.noms) - (a.wins * 5 + a.noms);
     });
   } else if (mode === "acq_desc" || mode === "acq_asc") {
     const dir = mode === "acq_desc" ? "desc" : "asc";
@@ -942,41 +1329,41 @@ function sortWorks(list, mode, getVers = w => w.ownVers) {
   return copy;
 }
 
-function sortAddons(list, mode) {
+function sortReleases(list, mode) {
   const copy = [...list];
-  const kindPrio = { dlc_substantive: 0, soundtrack: 1, dlc_minor: 2 };
+  const kindPrio = { game: 0, dlc_work: 1, bundle: 2, dlc_substantive: 3, soundtrack: 4, dlc_minor: 5, demo: 6 };
   if (mode === "disc_desc") {
     copy.sort((a, b) => {
-      const la = a.store === "steam" ? getLiveSteam(a.extId) : null;
-      const lb = b.store === "steam" ? getLiveSteam(b.extId) : null;
-      const da = (la && (la.stCode === 1 || la.stCode === 4)) ? (la.discPct ?? 0) : 0;
-      const db = (lb && (lb.stCode === 1 || lb.stCode === 4)) ? (lb.discPct ?? 0) : 0;
+      const ia = a.store === "steam" ? getSteamRegionInfo(a.extId, activeRegion, a.saleCode) : null;
+      const ib = b.store === "steam" ? getSteamRegionInfo(b.extId, activeRegion, b.saleCode) : null;
+      const da = ia?.status === "live" ? (ia.discPct ?? 0) : 0;
+      const db = ib?.status === "live" ? (ib.discPct ?? 0) : 0;
       if ((db > 0) !== (da > 0)) return (db > 0 ? 1 : 0) - (da > 0 ? 1 : 0);
       if (db !== da) return db - da;
-      const pa = (a.parent?.wins ?? 0) * 5 + (a.parent?.noms ?? 0);
-      const pb = (b.parent?.wins ?? 0) * 5 + (b.parent?.noms ?? 0);
-      return pb - pa || (normCnyCents(la) ?? 9e9) - (normCnyCents(lb) ?? 9e9);
+      const pa = (a.primaryWork?.wins ?? 0) * 5 + (a.primaryWork?.noms ?? 0);
+      const pb = (b.primaryWork?.wins ?? 0) * 5 + (b.primaryWork?.noms ?? 0);
+      return pb - pa || (regComparableVal(ia) ?? 9e12) - (regComparableVal(ib) ?? 9e12);
     });
-  } else if (mode === "price_asc") {
+  } else if (mode === "price_asc" || mode === "price_desc") {
+    const dir = mode === "price_asc" ? 1 : -1;
     copy.sort((a, b) => {
-      const la = a.store === "steam" ? getLiveSteam(a.extId) : null;
-      const lb = b.store === "steam" ? getLiveSteam(b.extId) : null;
-      const ca = normCnyCents(la);
-      const cb = normCnyCents(lb);
-      if ((ca !== null) !== (cb !== null)) return (ca !== null ? 0 : 1) - (cb !== null ? 0 : 1);
-      if (ca !== cb) return (ca ?? 9e9) - (cb ?? 9e9);
-      return (lb?.discPct ?? 0) - (la?.discPct ?? 0) || a.name.localeCompare(b.name, "zh-CN");
+      const va = a.store === "steam" ? regComparableVal(getSteamRegionInfo(a.extId, activeRegion, a.saleCode)) : null;
+      const vb = b.store === "steam" ? regComparableVal(getSteamRegionInfo(b.extId, activeRegion, b.saleCode)) : null;
+      if ((va !== null) !== (vb !== null)) return (va !== null ? 0 : 1) - (vb !== null ? 0 : 1);
+      if (va !== vb) return dir * ((va ?? 0) - (vb ?? 0));
+      return a.name.localeCompare(b.name, "zh-CN");
     });
   } else if (mode === "rating") {
-    const scoreOf = ad => (ad.scnt ?? 0) >= 10 ? (ad.spct ?? -1) : -1;
+    const scoreOf = r => (r.scnt ?? 0) >= 15 ? (r.spct ?? -1) : (r.primaryWork?.mc ?? r.primaryWork?.oc ?? -1);
     copy.sort((a, b) => scoreOf(b) - scoreOf(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || a.name.localeCompare(b.name, "zh-CN"));
   } else if (mode === "acq_desc" || mode === "acq_asc") {
     const dir = mode === "acq_desc" ? -1 : 1;
     copy.sort((a, b) => {
-      const hasA = a.acqAt ? 0 : a.ownSt === "owned" ? 1 : 2;
-      const hasB = b.acqAt ? 0 : b.ownSt === "owned" ? 1 : 2;
-      if (hasA !== hasB) return hasA - hasB;
-      if (hasA === 0) return dir * a.acqAt.localeCompare(b.acqAt) || a.name.localeCompare(b.name, "zh-CN");
+      const ba = a.acqAt ? 0 : a.acqOrd != null ? 1 : a.ownSt === "owned" ? 2 : 3;
+      const bb = b.acqAt ? 0 : b.acqOrd != null ? 1 : b.ownSt === "owned" ? 2 : 3;
+      if (ba !== bb) return ba - bb;
+      if (ba === 0) return dir * a.acqAt.localeCompare(b.acqAt) || a.name.localeCompare(b.name, "zh-CN");
+      if (ba === 1) return -dir * (a.acqOrd - b.acqOrd);
       return a.name.localeCompare(b.name, "zh-CN");
     });
   } else if (mode === "newest") {
@@ -987,30 +1374,49 @@ function sortAddons(list, mode) {
     copy.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   } else {
     copy.sort((a, b) => {
-      const pa = (a.parent?.wins ?? 0) * 5 + (a.parent?.noms ?? 0);
-      const pb = (b.parent?.wins ?? 0) * 5 + (b.parent?.noms ?? 0);
-      return (kindPrio[a.kind] ?? 9) - (kindPrio[b.kind] ?? 9) || pb - pa || (b.year ?? 0) - (a.year ?? 0);
+      const pa = (a.primaryWork?.wins ?? 0) * 5 + (a.primaryWork?.noms ?? 0);
+      const pb = (b.primaryWork?.wins ?? 0) * 5 + (b.primaryWork?.noms ?? 0);
+      return (kindPrio[a.kind] ?? 9) - (kindPrio[b.kind] ?? 9) || pb - pa || (b.ownSt === "owned" ? 1 : 0) - (a.ownSt === "owned" ? 1 : 0) || (b.year ?? 0) - (a.year ?? 0);
     });
   }
   return copy;
 }
 
-/* ==================== 1. CATALOG VIEW ==================== */
+/* ==================== 1. UNIFIED TWO-OBJECT BROWSER (WORKS & RELEASES) ==================== */
+
+let ACTIVE_FACETS = null;
+
+function updateRegionUI() {
+  const regMeta = REGION_META[activeRegion];
+  $$("#region-switch button").forEach(b => b.classList.toggle("active", b.dataset.region === activeRegion));
+  $("#f-reg-avail-label").textContent = `${regMeta.name}上架`;
+  $("#f-reg-deal-label").textContent = `${regMeta.name}特卖`;
+  $("#fpill-reg-live").textContent = `${regMeta.name}在售可购`;
+  $("#fpill-reg-locked").textContent = `锁${regMeta.name} (他区在售)`;
+  $("#fpill-reg-only").textContent = `仅${regMeta.name}在售`;
+
+  if (CATALOG) {
+    const s = CATALOG.stats;
+    const saleMap = LIVE?.stats?.steam_on_sale;
+    const saleCnt = typeof saleMap === "object" ? saleMap?.[activeRegion] : saleMap;
+    const liveStamp = LIVE?.updated_at ? LIVE.updated_at.slice(0, 16).replace("T", " ") : "";
+    $("#topbar-stats").innerHTML = `
+      <span>收藏 <strong>${fmtNum(s.owned_works)}</strong></span>
+      <span>Steam有奖 <strong>${fmtNum(s.awarded_steam_owned)}/${fmtNum(s.awarded_steam_works)}</strong></span>
+      ${saleCnt != null
+        ? `<a class="topbar-sale-link" href="#works?award=any_award&store=steam&deal=sale&own=unowned&sort=disc_desc" title="点击查看${esc(regMeta.name)}打折中的未拥有有奖作品（动态指标刷新于 ${esc(liveStamp)}）">${esc(regMeta.name)}特卖 <strong>${fmtNum(saleCnt)}</strong></a>`
+        : `<span>奖项 <strong>${fmtNum(s.award_series)}</strong> 系列</span>`}
+    `;
+    $("#footer-sync-stamp").textContent = liveStamp
+      ? `个人收藏同步: ${CATALOG.updated} · 四区价格与口碑刷新: ${liveStamp}`
+      : `最近同步: ${CATALOG.updated}`;
+  }
+}
+
 function initCatalogFilters() {
-  const s = CATALOG.stats;
-  const liveSaleCnt = LIVE?.stats?.steam_on_sale;
-  const liveStamp = LIVE?.updated_at ? LIVE.updated_at.slice(0, 16).replace("T", " ") : "";
-  $("#topbar-stats").innerHTML = `
-    <span>已收藏 <strong>${fmtNum(s.owned_works)}</strong></span>
-    <span>可共享 <strong>${fmtNum(s.shareable_works)}</strong></span>
-    <span>Steam 有奖 <strong>${fmtNum(s.awarded_steam_owned)}/${fmtNum(s.awarded_steam_works)}</strong></span>
-    ${liveSaleCnt != null
-      ? `<a class="topbar-sale-link" href="#catalog?store=steam_sale&ownership=unowned&honor=any_award&sort=disc_desc" title="点击查看当前打折中的未拥有有奖游戏（动态指标更新于 ${esc(liveStamp)}）">特卖中 <strong>${fmtNum(liveSaleCnt)}</strong></a>`
-      : `<span>奖项 <strong>${fmtNum(s.award_series)}</strong> 系列</span>`}
-  `;
-  $("#footer-sync-stamp").textContent = liveStamp
-    ? `收藏同步: ${CATALOG.updated} · 动态价格与口碑刷新: ${liveStamp}`
-    : `最近同步: ${CATALOG.updated}`;
+  SERIES_SHORT_MAP = new Map((CATALOG.award_series_list ?? []).map(sr => [sr.id, sr]));
+  $("#f-award-series").innerHTML = `<option value="">全部 30 个奖项系列</option>` +
+    (CATALOG.award_series_list ?? []).map(sr => `<option value="${esc(sr.id)}">${esc(sr.name)}</option>`).join("");
 
   const platCounts = new Map();
   const genreCounts = new Map();
@@ -1021,14 +1427,14 @@ function initCatalogFilters() {
     if (w.year) years.add(w.year);
   }
 
-  $("#cat-platform").innerHTML = `<option value="">全部平台</option>` +
+  $("#f-system").innerHTML = `<option value="">全部系统与掌机</option>` +
     `<option value="__deck">Steam Deck 验证 / 可玩</option>` +
     [...platCounts.entries()].sort((a, b) => b[1] - a[1]).map(([p, c]) => `<option value="${esc(p)}">${esc(p)} (${fmtNum(c)})</option>`).join("");
 
-  $("#cat-genre").innerHTML = `<option value="">全部类型</option>` +
+  $("#f-genre").innerHTML = `<option value="">全部游戏类型</option>` +
     [...genreCounts.entries()].sort((a, b) => b[1] - a[1]).map(([g, c]) => `<option value="${esc(g)}">${esc(g)} (${fmtNum(c)})</option>`).join("");
 
-  $("#cat-year").innerHTML = `<option value="">全部年份</option>` +
+  $("#f-year").innerHTML = `<option value="">全部发行年份</option>` +
     `<optgroup label="按年代分段">` +
     `<option value="decade:2020s">2020 年代 (2020–)</option>` +
     `<option value="decade:2010s">2010 年代 (2010–2019)</option>` +
@@ -1038,166 +1444,216 @@ function initCatalogFilters() {
     `</optgroup><optgroup label="具体年份">` +
     [...years].sort((a, b) => b - a).map(y => `<option value="${y}">${y} 年</option>`).join("") +
     `</optgroup>`;
+
+  updateRegionUI();
 }
 
-async function renderCatalog(params) {
-  const form = $("#catalog-form");
+function syncFacetControlsUI(f, mode) {
+  const regName = REGION_META[activeRegion].name;
+  $("#cat-q").value = f.q;
+  $("#cat-sort").value = f.sort;
+  $("#cat-q").placeholder = mode === "releases"
+    ? "搜索具体数字商品、版本名、DLC、原声音轨、AppID 或所属作品…"
+    : "搜索作品中文名、原名、制作团队或关联版本名称…";
 
-  // Transparently map legacy URL params (?scope=all, ?owned=1, ?shareable=1, ?mac=1, ?awarded=1, ?decade=...)
-  let kindVal = params.get("kind") || (params.get("scope") === "all" ? "all_vn" : "");
-  let storeVal = params.get("store") ?? "";
-  let ownSel = params.get("ownership") || (params.get("shareable") === "1" ? "share_any" : params.get("owned") === "1" ? "owned" : "");
-  let honorVal = params.get("honor") || (params.get("awarded") === "1" ? "any_award" : "");
-  let platVal = params.get("platform") || (params.get("mac") === "1" ? "macOS" : "");
-  let genreVal = params.get("genre") ?? "";
-  let yearVal = params.get("year") || (params.get("decade") ? `decade:${params.get("decade")}` : "");
-  const q = params.get("q") ?? "";
-  const sort = params.get("sort") || "prestige";
+  $("#release-scope-bar").hidden = mode !== "releases";
+  if (mode === "releases") {
+    $$("#release-scope-bar .scope-pill").forEach(b => b.classList.toggle("active", b.dataset.rkind === f.rkind));
+  }
 
-  form.elements.q.value = q;
-  form.elements.kind.value = kindVal;
-  form.elements.store.value = storeVal;
-  form.elements.ownership.value = ownSel;
-  form.elements.honor.value = honorVal;
-  form.elements.platform.value = platVal;
-  form.elements.genre.value = genreVal;
-  form.elements.year.value = yearVal;
-  $("#cat-sort").value = sort;
+  $("#f-work-prod-row").hidden = mode !== "works";
+  $("#f-include-vn").hidden = mode !== "works";
+  $("#f-include-vn").classList.toggle("active", Boolean(f.incVn));
+  $("#facet-work-hint").textContent = mode === "works" ? "作用于抽象游戏本身" : "按所属作品的奖项与口碑筛选该商品";
+  $("#facet-rel-hint").textContent = mode === "works" ? "筛出至少存在一个满足全部条件版本的作品" : "直接作用于当前数字商品版本";
 
-  const isAddonMode = ["addons_core", "dlc_substantive", "soundtrack", "dlc_minor", "addons_all"].includes(kindVal);
-  const tokens = normSearch(q).split(/\s+/).filter(Boolean);
-  const hasFilter = Boolean(q || kindVal || storeVal || ownSel || honorVal || platVal || genreVal || yearVal);
-  $("#cat-reset").hidden = !hasFilter;
+  for (const key of ["award", "store", "prod", "avail", "deal", "own"]) {
+    $$(`[data-facet="${key}"] .fpill`).forEach(b => b.classList.toggle("active", b.dataset.val === (f[key] || "")));
+  }
+  $$("#f-qual-pills .fpill").forEach(b => b.classList.toggle("active", f.quals.has(b.dataset.qual)));
+  $("#f-award-series").value = f.series;
+  $("#f-genre").value = f.genre;
+  $("#f-year").value = f.year;
+  $("#f-system").value = f.system;
 
-  if (isAddonMode) {
-    if (!ADDONS) {
-      $("#cat-count").textContent = "正在载入 DLC 与原声音轨索引…";
-      await ensureAddonsLoaded();
+  // Build active removable filter chips
+  const chips = [];
+  if (f.award) chips.push({ label: FACET_CHIP_LABELS.award[f.award] || f.award, clear: () => { f.award = ""; } });
+  if (f.series) {
+    const srName = SERIES_SHORT_MAP.get(f.series)?.short || f.series;
+    chips.push({ label: `奖项系列: ${srName}`, clear: () => { f.series = ""; } });
+  }
+  for (const qv of f.quals) {
+    chips.push({ label: FACET_CHIP_LABELS.qual[qv] || qv, clear: () => { f.quals.delete(qv); } });
+  }
+  if (f.genre) chips.push({ label: `类型: ${f.genre}`, clear: () => { f.genre = ""; } });
+  if (f.year) chips.push({ label: `年份: ${f.year.replace("decade:", "")}`, clear: () => { f.year = ""; } });
+  if (mode === "works" && f.incVn) chips.push({ label: "含未上架视觉小说", clear: () => { f.incVn = false; } });
+  if (f.store) {
+    const stName = f.store === "no_steam" ? "未上架 Steam" : (CATALOG.stores[f.store] || "Steam");
+    chips.push({ label: `渠道: ${stName}`, clear: () => { f.store = ""; } });
+  }
+  if (mode === "works" && f.prod) chips.push({ label: FACET_CHIP_LABELS.prod[f.prod] || f.prod, clear: () => { f.prod = ""; } });
+  if (f.avail) {
+    const availMap = {
+      live: `${regName}在售`, locked: `锁${regName}`, any_live: "任一区在售",
+      only_here: `仅${regName}在售`, upcoming: "未发售", delisted: "已下架", noprice: "无单独售价",
+    };
+    chips.push({ label: `状态: ${availMap[f.avail] || f.avail}`, clear: () => { f.avail = ""; } });
+  }
+  if (f.deal) chips.push({ label: `${regName}${FACET_CHIP_LABELS.deal[f.deal] || f.deal}`, clear: () => { f.deal = ""; } });
+  if (f.own) chips.push({ label: FACET_CHIP_LABELS.own[f.own] || f.own, clear: () => { f.own = ""; } });
+  if (f.system) chips.push({ label: `系统: ${f.system === "__deck" ? "Steam Deck" : f.system}`, clear: () => { f.system = ""; } });
+
+  const badgeEl = $("#facet-badge-count");
+  badgeEl.hidden = chips.length === 0;
+  badgeEl.textContent = String(chips.length);
+  $("#btn-toggle-facets").classList.toggle("has-active", chips.length > 0);
+  $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
+  $("#facet-drawer").hidden = !facetDrawerOpen;
+
+  const chipsBar = $("#active-chips-bar");
+  if (!chips.length && !f.q.trim()) {
+    chipsBar.hidden = true;
+    chipsBar.innerHTML = "";
+  } else {
+    chipsBar.hidden = false;
+    chipsBar.innerHTML = `<span style="color:#64748b">当前条件：</span>` +
+      (f.q.trim() ? `<button type="button" class="active-chip" data-chip-idx="q">关键词: ${esc(f.q.trim())} ×</button>` : "") +
+      chips.map((c, idx) => `<button type="button" class="active-chip" data-chip-idx="${idx}">${esc(c.label)} ×</button>`).join("") +
+      `<button type="button" class="active-chip-clear" data-chip-idx="all">清空全部</button>`;
+    chipsBar.onclick = e => {
+      const btn = e.target.closest("[data-chip-idx]");
+      if (!btn) return;
+      const k = btn.dataset.chipIdx;
+      if (k === "all") {
+        navigate(objMode, activeRegion !== "cn" ? new URLSearchParams(`reg=${activeRegion}`) : new URLSearchParams(), false);
+        return;
+      }
+      if (k === "q") f.q = "";
+      else chips[Number(k)]?.clear();
+      pushFacetState();
+    };
+  }
+}
+
+function pushFacetState() {
+  if (!ACTIVE_FACETS) return;
+  navigate(objMode, facetsToParams(ACTIVE_FACETS, objMode), true);
+}
+
+async function renderUnifiedBrowser(viewName, params) {
+  const { mode, f } = parseFacetsFromParams(viewName, params);
+  objMode = mode;
+  ACTIVE_FACETS = f;
+  syncFacetControlsUI(f, mode);
+
+  const tokens = normSearch(f.q).split(/\s+/).filter(Boolean);
+
+  if (mode === "releases") {
+    if (!RELEASES) {
+      $("#cat-count").textContent = "正在载入版本与商品目录…";
+      await ensureReleasesLoaded();
     }
-    const filteredAddons = ADDONS.filter(ad => {
-      if (kindVal === "addons_core" && ad.kind !== "dlc_substantive" && ad.kind !== "soundtrack") return false;
-      if (kindVal === "dlc_substantive" && ad.kind !== "dlc_substantive") return false;
-      if (kindVal === "soundtrack" && ad.kind !== "soundtrack") return false;
-      if (kindVal === "dlc_minor" && ad.kind !== "dlc_minor") return false;
+    const ownMode = f.own || "";
+    const filteredRel = RELEASES.filter(rel => {
+      // 1. Release concrete product scope
+      if (!f.rkind) {
+        if (rel.kind === "dlc_minor" || rel.kind === "demo") return false;
+      } else if (f.rkind === "game_only" && rel.kind !== "game" && rel.kind !== "bundle") return false;
+      else if (f.rkind === "addons_core" && rel.kind !== "dlc_substantive" && rel.kind !== "soundtrack" && rel.kind !== "dlc_work") return false;
+      else if (["dlc_substantive", "soundtrack", "dlc_work", "dlc_minor"].includes(f.rkind) && rel.kind !== f.rkind) return false;
 
-      const ls = ad.store === "steam" ? getLiveSteam(ad.extId) : null;
-      const effSaleCode = ls?.stCode ?? ad.saleCode;
+      // 2. Store & Region Availability + Deal
+      if (f.store === "no_steam" && rel.store === "steam") return false;
+      if (f.store && f.store !== "no_steam" && rel.store !== f.store) return false;
+      if (f.avail || f.deal) {
+        if (rel.store !== "steam") return false;
+        const inf = getSteamRegionInfo(rel.extId, activeRegion, rel.saleCode);
+        if (!matchesSteamAvailAndDeal(inf, f.avail, f.deal)) return false;
+      }
 
-      if (storeVal === "steam_any" && ad.store !== "steam") return false;
-      if (storeVal === "steam_live" && (ad.store !== "steam" || (effSaleCode !== 1 && effSaleCode !== 4))) return false;
-      if (storeVal === "steam_cn" && (ad.store !== "steam" || effSaleCode !== 1)) return false;
-      if (storeVal === "steam_cn_locked" && (ad.store !== "steam" || effSaleCode !== 4)) return false;
-      if (storeVal === "steam_upcoming" && (ad.store !== "steam" || effSaleCode !== 3)) return false;
-      if (storeVal === "steam_delisted" && (ad.store !== "steam" || effSaleCode !== 2)) return false;
-      if (storeVal === "steam_sale" && (ad.store !== "steam" || (effSaleCode !== 1 && effSaleCode !== 4) || (ls?.discPct ?? 0) <= 0)) return false;
-      if (storeVal === "steam_sale_50" && (ad.store !== "steam" || (effSaleCode !== 1 && effSaleCode !== 4) || (ls?.discPct ?? 0) < 50)) return false;
-      if (storeVal === "steam_sale_75" && (ad.store !== "steam" || (effSaleCode !== 1 && effSaleCode !== 4) || (ls?.discPct ?? 0) < 75)) return false;
-      if (storeVal === "steam_free" && (ad.store !== "steam" || (effSaleCode !== 1 && effSaleCode !== 4) || ls?.cur !== 0)) return false;
-      if (storeVal === "steam_dlc_type" && (ad.store !== "steam" || ad.kind === "soundtrack")) return false;
-      if (storeVal === "steam_game_type") return false;
-      if (storeVal === "no_steam" && ad.store === "steam") return false;
-      if (storeVal && !storeVal.startsWith("steam_") && storeVal !== "no_steam" && ad.store !== storeVal) return false;
+      // 3. Ownership & Sharing
+      if (ownMode === "owned" && rel.ownSt !== "owned") return false;
+      if (ownMode === "unowned" && rel.ownSt === "owned") return false;
+      if (ownMode === "borrowed" && rel.ownSt !== "borrowed_family") return false;
+      if (ownMode === "share_any" && (rel.ownSt !== "owned" || rel.shareMode === "none")) return false;
+      if (ownMode === "steam_family" && (rel.ownSt !== "owned" || rel.shareMode !== "steam_family")) return false;
+      if (ownMode === "switch_card" && (rel.ownSt !== "owned" || rel.shareMode !== "switch_virtual_card")) return false;
+      if (ownMode === "gog_drm_free" && (rel.ownSt !== "owned" || rel.shareMode !== "gog_drm_free")) return false;
 
-      if (ownSel === "owned" && ad.ownSt !== "owned") return false;
-      if (ownSel === "unowned" && ad.ownSt === "owned") return false;
-      if (ownSel === "borrowed" && ad.ownSt !== "borrowed_family") return false;
-      if (["share_any", "steam_family", "switch_card", "gog_drm_free"].includes(ownSel) && ad.ownSt !== "owned") return false;
+      // 4. System & Handheld
+      if (f.system === "__deck" && rel.deck !== "verified" && rel.deck !== "playable") return false;
+      if (f.system && f.system !== "__deck" && !rel.systems.includes(f.system)) return false;
 
-      if (honorVal && !matchesHonor(ad.parent, honorVal)) return false;
-      if (platVal === "__deck" && !ad.parent?.deck) return false;
-      if (platVal && platVal !== "__deck" && !ad.systems.includes(platVal)) return false;
-      if (genreVal && !(ad.parent?.genres ?? []).includes(genreVal)) return false;
-      if (yearVal && !matchesYearFilter(ad.year, yearVal)) return false;
-      if (tokens.length && !tokens.every(t => ad.search.includes(t))) return false;
+      // 5. Pullback of Work predicates along π(rel): matches if ANY linked Work satisfies Work predicates!
+      const hasWorkFilter = Boolean(f.award || f.series || f.quals.size || f.genre);
+      if (hasWorkFilter) {
+        if (!rel.allWorks.length || !rel.allWorks.some(w => matchesSingleWorkPreds(w, { ...f, year: "" }))) return false;
+      }
+      if (f.year && !matchesYearFilter(rel.year, f.year)) return false;
+      if (tokens.length && !tokens.every(t => rel.search.includes(t))) return false;
       return true;
     });
 
-    const sortedAd = sortAddons(filteredAddons, sort);
-    const pg = paginateList(sortedAd, params.get("page"), currentLayout === "grid" ? 36 : 50);
-    $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 项附加内容`;
+    const sortedRel = sortReleases(filteredRel, f.sort);
+    const pg = paginateList(sortedRel, params.get("page"), currentLayout === "grid" ? 36 : 50);
+    $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 个商品版本`;
     $("#cat-results").innerHTML = pg.slice.length
       ? (currentLayout === "grid"
-        ? `<div class="cards-grid">${pg.slice.map(renderAddonCard).join("")}</div>`
-        : renderAddonTable(pg.slice))
-      : `<div class="empty-state">没有符合当前条件的 DLC 或原声音轨。</div>`;
+        ? `<div class="cards-grid">${pg.slice.map(renderReleaseCard).join("")}</div>`
+        : renderReleaseTable(pg.slice))
+      : `<div class="empty-state">没有同时满足当前条件的数字商品或版本。</div>`;
     renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
-      const next = new URLSearchParams(params);
+      const next = facetsToParams(f, "releases");
       next.set("page", String(nextP));
-      navigate("catalog", next, false);
+      navigate("releases", next, false);
     });
-    lastListHash = location.hash || "#catalog";
+    lastListHash = location.hash || "#releases";
     return;
   }
 
-  if (kindVal === "all_vn" && !VN_LOADED) {
-    $("#cat-count").textContent = "正在载入未上架视觉小说索引…";
+  // Works Mode ("作品")
+  if (f.incVn && !VN_LOADED) {
+    $("#cat-count").textContent = "正在载入未上架视觉小说作品索引…";
     await ensureVnLoaded();
   }
 
-  let ownState = "";
-  let shareMode = "";
-  if (ownSel === "unowned") ownState = "unowned";
-  else if (ownSel === "borrowed") ownState = "borrowed";
-  else if (["steam_family", "switch_card", "gog_drm_free"].includes(ownSel)) {
-    ownState = "owned";
-    shareMode = ownSel;
-  } else if (ownSel === "share_any" || ownSel === "owned") {
-    ownState = "owned";
-  }
-
-  const isScoped = Boolean(storeVal || ownState);
-  $("#cat-plat-label").textContent = isScoped ? "对应版本系统" : "系统与掌机";
-
+  const isRelScoped = Boolean(f.store || f.prod || f.avail || f.deal || f.own || f.system);
   const matchedVersMap = new Map();
-  const pool = kindVal === "all_vn" ? ALL_WORKS : MAINSTREAM_WORKS;
-  const filtered = pool.filter(w => {
-    const res = matchesStoreAndOwnership(w, {
-      store: storeVal,
-      ownState,
-      shareMode,
-      shareable: ownSel === "share_any",
-      system: platVal,
-    });
-    if (!res.ok) return false;
-    if (isScoped) matchedVersMap.set(w.id, res.vers);
-    if (!matchesHonor(w, honorVal)) return false;
-    if (genreVal && !w.genres.includes(genreVal)) return false;
-    if (!matchesYearFilter(w.year, yearVal)) return false;
+  const matchedSteamOffMap = new Map();
+  const pool = f.incVn ? ALL_WORKS : MAINSTREAM_WORKS;
+
+  const filteredWorks = pool.filter(w => {
+    if (!matchesSingleWorkPreds(w, f)) return false;
+    const relRes = matchWorkReleases(w, f, activeRegion);
+    if (!relRes.ok) return false;
+    if (isRelScoped) matchedVersMap.set(w.id, relRes.vers);
+    if (relRes.steamOff) matchedSteamOffMap.set(w.id, relRes.steamOff);
     if (tokens.length && !tokens.every(t => w.search.includes(t))) return false;
     return true;
   });
 
   const getVers = w => matchedVersMap.has(w.id) ? matchedVersMap.get(w.id) : w.ownVers;
-  const showAcqOnCards = sort === "acq_desc" || sort === "acq_asc";
-  const showOwnedPrice = storeVal.startsWith("steam_sale") || storeVal === "steam_free" || sort === "disc_desc" || sort === "price_asc";
-  const sorted = sortWorks(filtered, sort, getVers);
-  const pg = paginateList(sorted, params.get("page"), currentLayout === "grid" ? 36 : 50);
-  $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 款作品`;
+  const getSteamOff = w => matchedSteamOffMap.get(w.id) || pickBestSteamOfferFromList(w.stAll, activeRegion, f.sort);
+  const showAcqOnCards = f.sort === "acq_desc" || f.sort === "acq_asc";
+  const showOwnedPrice = Boolean(f.deal || f.avail || f.sort === "disc_desc" || f.sort === "price_asc" || f.sort === "price_desc");
+
+  const sortedWorks = sortWorks(filteredWorks, f.sort, getVers, getSteamOff);
+  const pg = paginateList(sortedWorks, params.get("page"), currentLayout === "grid" ? 36 : 50);
+  $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 部作品`;
   $("#cat-results").innerHTML = pg.slice.length
     ? (currentLayout === "grid"
-      ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.has(w.id) ? matchedVersMap.get(w.id) : null, showAcqOnCards, showOwnedPrice)).join("")}</div>`
-      : renderGameTable(pg.slice, getVers))
-    : `<div class="empty-state">没有符合当前筛选条件的作品。</div>`;
+      ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.has(w.id) ? matchedVersMap.get(w.id) : null, showAcqOnCards, showOwnedPrice, getSteamOff(w))).join("")}</div>`
+      : renderGameTable(pg.slice, getVers, getSteamOff))
+    : `<div class="empty-state">没有同时满足当前条件的作品。</div>`;
 
   renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
-    const next = new URLSearchParams(params);
+    const next = facetsToParams(f, "works");
     next.set("page", String(nextP));
-    navigate("catalog", next, false);
+    navigate("works", next, false);
   });
-  lastListHash = location.hash || "#catalog";
-}
-
-function syncCatalogFromForm() {
-  const form = $("#catalog-form");
-  const next = new URLSearchParams();
-  const q = form.elements.q.value.trim();
-  if (q) next.set("q", q);
-  for (const sel of ["kind", "store", "ownership", "honor", "platform", "genre", "year"]) {
-    if (form.elements[sel].value) next.set(sel, form.elements[sel].value);
-  }
-  const sort = $("#cat-sort").value;
-  if (sort && sort !== "prestige") next.set("sort", sort);
-  navigate("catalog", next, true);
+  lastListHash = location.hash || "#works";
 }
 
 /* ==================== 2. AWARDS VIEW ==================== */
@@ -1372,8 +1828,13 @@ function renderAwardsView(params) {
   const tokens = normSearch(q).split(/\s+/).filter(Boolean);
   $("#aw-reset").hidden = !(sector || activeSeries || activeEditionId || activeYearOnly || domain || activeCat || resultF || q || needWorkCheck);
 
-  const ownStateMapped = ownRaw === "owned_mac" ? "owned" : ownRaw === "unowned_mac" ? "unowned" : ownRaw;
-  const macMapped = ownRaw === "owned_mac" || ownRaw === "unowned_mac";
+  const subParams = new URLSearchParams();
+  if (store) subParams.set("store", store);
+  if (ownRaw === "owned_mac") { subParams.set("own", "owned"); subParams.set("system", "macOS"); }
+  else if (ownRaw === "unowned_mac") { subParams.set("own", "unowned"); subParams.set("system", "macOS"); }
+  else if (ownRaw === "shareable") subParams.set("own", "share_any");
+  else if (ownRaw) subParams.set("own", ownRaw);
+  const { f: awRelFacets } = parseFacetsFromParams("works", subParams);
 
   const finalMatches = baseMatches.filter(r => {
     if (activeCat && r[1] !== activeCat) return false;
@@ -1385,17 +1846,10 @@ function renderAwardsView(params) {
 
     const w = r[5] ? WORK_BY_ID.get(r[5]) : null;
     if (needWorkCheck) {
-      if (!w) return false;
-      const mRes = matchesStoreAndOwnership(w, {
-        store,
-        ownState: ownStateMapped,
-        shareable: ownStateMapped === "shareable",
-        mac: macMapped,
-      });
-      if (!mRes.ok) return false;
+      if (!w || !matchWorkReleases(w, awRelFacets, activeRegion).ok) return false;
     }
     if (tokens.length) {
-      const hay = normSearch([r[1], r[2], r[6], r[7], w?.title, w?.subtitle, w?.st?.[3]].filter(Boolean).join(" "));
+      const hay = normSearch([r[1], r[2], r[6], r[7], w?.title, w?.subtitle].filter(Boolean).join(" "));
       if (!tokens.every(t => hay.includes(t))) return false;
     }
     return true;
@@ -1533,7 +1987,7 @@ function renderAwardsTable(records) {
     const sr = SERIES_BY_ID.get(sid);
     const w = wid ? WORK_BY_ID.get(wid) : null;
     const verSum = w ? summarizeOwnedVersions(w.ownVers, 2) : null;
-    const stLink = w ? steamStoreLinkHtml(w, false) : "";
+    const stLink = w ? steamStoreLinkHtml(w, false, true) : "";
     const isWin = res === "winner" || res === "inductee";
     const rankText = place
       ? `${isWin ? "🏆 " : ""}第 ${place} 名${tied ? " (并列)" : ""}`
@@ -1564,7 +2018,7 @@ function renderAwardsTable(records) {
     </tr>`;
   }).join("");
   return `<div class="data-table-wrap"><table class="data-table">
-    <thead><tr><th>届次</th><th>获奖或提名对象</th><th>奖项与类别</th><th>结果</th><th>商店形态与个人收藏</th><th>来源</th></tr></thead>
+    <thead><tr><th>届次</th><th>获奖或提名对象</th><th>奖项与类别</th><th>结果</th><th>版本状态与${esc(REGION_META[activeRegion].name)}价格</th><th>来源</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
@@ -1627,8 +2081,8 @@ function initCollectionUI() {
     const gCnt = storeGameCounts.get(st) ?? 0;
     return `<button type="button" class="store-card" data-pick-store="${st}">
       <strong>${esc(COLLECTION.stores[st] || st)}</strong>
-      <span>${fmtNum(gCnt)} 款游戏</span>
-      <small>共 ${fmtNum(offerCnt)} 个已入库条目</small>
+      <span>${fmtNum(gCnt)} 款作品</span>
+      <small>共 ${fmtNum(offerCnt)} 个已入库版本条目</small>
     </button>`;
   }).join("");
 
@@ -1641,10 +2095,17 @@ function initCollectionUI() {
   };
 }
 
+function matchesCollHonor(w, honor) {
+  if (!honor) return true;
+  if (!w) return false;
+  if (honor === "any_award") return w.noms > 0;
+  if (honor === "winner") return w.wins > 0;
+  return matchesSingleWorkPreds(w, { award: "", series: "", quals: new Set(["recognized_any"]), genre: "", year: "" });
+}
+
 function renderCollectionView(params) {
   const form = $("#coll-form");
   const kind = params.get("kind") ?? "";
-  // Auto-switch to offers mode when filtering specific non-game add-on types!
   collMode = (params.get("mode") === "offers" || (kind && kind !== "game")) ? "offers" : "works";
   $$("[data-coll-mode]").forEach(b => b.classList.toggle("active", b.dataset.collMode === collMode));
   lastListHash = location.hash || "#collection";
@@ -1677,7 +2138,7 @@ function renderCollectionView(params) {
     const ownedPool = MAINSTREAM_WORKS.filter(w => {
       const mv = matchingVersions(w, verPred);
       if (!mv.length) return false;
-      if (!matchesHonor(w, honor)) return false;
+      if (!matchesCollHonor(w, honor)) return false;
       if (tokens.length && !tokens.every(t => w.search.includes(t))) return false;
       matchedVersMap.set(w.id, mv);
       return true;
@@ -1686,10 +2147,10 @@ function renderCollectionView(params) {
     const getVers = w => matchedVersMap.get(w.id) ?? w.ownVers;
     const sorted = sortWorks(ownedPool, sort, getVers);
     const pg = paginateList(sorted, params.get("page"), 36);
-    $("#coll-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 款已收藏游戏`;
+    $("#coll-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 款已收藏作品`;
     $("#coll-results").innerHTML = pg.slice.length
       ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.get(w.id), true)).join("")}</div>`
-      : `<div class="empty-state">个人收藏中没有同时满足当前条件的游戏。</div>`;
+      : `<div class="empty-state">个人收藏中没有同时满足当前条件的作品。</div>`;
     renderPagination($("#coll-pagination"), pg.page, pg.totalPages, nextP => {
       const next = new URLSearchParams(params);
       next.set("page", String(nextP));
@@ -1698,7 +2159,6 @@ function renderCollectionView(params) {
     return;
   }
 
-  // Offers mode (games, substantive DLCs, minor DLCs, soundtracks, demos)
   const matchedOffers = COLLECTION.offers.filter(o => {
     const [oStore, oKind, oName, oSec, , oSys, oDeck, oStatus, oShare, , , wid, oAcq, , oPrec] = o;
     if (oStatus !== "owned" && !kind) {
@@ -1713,7 +2173,7 @@ function renderCollectionView(params) {
     if (system === "__deck" && oDeck !== "verified" && oDeck !== "playable") return false;
     if (system && system !== "__deck" && !(oSys ?? []).includes(system)) return false;
     const w = wid ? WORK_BY_ID.get(wid) : null;
-    if (honor && !matchesHonor(w, honor)) return false;
+    if (honor && !matchesCollHonor(w, honor)) return false;
     if (acqYear) {
       if (acqYear === "dated" && !oAcq) return false;
       else if (acqYear === "switch_order" && oPrec !== "purchase_order") return false;
@@ -1744,7 +2204,7 @@ function renderCollectionView(params) {
   }
 
   const pg = paginateList(matchedOffers, params.get("page"), 50);
-  $("#coll-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 个已入库条目`;
+  $("#coll-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 个已入库版本条目`;
   const rowsHtml = pg.slice.map(o => {
     const [oStore, oKind, oName, oSec, oYear, oSys, oDeck, oStatus, oShare, oUrl, oCov, wid, oAcq, oOrd, oPrec, oEd] = o;
     const thumb = coverUrl(oCov, "card");
@@ -1781,7 +2241,7 @@ function renderCollectionView(params) {
 
   $("#coll-results").innerHTML = pg.slice.length
     ? `<div class="data-table-wrap"><table class="data-table">
-        <thead><tr><th>条目名称与对应版本</th><th>平台与支持系统</th><th>内容形态</th><th>入库时间</th><th>持有与共享</th><th>商店链接</th></tr></thead>
+        <thead><tr><th>版本条目名称</th><th>平台与支持系统</th><th>内容形态</th><th>入库时间</th><th>持有与共享</th><th>商店链接</th></tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table></div>`
     : `<div class="empty-state">没有符合条件的入库条目。</div>`;
@@ -1809,50 +2269,27 @@ function syncCollFromForm() {
   navigate("collection", next, true);
 }
 
-/* ==================== 4. UNIFIED WORK DETAIL VIEW ==================== */
-function renderDetailSteamSaleBadge(ls, fallbackStCode, url) {
-  const stCode = ls?.stCode ?? fallbackStCode ?? 1;
-  if (stCode === 2) return `<span class="badge badge-delisted">已下架</span>`;
-  if (stCode === 3) return `<span class="badge badge-upcoming">未发售</span>`;
-  if ((stCode === 1 || stCode === 4) && (ls?.discPct ?? 0) > 0) {
-    const finalStr = fmtPrice(ls.cur, ls.finalCents);
-    const origStr = fmtPrice(ls.cur, ls.origCents);
-    const endStr = fmtSaleEnd(ls.endTs);
-    const lockTag = stCode === 4 ? "锁区 " : "";
-    const lowHtml = ls.lowFlag ? `<span class="sale-low-dot">·新低</span>` : "";
-    const tip = [
-      `特卖 -${ls.discPct}%：现价 ${finalStr}${origStr ? `（原价 ${origStr}）` : ""}`,
-      endStr ? `截止 ${endStr}` : "",
-    ].filter(Boolean).join(" · ");
-    const inner = `<span class="sale-chip">-${ls.discPct}%</span><span>${esc(lockTag)}</span>${origStr ? ` <del class="orig-price">${esc(origStr)}</del>` : ""} <strong>${esc(finalStr)}</strong>${lowHtml}`;
-    return url
-      ? `<a class="badge badge-steam-sale" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}">${inner} ↗</a>`
-      : `<span class="badge badge-steam-sale" title="${esc(tip)}">${inner}</span>`;
-  }
-  const priceStr = ls ? fmtPrice(ls.cur, ls.finalCents) : "";
-  if (stCode === 4) {
-    return `<span class="badge badge-cn-locked">锁国区在售${priceStr ? ` · ${esc(priceStr)}` : ""}</span>`;
-  }
-  return `<span class="badge badge-steam-link">在售${priceStr ? ` · ${esc(priceStr)}` : ""}</span>`;
-}
+/* ==================== 4. UNIFIED WORK DETAIL VIEW (WITH 4-REGION PRICE MATRIX) ==================== */
 
 function renderDetailAddonRows(list) {
   return list.map(a => {
     const [extId, store, aKind, name, yr, rawStCode, ownSt, acqAt, rawUrl] = a;
     const [kindLbl, kindCls] = ADDON_KIND_BADGES[aKind] || ["附加内容", "badge-subtle"];
     const url = store === "steam" ? `https://store.steampowered.com/app/${extId}/` : rawUrl;
-    const ls = store === "steam" ? getLiveSteam(extId) : null;
+    const inf = store === "steam" ? getSteamRegionInfo(extId, activeRegion, rawStCode) : null;
+    const prodCode = aKind === "soundtrack" ? 2 : 1;
     const saleBadge = store === "steam"
-      ? renderDetailSteamSaleBadge(ls, rawStCode, url)
+      ? renderSteamOfferPill(extId, rawStCode, { prodCode, compact: false, ownsSteam: false, forcePrice: true })
       : (rawStCode === 2 ? `<span class="badge badge-delisted">已下架</span>` : `<span class="badge badge-steam-link">在售</span>`);
-    const revStr = ls?.spct != null ? `<small style="display:block;color:#64748b;margin-top:1px">Steam 好评 ${ls.spct}% (${fmtNum(ls.scnt)})</small>` : "";
+    const regMatrix = store === "steam" ? renderFourRegionMatrixHtml(extId, rawStCode) : "";
+    const revStr = inf?.spct != null ? `<small style="display:block;color:#64748b;margin-top:2px">Steam 好评 ${inf.spct}% (${fmtNum(inf.scnt)})</small>` : "";
     const ownBadge = ownSt === "owned"
       ? `<span class="badge badge-owned">已拥有${acqAt ? ` · ${esc(acqAt)}` : ""}</span>`
       : ownSt === "borrowed_family"
         ? `<span class="badge badge-subtle">家庭借入</span>`
         : `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
     return `<tr>
-      <td><strong>${esc(name)}</strong>${revStr}</td>
+      <td><strong>${esc(name)}</strong>${revStr}${regMatrix}</td>
       <td><span class="badge ${kindCls}">${esc(kindLbl)}</span></td>
       <td>${yr ?? "—"}</td>
       <td>${saleBadge}</td>
@@ -1924,37 +2361,36 @@ async function renderWorkDetail(workId) {
         ? "通过 Steam 家庭共享借入可玩"
         : "尚未入库";
 
-  // 1. Playable Editions & Storefront Offers Panel
+  // 1. Concrete Releases / Storefront Offers Table (with 4-Region Price Comparison Matrix!)
   let offersHtml = "";
   if (detail.offers?.length) {
     const oRows = detail.offers.map(o => {
       const oAid = o.store === "steam" ? extractSteamAid(o.url) : null;
-      const ls = oAid ? getLiveSteam(oAid) : null;
-      const saleSt = ls
-        ? ({ 1: "live", 2: "delisted", 3: "upcoming", 4: "cn_locked" }[ls.stCode] || "live")
-        : (o.sale || (o.delisted ? "delisted" : "live"));
-      const storeTag = saleSt === "delisted" ? ` <span class="badge badge-delisted">已下架</span>`
-        : saleSt === "upcoming" ? ` <span class="badge badge-upcoming">未发售</span>`
-        : saleSt === "cn_locked" ? ` <span class="badge badge-cn-locked">锁国区</span>`
+      const baseCode = { live: 1, delisted: 2, upcoming: 3, cn_locked: 4 }[o.sale] ?? (o.delisted ? 2 : 1);
+      const stPill = oAid
+        ? renderSteamOfferPill(oAid, baseCode, {
+            viaRole: o.role === "included_work" ? 1 : 0,
+            prodCode: o.prod_kind === "dlc" ? 1 : 0,
+            compact: false,
+            ownsSteam: false,
+            forcePrice: true,
+          })
         : "";
-      const livePriceBadge = (o.store === "steam" && ls && (ls.stCode === 1 || ls.stCode === 4))
-        ? ` ${renderDetailSteamSaleBadge(ls, ls.stCode, o.url)}`
-        : "";
-      let statusBadge = "";
+      const regMatrix = oAid ? renderFourRegionMatrixHtml(oAid, baseCode) : "";
+
+      let ownBadge = "";
       if (o.status === "unowned") {
-        statusBadge = saleSt === "delisted" ? `<span class="badge badge-delisted">未拥有 · 已下架</span>`
-          : saleSt === "upcoming" ? `<span class="badge badge-upcoming">未拥有 · 未发售</span>`
-          : `<span style="color:#64748b;font-size:0.8rem">未拥有</span>${livePriceBadge}`;
+        ownBadge = `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
       } else if (o.share && o.share !== "none") {
-        statusBadge = `<span class="badge badge-share">★ ${esc(SHARE_LABELS[o.share] || o.share)}</span>${livePriceBadge}`;
+        ownBadge = `<span class="badge badge-share">★ ${esc(SHARE_LABELS[o.share] || o.share)}</span>`;
       } else if (o.status === "borrowed_family") {
-        statusBadge = `<span class="badge badge-subtle">家庭借入</span>${livePriceBadge}`;
+        ownBadge = `<span class="badge badge-subtle">家庭借入</span>`;
       } else if (o.status === "historical") {
-        statusBadge = `<span class="badge badge-subtle">历史记录</span>`;
+        ownBadge = `<span class="badge badge-subtle">历史记录</span>`;
       } else if (o.kind === "demo") {
-        statusBadge = `<span class="badge badge-nom">仅试玩/测试</span>`;
+        ownBadge = `<span class="badge badge-nom">仅试玩/测试</span>`;
       } else {
-        statusBadge = `<span class="badge badge-owned">已拥有</span>${livePriceBadge}`;
+        ownBadge = `<span class="badge badge-owned">已拥有</span>`;
       }
 
       const acqCell = o.status === "unowned" ? "—" : formatAcqLabel(o.acq, o.ord, o.prec, false);
@@ -1964,20 +2400,20 @@ async function renderWorkDetail(workId) {
           ? "DLC 形态售卖"
           : (OFFER_KIND_LABELS[o.kind] || "游戏本体");
       return `<tr>
-        <td><strong>${esc(o.name)}</strong>${storeTag}</td>
+        <td><strong>${esc(o.name)}</strong>${regMatrix}</td>
         <td>${esc(o.edition || "标准版")}</td>
         <td>${esc(CATALOG.stores[o.store] || o.store)}</td>
-        <td>${ o.prod_kind === "dlc" ? `<span class="badge badge-dlc">${esc(prodLabel)}</span>` : esc(prodLabel) }</td>
+        <td>${o.prod_kind === "dlc" ? `<span class="badge badge-dlc">${esc(prodLabel)}</span>` : esc(prodLabel)}</td>
         <td>${esc((o.systems ?? []).join(" / ")) || "—"}</td>
         <td style="white-space:nowrap;font-variant-numeric:tabular-nums">${esc(acqCell)}</td>
-        <td>${statusBadge}</td>
+        <td><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">${ownBadge} ${stPill}</div></td>
         <td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">打开商店 ↗</a>` : "—"}</td>
       </tr>`;
     }).join("");
     offersHtml = `<section class="panel-box">
-      <h2>商店版本与售卖形态 (${detail.offers.length} 项)</h2>
+      <h2>关联数字商品与版本 (${detail.offers.length} 项)</h2>
       <div class="data-table-wrap"><table class="data-table">
-        <thead><tr><th>商店商品名称</th><th>对应版本</th><th>商店平台</th><th>售卖形态</th><th>支持系统</th><th>入库时间</th><th>收藏与在售状态</th><th>商店链接</th></tr></thead>
+        <thead><tr><th>商店商品名称与四区价格对照</th><th>对应版本</th><th>商店平台</th><th>售卖形态</th><th>支持系统</th><th>入库时间</th><th>持有与${esc(REGION_META[activeRegion].name)}状态</th><th>商店链接</th></tr></thead>
         <tbody>${oRows}</tbody>
       </table></div>
     </section>`;
@@ -2002,13 +2438,13 @@ async function renderWorkDetail(workId) {
         ${minList.length ? `<span class="badge badge-subtle">非实质性外观与杂项：已拥有 ${ownMin} / ${minList.length}</span>` : ""}
       </div>
       ${coreList.length ? `<div class="data-table-wrap"><table class="data-table">
-        <thead><tr><th>名称</th><th>分类</th><th>年份</th><th>在售状态</th><th>个人收藏</th><th>商店链接</th></tr></thead>
+        <thead><tr><th>名称与四区价格对照</th><th>分类</th><th>年份</th><th>${esc(REGION_META[activeRegion].name)}价格状态</th><th>个人收藏</th><th>商店链接</th></tr></thead>
         <tbody>${renderDetailAddonRows(coreList)}</tbody>
       </table></div>` : ""}
       ${minList.length ? `<details class="minor-addons-fold"${!coreList.length ? " open" : ""}>
         <summary>展开非实质性 DLC（外观、贴纸、设定集与预购道具，共 ${minList.length} 项${ownMin ? `，已拥有 ${ownMin} 项` : ""}）</summary>
         <div class="data-table-wrap" style="border:0;border-radius:0;box-shadow:none"><table class="data-table">
-          <thead><tr><th>名称</th><th>分类</th><th>年份</th><th>在售状态</th><th>个人收藏</th><th>商店链接</th></tr></thead>
+          <thead><tr><th>名称与四区价格对照</th><th>分类</th><th>年份</th><th>${esc(REGION_META[activeRegion].name)}价格状态</th><th>个人收藏</th><th>商店链接</th></tr></thead>
           <tbody>${renderDetailAddonRows(minList)}</tbody>
         </table></div>
       </details>` : ""}
@@ -2066,7 +2502,7 @@ async function renderWorkDetail(workId) {
     }).join("");
 
     awardsHtml = `<section class="panel-box">
-      <h2>获奖与提名记录 (${rawRecs.length} 项)</h2>
+      <h2>作品获奖与提名记录 (${rawRecs.length} 项)</h2>
       <div class="award-summary-bar">
         <span>涉及 <strong>${seriesSeen.size}</strong> 个奖项系列：</span>
         ${winCnt > 0 ? `<span class="badge badge-gold">🏆 获奖 / 榜首 ×${winCnt}</span>` : ""}
@@ -2088,7 +2524,7 @@ async function renderWorkDetail(workId) {
       return `<li><span class="badge badge-subtle">${esc(label)}</span> <a href="#work?id=${encodeURIComponent(targetId)}"><strong>${esc(targetTitle)}</strong></a></li>`;
     }).join("");
     editionsHtml = `<section class="panel-box">
-      <h2>版本与系列关联</h2>
+      <h2>版本谱系与系列关联</h2>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
         ${edItems ? `<div><h3 style="font-size:0.93rem;margin:0 0 8px">包含版本</h3><ul style="margin:0;padding-left:18px">${edItems}</ul></div>` : ""}
         ${relItems ? `<div><h3 style="font-size:0.93rem;margin:0 0 8px">重做、续作与扩展</h3><ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px">${relItems}</ul></div>` : ""}
@@ -2144,7 +2580,8 @@ async function renderWorkDetail(workId) {
   `;
 }
 
-/* ==================== ROUTER & WIRING ==================== */
+/* ==================== ROUTER & INTERACTIVE WIRING ==================== */
+
 function navigate(view, params = new URLSearchParams(), replace = false) {
   const qs = params.toString();
   const nextHash = `#${view}${qs ? `?${qs}` : ""}`;
@@ -2154,21 +2591,38 @@ function navigate(view, params = new URLSearchParams(), replace = false) {
 }
 
 async function route(keepScroll = false) {
-  const raw = location.hash.slice(1) || "catalog";
-  const [viewName, queryStr = ""] = raw.split("?");
-  const view = ["catalog", "awards", "collection", "work"].includes(viewName) ? viewName : "catalog";
+  const raw = location.hash.slice(1) || "works";
+  const [rawViewName, queryStr = ""] = raw.split("?");
   const params = new URLSearchParams(queryStr);
 
-  for (const v of ["catalog", "awards", "collection", "work"]) {
-    $(`#view-${v}`).hidden = v !== view;
+  if (params.get("reg") && REGION_META[params.get("reg")]) {
+    activeRegion = params.get("reg");
+    localStorage.setItem("ga_region", activeRegion);
+    updateRegionUI();
   }
+
+  let view = rawViewName;
+  if (!["works", "catalog", "releases", "awards", "collection", "work"].includes(view)) {
+    view = "works";
+  }
+
+  const isBrowserView = view === "works" || view === "catalog" || view === "releases";
+  const resolvedMode = isBrowserView ? parseFacetsFromParams(view, params).mode : null;
+  const activeNavKey = isBrowserView ? resolvedMode : view;
+
+  $("#view-catalog").hidden = !isBrowserView;
+  $("#view-awards").hidden = view !== "awards";
+  $("#view-collection").hidden = view !== "collection";
+  $("#view-work").hidden = view !== "work";
+
   $$(".main-nav a").forEach(a => {
-    if (a.dataset.nav === view) a.setAttribute("aria-current", "page");
+    if (a.dataset.nav === activeNavKey) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
 
-  if (view === "catalog") await renderCatalog(params);
-  else if (view === "awards") {
+  if (isBrowserView) {
+    await renderUnifiedBrowser(view, params);
+  } else if (view === "awards") {
     await ensureAwardsLoaded();
     renderAwardsView(params);
   } else if (view === "collection") {
@@ -2194,21 +2648,79 @@ async function boot() {
     for (const w of MAINSTREAM_WORKS) WORK_BY_ID.set(w.id, w);
     initCatalogFilters();
 
-    const catForm = $("#catalog-form");
+    // Region switcher (CN / HK / JP / US)
+    $("#region-switch").addEventListener("click", e => {
+      const btn = e.target.closest("button[data-region]");
+      if (!btn || !REGION_META[btn.dataset.region]) return;
+      activeRegion = btn.dataset.region;
+      localStorage.setItem("ga_region", activeRegion);
+      updateRegionUI();
+      if (!$("#view-catalog").hidden && ACTIVE_FACETS) {
+        pushFacetState();
+      } else {
+        void route(true);
+      }
+    });
+
+    // Facet drawer toggle & facet pill handlers
+    $("#btn-toggle-facets").addEventListener("click", () => {
+      facetDrawerOpen = !facetDrawerOpen;
+      $("#facet-drawer").hidden = !facetDrawerOpen;
+      $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
+    });
+
+    $("#release-scope-bar").addEventListener("click", e => {
+      const btn = e.target.closest("button[data-rkind]");
+      if (!btn || !ACTIVE_FACETS) return;
+      ACTIVE_FACETS.rkind = btn.dataset.rkind;
+      pushFacetState();
+    });
+
+    $("#facet-drawer").addEventListener("click", e => {
+      const pill = e.target.closest("button.fpill");
+      if (!pill || !ACTIVE_FACETS) return;
+      if (pill.id === "f-include-vn") {
+        ACTIVE_FACETS.incVn = !ACTIVE_FACETS.incVn;
+        pushFacetState();
+        return;
+      }
+      if (pill.dataset.qual) {
+        const qk = pill.dataset.qual;
+        if (ACTIVE_FACETS.quals.has(qk)) ACTIVE_FACETS.quals.delete(qk);
+        else ACTIVE_FACETS.quals.add(qk);
+        pushFacetState();
+        return;
+      }
+      const group = pill.closest("[data-facet]");
+      if (group) {
+        const fk = group.dataset.facet;
+        const val = pill.dataset.val;
+        // Clicking an already-active non-empty pill toggles it back to "" ("不限")!
+        ACTIVE_FACETS[fk] = (ACTIVE_FACETS[fk] === val && val !== "") ? "" : val;
+        pushFacetState();
+      }
+    });
+
+    $("#f-award-series").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.series = e.target.value; pushFacetState(); } });
+    $("#f-genre").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.genre = e.target.value; pushFacetState(); } });
+    $("#f-year").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.year = e.target.value; pushFacetState(); } });
+    $("#f-system").addEventListener("change", e => { if (ACTIVE_FACETS) { ACTIVE_FACETS.system = e.target.value; pushFacetState(); } });
+
     let qTimer;
-    catForm.elements.q.addEventListener("input", e => {
+    const catQ = $("#cat-q");
+    catQ.addEventListener("input", e => {
       if (e.isComposing) return;
       clearTimeout(qTimer);
-      qTimer = setTimeout(() => syncCatalogFromForm(), 160);
+      qTimer = setTimeout(() => {
+        if (ACTIVE_FACETS) { ACTIVE_FACETS.q = catQ.value; pushFacetState(); }
+      }, 160);
     });
-    catForm.elements.q.addEventListener("compositionend", () => syncCatalogFromForm());
-    catForm.addEventListener("change", e => { if (e.target.name !== "q") syncCatalogFromForm(); });
-    catForm.addEventListener("submit", e => e.preventDefault());
-    catForm.addEventListener("reset", e => {
-      e.preventDefault();
-      navigate("catalog", new URLSearchParams(), false);
+    catQ.addEventListener("compositionend", () => {
+      if (ACTIVE_FACETS) { ACTIVE_FACETS.q = catQ.value; pushFacetState(); }
     });
-    $("#cat-sort").addEventListener("change", () => syncCatalogFromForm());
+    $("#cat-sort").addEventListener("change", e => {
+      if (ACTIVE_FACETS) { ACTIVE_FACETS.sort = e.target.value; pushFacetState(); }
+    });
 
     $$("[data-layout]").forEach(btn => btn.addEventListener("click", () => {
       currentLayout = btn.dataset.layout;

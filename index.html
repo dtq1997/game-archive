@@ -4,42 +4,56 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f172a">
-  <meta name="description" content="游戏目录、30 个游戏奖项系列历届名单、关联 DLC 与原声音轨及跨平台个人收藏。">
+  <meta name="description" content="游戏作品与商店版本双层数据库：30 个游戏奖项系列历届名单、国港日美四区实时价格与折扣及跨平台个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261129-6">
-  <script type="module" src="./assets/app.js?v=20261129-6"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261129-7">
+  <script type="module" src="./assets/app.js?v=20261129-7"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="topbar-left">
-        <a class="brand" href="#catalog">
+        <a class="brand" href="#works">
           <span class="brand-mark" aria-hidden="true">GA</span>
           <strong class="brand-title">游戏数据库</strong>
         </a>
         <nav class="main-nav" aria-label="主导航">
-          <a href="#catalog" data-nav="catalog">游戏目录</a>
+          <a href="#works" data-nav="works">作品</a>
+          <a href="#releases" data-nav="releases">版本与商品</a>
           <a href="#awards" data-nav="awards">历届奖项</a>
           <a href="#collection" data-nav="collection">个人收藏</a>
         </nav>
       </div>
-      <div class="topbar-stats" id="topbar-stats"></div>
+      <div class="topbar-right">
+        <div class="region-switch" id="region-switch" role="group" aria-label="Steam 价格区域">
+          <button type="button" data-region="cn" class="active" title="Steam 国区 (人民币 ¥)">国区 ¥</button>
+          <button type="button" data-region="hk" title="Steam 港区 (港币 HK$)">港区 HK$</button>
+          <button type="button" data-region="jp" title="Steam 日区 (日元 JP¥)">日区 JP¥</button>
+          <button type="button" data-region="us" title="Steam 美区 (美元 $)">美区 $</button>
+        </div>
+        <div class="topbar-stats" id="topbar-stats"></div>
+      </div>
     </div>
   </header>
 
   <main class="container main-stage" id="app-root">
-    <!-- 1. 游戏与扩展目录 -->
+    <!-- 1. 作品 (Works) & 版本与商品 (Releases) 双对象统一检索引擎 -->
     <section id="view-catalog" class="view-section">
-      <form id="catalog-form" class="filter-panel" role="search">
+      <div class="query-shell">
         <div class="control-bar">
-          <input id="cat-q" name="q" type="search" placeholder="搜索中文名、原名、Steam 商店名、DLC/音轨名或制作团队…" autocomplete="off">
+          <input id="cat-q" type="search" placeholder="搜索作品中文名、原名、制作团队或版本商品名称…" autocomplete="off">
+          <button type="button" id="btn-toggle-facets" class="btn-facets" aria-expanded="false">
+            <span>筛选条件</span>
+            <span id="facet-badge-count" class="facet-count" hidden>0</span>
+          </button>
           <div class="control-bar-right">
             <span id="cat-count" class="result-count">正在载入…</span>
             <select id="cat-sort" aria-label="排序方式">
               <option value="prestige">默认排序 (奖项与口碑优先)</option>
-              <option value="disc_desc">Steam 折扣力度：从大到小</option>
-              <option value="price_asc">Steam 当前售价：从低到高</option>
+              <option value="disc_desc">当前区折扣：从大到小</option>
+              <option value="price_asc">当前区价格：从低到高</option>
+              <option value="price_desc">当前区价格：从高到低</option>
               <option value="rating">评分与好评率优先</option>
               <option value="acq_desc">入库日期：从新到旧</option>
               <option value="acq_asc">入库日期：从旧到新</option>
@@ -51,109 +65,161 @@
               <button type="button" data-layout="grid" class="active">卡片</button>
               <button type="button" data-layout="table">列表</button>
             </div>
-            <button type="reset" id="cat-reset" class="btn-ghost" hidden>重置</button>
           </div>
         </div>
 
-        <div class="select-grid select-grid-7">
-          <label><span>内容形态</span>
-            <select name="kind" id="cat-kind">
-              <option value="">游戏与独立资料片</option>
-              <optgroup label="关联附加内容 (DLC 与原声音轨)">
-                <option value="addons_core">实质性 DLC + 原声音轨</option>
-                <option value="dlc_substantive">仅实质性 DLC · 扩展内容</option>
-                <option value="soundtrack">仅原声音轨 · Music</option>
-                <option value="dlc_minor">非实质性 DLC (外观·画集·杂项)</option>
-                <option value="addons_all">全部附加内容 (含外观杂项)</option>
-              </optgroup>
-              <optgroup label="扩展检索范围">
-                <option value="all_vn">全库游戏 (含未上架视觉小说)</option>
-              </optgroup>
-            </select>
-          </label>
-
-          <label><span>商店与售卖形态</span>
-            <select name="store" id="cat-store">
-              <option value="">全部渠道</option>
-              <optgroup label="Steam 实时特卖与价格">
-                <option value="steam_sale">Steam 当前打折中</option>
-                <option value="steam_sale_50">Steam 半价及以下 (≥50% OFF)</option>
-                <option value="steam_sale_75">Steam 骨折特惠 (≥75% OFF)</option>
-                <option value="steam_free">Steam 免费游玩 / 免费内容</option>
-              </optgroup>
-              <optgroup label="Steam 在售状态与商品类型">
-                <option value="steam_any">Steam 已收录 (全部状态)</option>
-                <option value="steam_live">Steam 当前在售 (含锁国区)</option>
-                <option value="steam_cn">Steam 国区直购</option>
-                <option value="steam_cn_locked">Steam 锁国区在售</option>
-                <option value="steam_upcoming">Steam 未发售 / 即将推出</option>
-                <option value="steam_delisted">Steam 已下架 / 停售</option>
-                <option value="steam_dlc_type">Steam 售卖形态：DLC</option>
-                <option value="steam_game_type">Steam 售卖形态：游戏本体</option>
-                <option value="steam_comp">Steam 合集收录作品</option>
-                <option value="no_steam">未上架 Steam</option>
-              </optgroup>
-              <optgroup label="其他商店版本">
-                <option value="nintendo_eshop">Nintendo Switch / Switch 2</option>
-                <option value="playstation_store">PlayStation Store</option>
-                <option value="gog">GOG</option>
-                <option value="epic">Epic Games Store</option>
-                <option value="ea_app">EA app</option>
-                <option value="xbox_store">Xbox</option>
-              </optgroup>
-            </select>
-          </label>
-
-          <label><span>个人收藏与共享</span>
-            <select name="ownership" id="cat-ownership">
-              <option value="">不限持有状态</option>
-              <option value="owned">已拥有 (对应版本)</option>
-              <option value="unowned">未拥有 (对应版本)</option>
-              <option value="share_any">★ 可家庭共享或出借</option>
-              <option value="steam_family">Steam 家庭共享</option>
-              <option value="switch_card">Switch 虚拟游戏卡可借</option>
-              <option value="gog_drm_free">GOG 无 DRM 离线版</option>
-              <option value="borrowed">家庭共享借入</option>
-            </select>
-          </label>
-
-          <label><span>奖项与客观口碑</span>
-            <select name="honor" id="cat-honor">
-              <option value="">不限奖项与口碑</option>
-              <optgroup label="奖项与竞赛记录 (30 个系列)">
-                <option value="any_award">全部有奖记录 (获奖·提名·提及)</option>
-                <option value="winner">获奖 / 榜首 / 永久收藏</option>
-                <option value="finalist">提名 / 入围 / 前三名</option>
-                <option value="mention">荣誉提及 / 评审推荐</option>
-                <option value="multi">多项获奖 (≥2 项)</option>
-              </optgroup>
-              <optgroup label="客观口碑与精选指标">
-                <option value="recognized_any">有奖或任一高口碑指标</option>
-                <option value="steam_overwhelming">Steam 好评如潮 (≥95% 且 ≥500 评)</option>
-                <option value="mc_90">Metacritic ≥ 90</option>
-                <option value="mc_85">Metacritic ≥ 85</option>
-                <option value="oc_90">OpenCritic ≥ 90</option>
-                <option value="oc_85">OpenCritic ≥ 85</option>
-                <option value="vndb_85">VNDB 评分 ≥ 8.5</option>
-                <option value="vndb_80">VNDB 评分 ≥ 8.0</option>
-                <option value="thinky">Thinky 精选解谜</option>
-              </optgroup>
-            </select>
-          </label>
-
-          <label><span id="cat-plat-label">系统与掌机</span>
-            <select name="platform" id="cat-platform"><option value="">全部平台</option></select>
-          </label>
-
-          <label><span>游戏类型</span>
-            <select name="genre" id="cat-genre"><option value="">全部类型</option></select>
-          </label>
-
-          <label><span>发行年份</span>
-            <select name="year" id="cat-year"><option value="">全部年份</option></select>
-          </label>
+        <!-- 版本与商品模式下的一键内容分类切换条 -->
+        <div id="release-scope-bar" class="scope-strip" hidden>
+          <button type="button" data-rkind="" class="scope-pill active">核心商品 (本体·DLC·音轨)</button>
+          <button type="button" data-rkind="game_only" class="scope-pill">游戏本体与合集</button>
+          <button type="button" data-rkind="addons_core" class="scope-pill">实质性 DLC + 原声音轨</button>
+          <button type="button" data-rkind="dlc_substantive" class="scope-pill">仅实质性 DLC</button>
+          <button type="button" data-rkind="soundtrack" class="scope-pill">仅原声音轨</button>
+          <button type="button" data-rkind="dlc_work" class="scope-pill">独立参评 DLC</button>
+          <button type="button" data-rkind="dlc_minor" class="scope-pill">非实质性杂项</button>
+          <button type="button" data-rkind="all" class="scope-pill">全部条目</button>
         </div>
-      </form>
+
+        <!-- 已生效的筛选条件摘要胶囊条 -->
+        <div id="active-chips-bar" class="active-chips-bar" hidden></div>
+
+        <!-- VNDB 式双层对象正交筛选面板 (按需展开，互不互斥) -->
+        <div id="facet-drawer" class="facet-drawer" hidden>
+          <div class="facet-columns">
+            <!-- 左栏：作品概念层属性 -->
+            <div class="facet-card">
+              <div class="facet-card-head">
+                <strong>作品属性</strong>
+                <small id="facet-work-hint">作用于抽象游戏本身</small>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">奖项记录</span>
+                <div class="facet-pills" data-facet="award">
+                  <button type="button" data-val="" class="fpill active">不限</button>
+                  <button type="button" data-val="any_award" class="fpill">任意有奖</button>
+                  <button type="button" data-val="winner" class="fpill">获奖 / 榜首</button>
+                  <button type="button" data-val="finalist" class="fpill">提名 / 前三</button>
+                  <button type="button" data-val="mention" class="fpill">荣誉提及</button>
+                  <button type="button" data-val="multi" class="fpill">多项获奖 (≥2)</button>
+                  <button type="button" data-val="none" class="fpill">无奖项记录</button>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">指定奖项</span>
+                <div class="facet-inline-selects">
+                  <select id="f-award-series" aria-label="指定奖项系列"><option value="">全部 30 个奖项系列</option></select>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">口碑精选</span>
+                <div class="facet-pills" id="f-qual-pills">
+                  <button type="button" data-qual="thinky" class="fpill">Thinky 精选解谜</button>
+                  <button type="button" data-qual="steam_overwhelming" class="fpill">Steam 好评如潮</button>
+                  <button type="button" data-qual="mc_90" class="fpill">MC ≥ 90</button>
+                  <button type="button" data-qual="mc_85" class="fpill">MC ≥ 85</button>
+                  <button type="button" data-qual="oc_90" class="fpill">OC ≥ 90</button>
+                  <button type="button" data-qual="oc_85" class="fpill">OC ≥ 85</button>
+                  <button type="button" data-qual="vndb_85" class="fpill">VNDB ≥ 8.5</button>
+                  <button type="button" data-qual="vndb_80" class="fpill">VNDB ≥ 8.0</button>
+                  <button type="button" data-qual="recognized_any" class="fpill">有奖或任一高口碑</button>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">类型年代</span>
+                <div class="facet-inline-selects">
+                  <select id="f-genre" aria-label="游戏类型"><option value="">全部游戏类型</option></select>
+                  <select id="f-year" aria-label="发行年份"><option value="">全部发行年份</option></select>
+                  <button type="button" id="f-include-vn" class="fpill">含未上架视觉小说</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 右栏：版本与数字商品层属性 -->
+            <div class="facet-card">
+              <div class="facet-card-head">
+                <strong>版本与商品属性</strong>
+                <small id="facet-rel-hint">在「作品」下表示存在满足全部条件的版本</small>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">商店渠道</span>
+                <div class="facet-pills" data-facet="store">
+                  <button type="button" data-val="" class="fpill active">不限</button>
+                  <button type="button" data-val="steam" class="fpill">Steam</button>
+                  <button type="button" data-val="nintendo_eshop" class="fpill">Switch</button>
+                  <button type="button" data-val="playstation_store" class="fpill">PlayStation</button>
+                  <button type="button" data-val="gog" class="fpill">GOG</button>
+                  <button type="button" data-val="epic" class="fpill">Epic</button>
+                  <button type="button" data-val="ea_app" class="fpill">EA app</button>
+                  <button type="button" data-val="xbox_store" class="fpill">Xbox</button>
+                  <button type="button" data-val="no_steam" class="fpill">未上架 Steam</button>
+                </div>
+              </div>
+
+              <div class="facet-row" id="f-work-prod-row">
+                <span class="facet-label">售卖形态</span>
+                <div class="facet-pills" data-facet="prod">
+                  <button type="button" data-val="" class="fpill active">不限</button>
+                  <button type="button" data-val="game" class="fpill">游戏本体形态</button>
+                  <button type="button" data-val="dlc" class="fpill">Steam DLC 售卖形态</button>
+                  <button type="button" data-val="comp" class="fpill">合集收录作品</button>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label" id="f-reg-avail-label">区域上架</span>
+                <div class="facet-pills" data-facet="avail">
+                  <button type="button" data-val="" class="fpill active">不限</button>
+                  <button type="button" data-val="live" class="fpill" id="fpill-reg-live">当前区在售</button>
+                  <button type="button" data-val="locked" class="fpill" id="fpill-reg-locked">锁当前区 (他区在售)</button>
+                  <button type="button" data-val="any_live" class="fpill">任一区在售</button>
+                  <button type="button" data-val="only_here" class="fpill" id="fpill-reg-only">仅当前区在售</button>
+                  <button type="button" data-val="upcoming" class="fpill">未发售</button>
+                  <button type="button" data-val="delisted" class="fpill">已下架</button>
+                  <button type="button" data-val="noprice" class="fpill">无单独售价</button>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label" id="f-reg-deal-label">价格特卖</span>
+                <div class="facet-pills" data-facet="deal">
+                  <button type="button" data-val="" class="fpill active">不限</button>
+                  <button type="button" data-val="sale" class="fpill">当前打折中</button>
+                  <button type="button" data-val="sale_50" class="fpill">≥50% OFF</button>
+                  <button type="button" data-val="sale_75" class="fpill">≥75% OFF</button>
+                  <button type="button" data-val="free" class="fpill">免费</button>
+                  <button type="button" data-val="priced" class="fpill">付费标价</button>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">个人持有</span>
+                <div class="facet-pills" data-facet="own">
+                  <button type="button" data-val="" class="fpill active">不限</button>
+                  <button type="button" data-val="owned" class="fpill">已拥有 (该版本)</button>
+                  <button type="button" data-val="unowned" class="fpill">未拥有 (该版本)</button>
+                  <button type="button" data-val="share_any" class="fpill">★ 可共享/出借</button>
+                  <button type="button" data-val="steam_family" class="fpill">Steam 家庭共享</button>
+                  <button type="button" data-val="switch_card" class="fpill">Switch 虚拟卡</button>
+                  <button type="button" data-val="gog_drm_free" class="fpill">GOG 无 DRM</button>
+                  <button type="button" data-val="borrowed" class="fpill">家庭借入</button>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">运行系统</span>
+                <div class="facet-inline-selects">
+                  <select id="f-system" aria-label="支持系统或掌机"><option value="">全部系统与掌机</option></select>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div id="cat-results"></div>
       <div id="cat-pagination" class="pagination"></div>
@@ -205,23 +271,22 @@
                 <option value="mention">荣誉提及 / 评审推荐</option>
               </select>
             </label>
-            <label><span>商店与售卖形态</span>
+            <label><span>版本与区域状态</span>
               <select name="store" id="aw-store">
                 <option value="">全部渠道</option>
-                <option value="steam_sale">Steam 当前打折中</option>
-                <option value="steam_sale_50">Steam 半价及以下 (≥50% OFF)</option>
-                <option value="steam_any">Steam 已收录 (全部状态)</option>
-                <option value="steam_live">Steam 当前在售 (含锁国区)</option>
-                <option value="steam_cn">Steam 国区直购</option>
-                <option value="steam_cn_locked">Steam 锁国区在售</option>
-                <option value="steam_upcoming">Steam 未发售 / 即将推出</option>
-                <option value="steam_delisted">Steam 已下架 / 停售</option>
-                <option value="steam_dlc_type">Steam 售卖形态：DLC</option>
+                <option value="steam_sale">Steam 当前区打折中</option>
+                <option value="steam_sale_50">Steam 当前区 ≥50% OFF</option>
+                <option value="steam_cn">Steam 当前区在售</option>
+                <option value="steam_cn_locked">Steam 锁当前区 (他区在售)</option>
+                <option value="steam_live">Steam 任一区在售</option>
+                <option value="steam_upcoming">Steam 未发售</option>
+                <option value="steam_delisted">Steam 已下架</option>
+                <option value="steam_dlc_type">Steam DLC 售卖形态</option>
                 <option value="steam_comp">Steam 合集收录作品</option>
                 <option value="no_steam">未上架 Steam</option>
               </select>
             </label>
-            <label><span>收藏与平台条件</span>
+            <label><span>个人持有状态</span>
               <select name="own_state" id="aw-own-state">
                 <option value="">不限是否拥有</option>
                 <option value="owned">已拥有 (对应版本)</option>
@@ -248,10 +313,10 @@
       <form id="coll-form" class="filter-panel" role="search">
         <div class="control-bar">
           <div class="seg-tabs" role="tablist" aria-label="收藏查看方式">
-            <button type="button" class="seg-tab active" data-coll-mode="works">按游戏查看</button>
-            <button type="button" class="seg-tab" data-coll-mode="offers">按入库条目查看 (含 DLC / 音轨)</button>
+            <button type="button" class="seg-tab active" data-coll-mode="works">按作品查看</button>
+            <button type="button" class="seg-tab" data-coll-mode="offers">按入库版本条目查看 (含 DLC / 音轨)</button>
           </div>
-          <input id="coll-q" name="q" type="search" placeholder="搜索个人收藏中的游戏、版本、DLC 或原声音轨…" autocomplete="off">
+          <input id="coll-q" name="q" type="search" placeholder="搜索个人收藏中的作品、具体版本、DLC 或原声音轨…" autocomplete="off">
           <div class="control-bar-right">
             <span id="coll-count" class="result-count"></span>
             <select id="coll-sort" aria-label="个人收藏排序">
@@ -295,7 +360,7 @@
           <label><span>入库时间</span>
             <select name="acq_year" id="coll-acq-year"><option value="">全部入库记录</option></select>
           </label>
-          <label><span>奖项与口碑</span>
+          <label><span>所属作品奖项</span>
             <select name="honor" id="coll-honor">
               <option value="">不限</option>
               <option value="any_award">有奖记录作品</option>
@@ -310,7 +375,7 @@
       <div id="coll-pagination" class="pagination"></div>
     </section>
 
-    <!-- 4. 游戏详情页 -->
+    <!-- 4. 作品详情页 (展示作品信息 + 四区对照版本商品表 + 三级关联 DLC/音轨) -->
     <section id="view-work" class="view-section" hidden>
       <div id="work-detail-container"></div>
     </section>
@@ -318,7 +383,7 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>数据来源：IGDB · Steam · Nintendo · VNDB · Thinky Games · Wikidata 及 30 个游戏奖项官方档案</p>
+      <p>数据来源：IGDB · Steam (国/港/日/美四区) · Nintendo · VNDB · Thinky Games · Wikidata 及 30 个游戏奖项官方档案</p>
       <p id="footer-sync-stamp"></p>
     </div>
   </footer>
