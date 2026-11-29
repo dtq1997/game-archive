@@ -7,8 +7,8 @@
   <meta name="description" content="游戏目录、30 个游戏奖项系列历届名单、关联 DLC 与原声音轨及跨平台个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261129-5">
-  <script type="module" src="./assets/app.js?v=20261129-5"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261129-6">
+  <script type="module" src="./assets/app.js?v=20261129-6"></script>
 </head>
 <body>
   <header class="topbar">
@@ -38,11 +38,13 @@
             <span id="cat-count" class="result-count">正在载入…</span>
             <select id="cat-sort" aria-label="排序方式">
               <option value="prestige">默认排序 (奖项与口碑优先)</option>
+              <option value="disc_desc">Steam 折扣力度：从大到小</option>
+              <option value="price_asc">Steam 当前售价：从低到高</option>
+              <option value="rating">评分与好评率优先</option>
               <option value="acq_desc">入库日期：从新到旧</option>
               <option value="acq_asc">入库日期：从旧到新</option>
               <option value="newest">发行年份：从新到旧</option>
               <option value="oldest">发行年份：从旧到新</option>
-              <option value="rating">评分与好评率优先</option>
               <option value="title">名称 A–Z</option>
             </select>
             <div class="layout-switch" role="group" aria-label="展示布局">
@@ -73,6 +75,12 @@
           <label><span>商店与售卖形态</span>
             <select name="store" id="cat-store">
               <option value="">全部渠道</option>
+              <optgroup label="Steam 实时特卖与价格">
+                <option value="steam_sale">Steam 当前打折中</option>
+                <option value="steam_sale_50">Steam 半价及以下 (≥50% OFF)</option>
+                <option value="steam_sale_75">Steam 骨折特惠 (≥75% OFF)</option>
+                <option value="steam_free">Steam 免费游玩 / 免费内容</option>
+              </optgroup>
               <optgroup label="Steam 在售状态与商品类型">
                 <option value="steam_any">Steam 已收录 (全部状态)</option>
                 <option value="steam_live">Steam 当前在售 (含锁国区)</option>
@@ -124,6 +132,8 @@
                 <option value="steam_overwhelming">Steam 好评如潮 (≥95% 且 ≥500 评)</option>
                 <option value="mc_90">Metacritic ≥ 90</option>
                 <option value="mc_85">Metacritic ≥ 85</option>
+                <option value="oc_90">OpenCritic ≥ 90</option>
+                <option value="oc_85">OpenCritic ≥ 85</option>
                 <option value="vndb_85">VNDB 评分 ≥ 8.5</option>
                 <option value="vndb_80">VNDB 评分 ≥ 8.0</option>
                 <option value="thinky">Thinky 精选解谜</option>
@@ -198,6 +208,8 @@
             <label><span>商店与售卖形态</span>
               <select name="store" id="aw-store">
                 <option value="">全部渠道</option>
+                <option value="steam_sale">Steam 当前打折中</option>
+                <option value="steam_sale_50">Steam 半价及以下 (≥50% OFF)</option>
                 <option value="steam_any">Steam 已收录 (全部状态)</option>
                 <option value="steam_live">Steam 当前在售 (含锁国区)</option>
                 <option value="steam_cn">Steam 国区直购</option>

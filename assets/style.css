@@ -112,6 +112,9 @@ a:hover { text-decoration: underline; }
   flex-wrap: wrap;
 }
 .topbar-stats strong { color: #f1f5f9; font-weight: 650; }
+.topbar-sale-link { color: #94a3b8; text-decoration: none; }
+.topbar-sale-link strong { color: #6ee7b7; }
+.topbar-sale-link:hover { color: #e2e8f0; text-decoration: none; }
 
 /* Main Stage */
 .main-stage { padding-top: 14px; padding-bottom: 48px; min-height: calc(100vh - 110px); }
@@ -352,8 +355,39 @@ a:hover { text-decoration: underline; }
 .badge-share { background: var(--share-bg); color: var(--share-ink); border: 1px solid var(--share-border); }
 .badge-owned { background: var(--owned-bg); color: var(--owned-ink); border: 1px solid #93c5fd; }
 .badge-ver { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
-.badge-steam-link { background: #f0f9ff; color: #0369a1; border: 1px solid #7dd3fc; text-decoration: none; }
+.badge-steam-link { background: #f0f9ff; color: #0369a1; border: 1px solid #7dd3fc; text-decoration: none; font-variant-numeric: tabular-nums; }
 .badge-steam-link:hover { background: #e0f2fe; text-decoration: none; }
+.badge-steam-sale {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #6ee7b7;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px 2px 4px;
+  gap: 4px;
+}
+.badge-steam-sale:hover { background: #d1fae5; text-decoration: none; }
+.sale-chip {
+  display: inline-block;
+  background: #047857;
+  color: #fff;
+  border-radius: 999px;
+  padding: 0 5px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+.orig-price {
+  color: #64748b;
+  font-weight: 450;
+  font-size: 0.7rem;
+  text-decoration: line-through;
+}
+.sale-low-dot {
+  color: #b45309;
+  font-weight: 700;
+}
 .badge-dlc { background: #eef2ff; color: #3730a3; border: 1px solid #a5b4fc; text-decoration: none; }
 .badge-dlc:hover { background: #e0e7ff; text-decoration: none; }
 .badge-music { background: #fdf2f8; color: #9d174d; border: 1px solid #f9a8d4; text-decoration: none; }

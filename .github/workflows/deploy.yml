@@ -1,40 +1,112 @@
-name: Deploy Game Archive to GitHub Pages
+name: Deploy Game Archive & Live Metrics to GitHub Pages
 
 on:
   push:
     branches: [main]
+  schedule:
+    # Right after Steam global daily/seasonal sale switch (10:00 AM PT = 17:00/18:00 UTC = 01:00/02:00 CST)
+    - cron: '12 17,18 * * *'
+    # Periodic refresh around the clock (~every 4 hours)
+    - cron: '20 1,5,9,13,22 * * *'
   workflow_dispatch:
+    inputs:
+      force_all:
+        description: 'Force refresh all dynamic metric providers (Critics, VNDB, CheapShark, Steam)'
+        required: false
+        default: 'false'
+        type: string
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: true
+  group: "pages-and-live-metrics"
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Checkout repository
+      - name: Checkout main repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
-      - name: Verify no private identifiers in static data
+      - name: Restore latest live overlay & rolling state from live-data branch
+        run: |
+          mkdir -p .cache
+          if git ls-remote --exit-code --heads origin live-data >/dev/null 2>&1; then
+            git fetch --depth=1 origin live-data
+            if git cat-file -e FETCH_HEAD:live_state.json 2>/dev/null; then
+              git show FETCH_HEAD:live_state.json > .cache/live_state.json
+            fi
+            if git cat-file -e FETCH_HEAD:live.json 2>/dev/null; then
+              git show FETCH_HEAD:live.json > .cache/branch_live.json
+              python3 -c '
+          import json, pathlib
+          b = pathlib.Path(".cache/branch_live.json")
+          m = pathlib.Path("data/live.json")
+          if not m.is_file():
+              m.write_text(b.read_text(encoding="utf-8"), encoding="utf-8")
+          else:
+              bt = json.loads(b.read_text(encoding="utf-8")).get("updated_at", "")
+              mt = json.loads(m.read_text(encoding="utf-8")).get("updated_at", "")
+              if bt > mt:
+                  m.write_text(b.read_text(encoding="utf-8"), encoding="utf-8")
+          '
+            fi
+          fi
+
+      - name: Refresh live dynamic metrics in cloud (Steam discounts/prices/reviews/status, Critics, VNDB)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ inputs.force_all }}" = "true" ]; then
+            EXTRA_ARGS="--force-all"
+          fi
+          python3 scripts/refresh_live_overlay.py --state-file .cache/live_state.json --out data/live.json $EXTRA_ARGS
+
+      - name: Persist squashed live state to orphan branch live-data (zero main history bloat)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          REMOTE_URL=$(git config --get remote.origin.url)
+          AUTH_HEADER=$(git config --get http.https://github.com/.extraheader || true)
+          WORK_TMP=$(mktemp -d)
+          cp data/live.json "$WORK_TMP/live.json"
+          if [ -f .cache/live_state.json ]; then
+            cp .cache/live_state.json "$WORK_TMP/live_state.json"
+          fi
+          cd "$WORK_TMP"
+          git init -b live-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$AUTH_HEADER" ]; then
+            git config http.https://github.com/.extraheader "$AUTH_HEADER"
+          fi
+          git add live.json live_state.json 2>/dev/null || git add live.json
+          git commit -m "Update live dynamic overlay ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
+          git push --force "$REMOTE_URL" HEAD:refs/heads/live-data
+
+      - name: Clean temporary cache before Pages bundle
+        run: rm -rf .cache
+
+      - name: Verify no private identifiers in static or live JSON data
         run: |
           python3 -c '
           import pathlib, re, sys
-          bad = [re.compile(p) for p in (r"7656119\d{10}", r"\b130107741\b", r"576ab9d8ac03b034", r"gho_[A-Za-z0-9_]+", r"/Users/dtq1997")]
+          bad = [re.compile(p) for p in (r"7656119\d{10}", r"\b130107741\b", r"576ab9d8ac03b034", r"gho_[A-Za-z0-9_]+", r"/Users/[A-Za-z0-9._-]+")]
           for f in pathlib.Path("data").rglob("*.json"):
               txt = f.read_text(encoding="utf-8")
               for pat in bad:
                   if pat.search(txt):
                       sys.exit(f"Forbidden identifier in {f}")
-          print("Privacy check passed across all JSON shards.")
+          print("Privacy check passed across all static + live JSON shards.")
           '
 
       - name: Configure Pages
