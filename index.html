@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、国港日美四区实时价格与折扣及跨平台个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261130-4">
-  <script type="module" src="./assets/app.js?v=20261130-4"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261130-5">
+  <script type="module" src="./assets/app.js?v=20261130-5"></script>
 </head>
 <body>
   <header class="topbar">
@@ -192,17 +192,22 @@
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">商店渠道</span>
+                <span class="facet-label">获取渠道</span>
                 <div class="facet-pills" data-facet="store">
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="steam" class="fpill">Steam</button>
-                  <button type="button" data-val="nintendo_eshop" class="fpill">Switch</button>
-                  <button type="button" data-val="playstation_store" class="fpill">PlayStation</button>
+                  <button type="button" data-val="itch" class="fpill">itch.io</button>
                   <button type="button" data-val="gog" class="fpill">GOG</button>
                   <button type="button" data-val="epic" class="fpill">Epic</button>
-                  <button type="button" data-val="ea_app" class="fpill">EA app</button>
+                  <button type="button" data-val="web_free" class="fpill">网页 / 免费直装</button>
+                  <button type="button" data-val="nintendo_eshop" class="fpill">Switch</button>
+                  <button type="button" data-val="playstation_store" class="fpill">PlayStation</button>
                   <button type="button" data-val="xbox_store" class="fpill">Xbox</button>
-                  <button type="button" data-val="no_steam" class="fpill">未上架 Steam</button>
+                  <button type="button" data-val="mobile" class="fpill">iOS / Android</button>
+                  <button type="button" data-val="vn_store" class="fpill">DLsite / 官店</button>
+                  <button type="button" data-val="no_steam" class="fpill">未上 Steam</button>
+                  <button type="button" data-val="steam_lineage" class="fpill" title="原作本身未登陆 Steam，但官方重制版或商业续作已登陆 Steam">重制/续作在 Steam</button>
+                  <button type="button" data-val="retro_archival" class="fpill" title="经典老主机/掌机原生独占、历史停售归档、已停服或现场装置展品">经典主机 / 归档</button>
                 </div>
               </div>
 
@@ -315,19 +320,33 @@
                 <option value="mention">荣誉提及 / 评审推荐</option>
               </select>
             </label>
-            <label><span>版本与区域状态</span>
+            <label><span>获取方式与区域状态</span>
               <select name="store" id="aw-store">
                 <option value="">全部渠道</option>
-                <option value="steam_sale">Steam 当前区打折中</option>
-                <option value="steam_sale_50">Steam 当前区 ≥50% OFF</option>
-                <option value="steam_cn">Steam 当前区在售</option>
-                <option value="steam_cn_locked">Steam 锁当前区 (他区在售)</option>
-                <option value="steam_live">Steam 任一区在售</option>
-                <option value="steam_upcoming">Steam 未发售</option>
-                <option value="steam_delisted">Steam 已下架</option>
-                <option value="steam_dlc_type">Steam DLC 售卖形态</option>
-                <option value="steam_comp">Steam 合集收录作品</option>
-                <option value="no_steam">未上架 Steam</option>
+                <optgroup label="Steam 渠道与区域状态">
+                  <option value="steam_sale">Steam 当前区打折中</option>
+                  <option value="steam_sale_50">Steam 当前区 ≥50% OFF</option>
+                  <option value="steam_cn">Steam 当前区在售</option>
+                  <option value="steam_cn_locked">Steam 锁当前区 (他区在售)</option>
+                  <option value="steam_live">Steam 任一区在售</option>
+                  <option value="steam_upcoming">Steam 未发售</option>
+                  <option value="steam_delisted">Steam 已下架</option>
+                  <option value="steam_dlc_type">Steam DLC 售卖形态</option>
+                  <option value="steam_comp">Steam 合集收录作品</option>
+                </optgroup>
+                <optgroup label="非 Steam 获取渠道与留存状态">
+                  <option value="no_steam">全部未上 Steam 作品</option>
+                  <option value="itch">itch.io 可获取</option>
+                  <option value="gog">GOG 无 DRM 可获取</option>
+                  <option value="web_free">网页即玩 / 高校与社区免费直装</option>
+                  <option value="nintendo_eshop">Nintendo Switch 可获取</option>
+                  <option value="playstation_store">PlayStation (PS4/PS5) 可获取</option>
+                  <option value="xbox_store">Xbox 可获取</option>
+                  <option value="mobile">iOS / Android 移动端</option>
+                  <option value="vn_store">DLsite / DMM / 视觉小说官店</option>
+                  <option value="steam_lineage">原作未上架 · 重制版或续作在 Steam</option>
+                  <option value="retro_archival">经典老主机独占 / 历史停售归档 / 停服</option>
+                </optgroup>
               </select>
             </label>
             <label><span>个人持有状态</span>
@@ -374,7 +393,7 @@
                 <option value="prototype_only">历史原型 / 未上架独立条目</option>
               </select>
             </label>
-            <label><span>Steam 与区域状态</span>
+            <label><span>获取方式与区域状态</span>
               <select name="store" id="pl-store">
                 <option value="">全部渠道</option>
                 <option value="steam_sale">Steam 当前区打折中</option>
@@ -384,6 +403,10 @@
                 <option value="steam_upcoming">Steam 未发售</option>
                 <option value="steam_delisted">Steam 已下架</option>
                 <option value="no_steam">未上架 Steam</option>
+                <option value="itch">itch.io 可获取</option>
+                <option value="web_free">网页即玩 / 高校与社区免费直装</option>
+                <option value="mobile">iOS / Android 移动端</option>
+                <option value="steam_lineage">重制版或续作在 Steam</option>
               </select>
             </label>
             <label><span>个人持有状态</span>
