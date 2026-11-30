@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、国港日美四区实时价格与折扣及跨平台个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261130-5">
-  <script type="module" src="./assets/app.js?v=20261130-5"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261130-6">
+  <script type="module" src="./assets/app.js?v=20261130-6"></script>
 </head>
 <body>
   <header class="topbar">
@@ -132,10 +132,10 @@
                       <option value="tag:underrated_youth">遗珠发掘与少儿评审</option>
                     </optgroup>
                     <optgroup label="参评本底、官方选片与口碑脉络">
-                      <option value="pool:igf_snubbed">IGF 正式报名但零入围 (评委盲区)</option>
-                      <option value="pool:igf_multi">IGF 跨年多次参评打磨 (≥2 届)</option>
-                      <option value="pool:igf_entered">IGF 曾正式报名参评 (含入围与未入围)</option>
-                      <option value="pool:not_igf">从未报名参评 IGF (排除未获奖偏差)</option>
+                      <option value="pool:igf_snubbed">IGF 正式报名但未入围</option>
+                      <option value="pool:igf_multi">IGF 跨届多次报名 (≥2 届)</option>
+                      <option value="pool:igf_entered">IGF 曾报名参评 (含入围与未入围)</option>
+                      <option value="pool:not_igf">未报名参评 IGF</option>
                       <option value="pool:curated_zero_award">零正式奖项 · 获选片/代表作/同行背书</option>
                       <option value="pool:showcase_any">入选任一官方独立选片展映 (9 大选片库)</option>
                       <option value="pool:day_of_devs_megabooth">Day of the Devs / Indie MEGABOOTH 选片</option>
@@ -199,15 +199,15 @@
                   <button type="button" data-val="itch" class="fpill">itch.io</button>
                   <button type="button" data-val="gog" class="fpill">GOG</button>
                   <button type="button" data-val="epic" class="fpill">Epic</button>
-                  <button type="button" data-val="web_free" class="fpill">网页 / 免费直装</button>
+                  <button type="button" data-val="web_free" class="fpill">网页 / 免费版</button>
                   <button type="button" data-val="nintendo_eshop" class="fpill">Switch</button>
                   <button type="button" data-val="playstation_store" class="fpill">PlayStation</button>
                   <button type="button" data-val="xbox_store" class="fpill">Xbox</button>
                   <button type="button" data-val="mobile" class="fpill">iOS / Android</button>
-                  <button type="button" data-val="vn_store" class="fpill">DLsite / 官店</button>
+                  <button type="button" data-val="vn_store" class="fpill">DLsite / DMM</button>
                   <button type="button" data-val="no_steam" class="fpill">未上 Steam</button>
                   <button type="button" data-val="steam_lineage" class="fpill" title="原作本身未登陆 Steam，但官方重制版或商业续作已登陆 Steam">重制/续作在 Steam</button>
-                  <button type="button" data-val="retro_archival" class="fpill" title="经典老主机/掌机原生独占、历史停售归档、已停服或现场装置展品">经典主机 / 归档</button>
+                  <button type="button" data-val="retro_archival" class="fpill" title="老主机独占、暂无现行数字版、已停服或线下装置展品">老主机 / 暂无数字版</button>
                 </div>
               </div>
 
@@ -334,27 +334,27 @@
                   <option value="steam_dlc_type">Steam DLC 售卖形态</option>
                   <option value="steam_comp">Steam 合集收录作品</option>
                 </optgroup>
-                <optgroup label="非 Steam 获取渠道与留存状态">
+                <optgroup label="非 Steam 渠道与现存状态">
                   <option value="no_steam">全部未上 Steam 作品</option>
                   <option value="itch">itch.io 可获取</option>
-                  <option value="gog">GOG 无 DRM 可获取</option>
-                  <option value="web_free">网页即玩 / 高校与社区免费直装</option>
-                  <option value="nintendo_eshop">Nintendo Switch 可获取</option>
-                  <option value="playstation_store">PlayStation (PS4/PS5) 可获取</option>
-                  <option value="xbox_store">Xbox 可获取</option>
-                  <option value="mobile">iOS / Android 移动端</option>
-                  <option value="vn_store">DLsite / DMM / 视觉小说官店</option>
-                  <option value="steam_lineage">原作未上架 · 重制版或续作在 Steam</option>
-                  <option value="retro_archival">经典老主机独占 / 历史停售归档 / 停服</option>
+                  <option value="gog">GOG 可获取</option>
+                  <option value="web_free">网页即玩 / 免费下载版</option>
+                  <option value="nintendo_eshop">Nintendo Switch</option>
+                  <option value="playstation_store">PlayStation (PS4/PS5)</option>
+                  <option value="xbox_store">Xbox</option>
+                  <option value="mobile">iOS / Android</option>
+                  <option value="vn_store">DLsite / DMM / 视觉小说商店</option>
+                  <option value="steam_lineage">原作未上 · 重制版或续作在 Steam</option>
+                  <option value="retro_archival">老主机独占 / 暂无数字版 / 已停服</option>
                 </optgroup>
               </select>
             </label>
             <label><span>个人持有状态</span>
               <select name="own_state" id="aw-own-state">
                 <option value="">不限是否拥有</option>
-                <option value="owned">已拥有 (对应版本)</option>
-                <option value="unowned">未拥有 (对应版本)</option>
-                <option value="shareable">★ 可家庭共享 / 可出借</option>
+                <option value="owned">已拥有</option>
+                <option value="unowned">未拥有</option>
+                <option value="shareable">★ 可共享或出借</option>
                 <option value="owned_mac">已拥有 macOS 版本</option>
                 <option value="unowned_mac">未拥有 · 支持 macOS</option>
               </select>

@@ -1,4 +1,4 @@
-import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261130-5";
+import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261130-6";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -34,11 +34,11 @@ const SYS_SHORT = {
 
 const RESULT_LABELS = {
   winner: "获奖",
-  inductee: "永久收藏 / 名人堂",
-  runner_up: "亚军 / 银赏",
-  third_place: "季军 / 铜赏",
-  finalist: "提名 / 入围",
-  jury_selection: "评审委员会推荐",
+  inductee: "入选",
+  runner_up: "亚军",
+  third_place: "季军",
+  finalist: "入围",
+  jury_selection: "评审推荐",
   honorable_mention: "荣誉提及",
 };
 
@@ -981,9 +981,10 @@ function renderSteamOfferPill(aid, baseStCode, { viaRole = 0, noteLabel = null, 
   if (!aid) return "";
   const isDlcProd = prodCode === 1;
   const isMusicProd = prodCode === 2;
-  if (ownsSteam && compact && !isDlcProd && !forcePrice) return "";
-
   const url = `https://store.steampowered.com/app/${aid}/`;
+  if (ownsSteam && compact && !isDlcProd && !forcePrice) {
+    return `<a class="badge badge-steam-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="打开 Steam 商店页 (AppID: ${aid})">Steam ↗</a>`;
+  }
   const regMeta = REGION_META[activeRegion];
   const inf = getSteamRegionInfo(aid, activeRegion, baseStCode);
   const prodTag = isMusicProd ? "Music" : isDlcProd ? "DLC" : viaRole === 1 ? "合集" : "";
@@ -1278,12 +1279,33 @@ function shareBadgeFromVers(vers, borrowedOnly = false) {
   if (!vers?.length) return "";
   const shares = [...new Set(vers.map(v => v[2]).filter(s => s && s !== "none"))];
   if (shares.length) {
-    const label = shares.includes("steam_family") ? "★ 可家庭共享"
-      : shares.includes("switch_virtual_card") ? "★ 虚拟卡可借"
-      : "★ 无 DRM";
-    return `<span class="badge badge-share" title="${esc(shares.map(s => SHARE_LABELS[s] || s).join(" · "))}">${esc(label)}</span>`;
+    const shareShort = shares.includes("steam_family") ? "可共享"
+      : shares.includes("switch_virtual_card") ? "虚拟卡"
+      : "无DRM";
+    return `<span class="badge badge-owned" title="已拥有 · ${esc(shares.map(s => SHARE_LABELS[s] || s).join(" / "))}">✓ 已拥有 · ${esc(shareShort)}</span>`;
   }
-  return `<span class="badge badge-owned">已拥有</span>`;
+  return `<span class="badge badge-owned">✓ 已拥有</span>`;
+}
+
+function ballotOwnedPillHtml(w) {
+  if (!w?.ownVers?.length) {
+    if (w?.borrowedVers?.length) return `<span class="badge badge-subtle" title="通过 Steam 家庭共享借入">家庭借入</span>`;
+    return "";
+  }
+  const storeShortMap = {
+    steam: "Steam", nintendo_eshop: "Switch", playstation_store: "PS",
+    xbox_store: "Xbox", gog: "GOG", epic: "Epic", ea_app: "EA",
+  };
+  const stores = [...new Set(w.ownVers.map(v => {
+    if (v[0] === "nintendo_eshop" && v[1]?.includes("Nintendo Switch 2")) return "Switch 2";
+    return storeShortMap[v[0]] || v[0];
+  }))];
+  const shares = [...new Set(w.ownVers.map(v => v[2]).filter(s => s && s !== "none"))];
+  const shareTail = shares.includes("steam_family") ? " · 可共享"
+    : shares.includes("switch_virtual_card") ? " · 虚拟卡"
+    : shares.length ? " · 无DRM" : "";
+  const verSum = summarizeOwnedVersions(w.ownVers, 3);
+  return `<span class="badge badge-owned" title="${esc(verSum.fullTitle)}">✓ 已拥有: ${esc(stores.slice(0, 2).join("/"))}${esc(shareTail)}</span>`;
 }
 
 function awardBadgeHtml(wins, noms, awMask = 0) {
@@ -2241,7 +2263,7 @@ function renderAwardsView(params) {
   const activeEdObj = activeEditionId ? EDITION_BY_ID.get(activeEditionId)?.ed : null;
   if (activeSeries && activeEdObj) {
     const sr = SERIES_BY_ID.get(activeSeries);
-    const [, , yr, edLbl, hname, cdate, enote, comp, cnote, url] = activeEdObj;
+    const [, , yr, edLbl, hname, cdate, , comp, cnote, url] = activeEdObj;
     const compLabel = {
       complete: "榜单完整",
       winners_complete: "获奖名单完整",
@@ -2250,15 +2272,21 @@ function renderAwardsView(params) {
     }[comp] || comp;
     const headingTitle = activeSeries === "ludum-dare" ? `${edLbl} (${yr}) · ${sr.name}` : `${edLbl} ${sr.name}`;
     const edWorks = [...new Set(finalMatches.map(r => r[5]).filter(Boolean))].map(wid => WORK_BY_ID.get(wid)).filter(Boolean);
+    const edOwnedCnt = edWorks.filter(w => w.ownVers.length > 0).length;
     const edSteamCnt = edWorks.filter(w => w.stAll.length > 0).length;
     const edNonSteamLiveCnt = edWorks.filter(w => !w.stAll.length && (w.acqMask & (1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 4096))).length;
     const edAcqStat = edWorks.length
-      ? `Steam 收录 ${edSteamCnt} / ${edWorks.length} 款${edNonSteamLiveCnt ? ` · 非 Steam 数字/直玩 ${edNonSteamLiveCnt} 款` : ""}`
+      ? [
+          `共 ${edWorks.length} 部作品`,
+          edOwnedCnt ? `已拥有 ${edOwnedCnt} 部` : "",
+          `Steam 收录 ${edSteamCnt} 部`,
+          edNonSteamLiveCnt ? `其他数字/直玩 ${edNonSteamLiveCnt} 部` : "",
+        ].filter(Boolean).join(" · ")
       : "";
     banner.hidden = false;
     banner.innerHTML = `<div>
       <h2>${esc(headingTitle)} ${hname && hname !== sr.name ? `<small style="font-weight:450;color:#475569">(${esc(hname)})</small>` : ""}</h2>
-      <p>${[enote, cdate ? `时间: ${cdate}` : "", edAcqStat, cnote].filter(Boolean).map(esc).join(" · ")}</p>
+      <p>${[cdate ? `时间: ${cdate}` : "", edAcqStat, cnote].filter(Boolean).map(esc).join(" · ")}</p>
     </div>
     <div style="display:flex;gap:8px;align-items:center">
       <span class="badge badge-subtle">${esc(compLabel)}</span>
@@ -2268,9 +2296,9 @@ function renderAwardsView(params) {
     banner.hidden = true;
   }
 
-  const distinctGames = new Set(finalMatches.map(r => r[5]).filter(Boolean)).size;
+  const distinctGames = new Set(finalMatches.map(r => r[5]).filter(w => w && WORK_BY_ID.has(w))).size;
   $("#aw-count").innerHTML = `<strong>${fmtNum(finalMatches.length)}</strong> 条记录` +
-    (distinctGames ? `（<strong>${fmtNum(distinctGames)}</strong> 款作品）` : "");
+    (distinctGames ? `（<strong>${fmtNum(distinctGames)}</strong> 部游戏）` : "");
 
   if (activeEdObj && activeEdObj[10] === 0 && activeEdObj[8]) {
     $("#aw-pagination").innerHTML = "";
@@ -2280,7 +2308,7 @@ function renderAwardsView(params) {
 
   if (activeSeries && activeEditionId && finalMatches.length > 0 && finalMatches.length <= 360) {
     $("#aw-pagination").innerHTML = "";
-    $("#aw-results").innerHTML = renderCeremonyBallot(finalMatches, activeSeries);
+    $("#aw-results").innerHTML = renderCeremonyBallot(finalMatches, activeSeries, activeEdObj?.[9] || "");
     return;
   }
 
@@ -2294,7 +2322,7 @@ function renderAwardsView(params) {
   });
 }
 
-function renderCeremonyBallot(records, activeSeries = "") {
+function renderCeremonyBallot(records, activeSeries = "", editionUrl = "") {
   const isLd = activeSeries === "ludum-dare";
   const ldTrackNames = {
     "Compo 单人组": "Compo 单人组（48 小时独立创作）",
@@ -2316,51 +2344,89 @@ function renderCeremonyBallot(records, activeSeries = "") {
     byGroup.get(grpKey).get(catZh).items.push(r);
   }
 
+  let totalCatCards = 0;
+  for (const m of byGroup.values()) totalCatCards += m.size;
+  const curlFreq = new Map();
+  for (const r of records) {
+    if (r[12]) curlFreq.set(r[12], (curlFreq.get(r[12]) ?? 0) + 1);
+  }
+
+  const buildCardHtml = (catZh, { orig, dom, items }) => {
+    const allWinsShowcase = items.length >= 6 && items.every(r => r[8] === "winner" || r[8] === "inductee" || r[8] === "jury_selection");
+    const lis = items.map(r => {
+      const [, , , , tkind, wid, disp, roleNote, res, place, tied, score, curl] = r;
+      const isWin = res === "winner" || res === "inductee";
+      const w = wid ? WORK_BY_ID.get(wid) : null;
+      const isGameWork = Boolean(w);
+      const thumbUrl = w?.cov ? coverUrl(w.cov, "card") : null;
+      const mono = esc(monogramText(w?.title || disp));
+      const thumbHtml = isGameWork
+        ? (thumbUrl
+            ? `<img class="nominee-thumb" src="${esc(thumbUrl)}" data-mono="${mono}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+            : `<span class="nominee-thumb">${mono}</span>`)
+        : "";
+      const ownPill = w ? ballotOwnedPillHtml(w) : "";
+      let stLink = "";
+      if (w) {
+        if (w.stAll.length > 0 || !w.ownVers.length || w.acq?.[2] || w.acq?.[3]) {
+          stLink = workAcquisitionHtml(w, true);
+        }
+      }
+      const rankText = place
+        ? `${isWin ? "🏆 " : ""}第 ${place} 名${tied ? " (并列)" : ""}`
+        : `${isWin ? "🏆 " : ""}${RESULT_LABELS[res] || res}`;
+      const badgeCls = resultBadgeClass(res, place);
+      const titleHtml = (wid && isGameWork)
+        ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w?.title || disp)}</strong></a>`
+        : `<strong>${esc(disp)}</strong>`;
+      const subLine = roleNote || (w?.dev && tkind === "work" ? w.dev : "");
+      const showItemSource = Boolean(curl && curl !== editionUrl && (curlFreq.get(curl) ?? 0) < 4);
+      return `<li class="nominee-item${isWin && !allWinsShowcase ? " is-winner" : ""}">
+        <div class="nominee-left">
+          ${thumbHtml ? ((wid && isGameWork) ? `<a href="#work?id=${encodeURIComponent(wid)}" tabindex="-1">${thumbHtml}</a>` : thumbHtml) : ""}
+          <div style="min-width:0">
+            ${titleHtml}
+            ${subLine ? `<div class="nominee-dev">${esc(subLine)}</div>` : ""}
+            ${(ownPill || stLink) ? `<div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${ownPill}${stLink}</div>` : ""}
+          </div>
+        </div>
+        <div style="text-align:right;flex-shrink:0">
+          <span class="badge ${badgeCls}">${esc(rankText)}</span>
+          ${score ? `<div class="nominee-score">${esc(score)} 分</div>` : ""}
+          ${showItemSource ? `<div style="margin-top:2px;font-size:0.72rem"><a href="${esc(curl)}" target="_blank" rel="noopener noreferrer">来源 ↗</a></div>` : ""}
+        </div>
+      </li>`;
+    }).join("");
+    const cardHeading = isLd && catZh.includes(" · ") ? catZh.split(" · ").slice(1).join(" · ") : catZh;
+    const showOrig = orig && orig.toLowerCase() !== cardHeading.toLowerCase() && orig !== "未注明类别";
+    return `<div class="category-card${dom === "goty_grand" && !allWinsShowcase ? " is-grand" : ""}">
+      <h4>${esc(cardHeading)}${showOrig ? `<small>${esc(orig)}</small>` : ""}</h4>
+      <ul class="nominee-list">${lis}</ul>
+    </div>`;
+  };
+
+  // Compact ceremonies (<= 14 categories, e.g. IGF, GDCA, Hugo, IndiePlay, BitSummit): unified multi-column grid without 1-card empty rows!
+  if (!isLd && totalCatCards <= 14) {
+    const orderedEntries = [];
+    for (const grp of groupOrder) {
+      if (!byGroup.has(grp)) continue;
+      for (const entry of byGroup.get(grp).entries()) orderedEntries.push(entry);
+    }
+    orderedEntries.sort((a, b) => {
+      const aGrand = a[1].dom === "goty_grand" && a[0] !== "主竞赛入围作品" ? 0 : (a[0] === "主竞赛入围作品" ? 1 : 2);
+      const bGrand = b[1].dom === "goty_grand" && b[0] !== "主竞赛入围作品" ? 0 : (b[0] === "主竞赛入围作品" ? 1 : 2);
+      if (aGrand !== bGrand) return aGrand - bGrand;
+      const aShowcase = a[1].items.length >= 8 ? 1 : 0;
+      const bShowcase = b[1].items.length >= 8 ? 1 : 0;
+      return aShowcase - bShowcase;
+    });
+    return `<div class="ballot-grid">${orderedEntries.map(([k, v]) => buildCardHtml(k, v)).join("")}</div>`;
+  }
+
   return groupOrder.filter(g => byGroup.has(g)).map(grp => {
     const catsMap = byGroup.get(grp);
     const groupTitle = isLd ? (ldTrackNames[grp] || grp) : AWARDS.domains[grp];
-    const cards = [...catsMap.entries()].map(([catZh, { orig, dom, items }]) => {
-      const lis = items.map(r => {
-        const [, , , , , wid, disp, roleNote, res, place, tied, score, curl] = r;
-        const isWin = res === "winner" || res === "inductee";
-        const w = wid ? WORK_BY_ID.get(wid) : null;
-        const thumbUrl = w?.cov ? coverUrl(w.cov, "card") : null;
-        const mono = esc(monogramText(w?.title || disp));
-        const thumbHtml = thumbUrl
-          ? `<img class="nominee-thumb" src="${esc(thumbUrl)}" data-mono="${mono}" alt="" loading="lazy" referrerpolicy="no-referrer">`
-          : `<span class="nominee-thumb">${mono}</span>`;
-        const verSum = w ? summarizeOwnedVersions(w.ownVers, 2) : null;
-        const stLink = w ? workAcquisitionHtml(w, true) : "";
-        const rankText = place
-          ? `${isWin ? "🏆 " : ""}第 ${place} 名${tied ? " (并列)" : ""}`
-          : `${isWin ? "🏆 " : ""}${RESULT_LABELS[res] || res}`;
-        const badgeCls = resultBadgeClass(res, place);
-        const titleHtml = wid
-          ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w?.title || disp)}</strong></a>`
-          : `<strong>${esc(disp)}</strong>`;
-        return `<li class="nominee-item${isWin ? " is-winner" : ""}">
-          <div class="nominee-left">
-            ${wid ? `<a href="#work?id=${encodeURIComponent(wid)}" tabindex="-1">${thumbHtml}</a>` : thumbHtml}
-            <div style="min-width:0">
-              ${titleHtml}
-              ${roleNote ? `<div style="font-size:0.76rem;color:#475569">${esc(roleNote)}</div>` : ""}
-              ${(w?.ownVers.length || stLink) ? `<div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${w?.ownVers.length ? `${shareBadgeFromVers(w.ownVers)} <span class="badge badge-ver">${esc(verSum.text)}</span>` : ""}${stLink}</div>` : ""}
-            </div>
-          </div>
-          <div style="text-align:right;flex-shrink:0">
-            <span class="badge ${badgeCls}">${esc(rankText)}</span>
-            ${score ? `<div class="nominee-score">${esc(score)} 分</div>` : ""}
-            ${curl ? `<div style="margin-top:2px;font-size:0.72rem"><a href="${esc(curl)}" target="_blank" rel="noopener noreferrer">来源 ↗</a></div>` : ""}
-          </div>
-        </li>`;
-      }).join("");
-      const cardHeading = isLd && catZh.includes(" · ") ? catZh.split(" · ").slice(1).join(" · ") : catZh;
-      return `<div class="category-card${dom === "goty_grand" ? " is-grand" : ""}">
-        <h4>${esc(cardHeading)}${orig ? `<small>${esc(orig)}</small>` : ""}</h4>
-        <ul class="nominee-list">${lis}</ul>
-      </div>`;
-    }).join("");
-
+    const cards = [...catsMap.entries()].map(([catZh, obj]) => buildCardHtml(catZh, obj)).join("");
     return `<section class="domain-section">
       <h3 class="domain-title">${esc(groupTitle)}</h3>
       <div class="ballot-grid">${cards}</div>
@@ -2374,22 +2440,23 @@ function renderAwardsTable(records) {
     const [eid, sid, yr, edLbl] = AWARDS.editions[edIdx];
     const sr = SERIES_BY_ID.get(sid);
     const w = wid ? WORK_BY_ID.get(wid) : null;
-    const verSum = w ? summarizeOwnedVersions(w.ownVers, 2) : null;
+    const ownPill = w ? ballotOwnedPillHtml(w) : "";
     const stLink = w ? workAcquisitionHtml(w, false, true) : "";
     const isWin = res === "winner" || res === "inductee";
     const rankText = place
       ? `${isWin ? "🏆 " : ""}第 ${place} 名${tied ? " (并列)" : ""}`
       : `${isWin ? "🏆 " : ""}${RESULT_LABELS[res] || res}`;
     const edDisp = sid === "ludum-dare" ? `${edLbl} (${yr})` : `${edLbl} · ${sr?.short || sid}`;
+    const subLine = roleNote || w?.dev || "";
     return `<tr>
       <td><a href="#awards?mode=explorer&series=${encodeURIComponent(sid)}&edition=${encodeURIComponent(eid)}"><strong>${esc(edDisp)}</strong></a></td>
       <td>
-        ${wid ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w?.title || disp)}</strong></a>` : `<strong>${esc(disp)}</strong>`}
-        ${roleNote ? `<div style="font-size:0.76rem;color:#64748b">${esc(roleNote)}</div>` : ""}
+        ${(wid && w) ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w.title || disp)}</strong></a>` : `<strong>${esc(disp)}</strong>`}
+        ${subLine ? `<div style="font-size:0.76rem;color:#64748b">${esc(subLine)}</div>` : ""}
       </td>
       <td>
         <div>${esc(catZh)}</div>
-        <small style="color:#64748b">${esc(AWARDS.domains[dom] || "")}${catOrig ? ` · ${esc(catOrig)}` : ""}</small>
+        <small style="color:#64748b">${esc(AWARDS.domains[dom] || "")}${catOrig && catOrig !== "未注明类别" ? ` · ${esc(catOrig)}` : ""}</small>
       </td>
       <td>
         <span class="badge ${resultBadgeClass(res, place)}">${esc(rankText)}</span>
@@ -2397,10 +2464,9 @@ function renderAwardsTable(records) {
       </td>
       <td>
         <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-          ${w?.ownVers.length ? shareBadgeFromVers(w.ownVers) : ""}
-          ${stLink || (!w ? `<span style="color:#94a3b8;font-size:0.79rem">非单款游戏对象</span>` : "")}
+          ${ownPill}
+          ${stLink || (!w ? `<span style="color:#94a3b8;font-size:0.79rem">—</span>` : "")}
         </div>
-        ${w?.ownVers.length ? `<div style="font-size:0.75rem;color:#1e3a8a;margin-top:2px">已拥有: ${esc(verSum.text)}</div>` : ""}
       </td>
       <td>${curl ? `<a href="${esc(curl)}" target="_blank" rel="noopener noreferrer">来源 ↗</a>` : "—"}</td>
     </tr>`;
@@ -2586,21 +2652,33 @@ function renderPoolsView(params) {
   $("#pl-count").innerHTML = `<strong>${fmtNum(matches.length)}</strong> 条记录` +
     (linkedSet.size ? `（已对齐目录作品 <strong>${fmtNum(linkedSet.size)}</strong> 款）` : "");
 
+  const alnumCompare = s => normSearch(s).replace(/[^\p{L}\p{N}]+/gu, "");
   const pg = paginateList(matches, params.get("page"), 50);
   const rowsHtml = pg.slice.map(it => {
     const [pIdx, yr, trk, rk, title, creator, wid, note, url, outCode] = it;
     const ps = POOLS.series[pIdx];
     const w = wid ? WORK_BY_ID.get(wid) : null;
-    const verSum = w ? summarizeOwnedVersions(w.ownVers, 2) : null;
+    const ownPill = w ? ballotOwnedPillHtml(w) : "";
     const stLink = w ? workAcquisitionHtml(w, false, true) : "";
     const oc = outCode ?? (wid ? 1 : 0);
     const rankOrOutBadge = rk
       ? `<span class="badge ${rk <= 10 ? "badge-gold" : "badge-nom"}">#${rk}</span>`
       : oc === 2
         ? `<span class="badge badge-gold">${ps.id === "igf-entrants" ? "已获 IGF 入围/奖" : "另有正式奖项"}</span>`
-        : wid
-          ? `<span class="badge badge-subtle">${ps.id === "igf-entrants" ? "报名未入围" : "入选名录"}</span>`
-          : `<span class="badge badge-subtle">历史原型条目</span>`;
+        : note === "当届主竞赛入围"
+          ? `<span class="badge badge-gold">当届入围</span>`
+          : `<span class="badge badge-subtle">${ps.id === "igf-entrants" ? "报名未入围" : "入选名录"}</span>`;
+    let unlinkedStoreHtml = `<span style="color:#94a3b8;font-size:0.79rem">暂无数字版</span>`;
+    if (!w && url) {
+      const lowU = url.toLowerCase();
+      if (lowU.includes("itch.io")) {
+        unlinkedStoreHtml = `<a class="badge badge-itch" href="${esc(url)}" target="_blank" rel="noopener noreferrer">itch.io ↗</a>`;
+      } else if (lowU.includes("digipen.edu")) {
+        unlinkedStoreHtml = `<a class="badge badge-web-free" href="${esc(url)}" target="_blank" rel="noopener noreferrer">DigiPen 免费版 ↗</a>`;
+      }
+    }
+    const showDiffTitle = Boolean(wid && w?.title && alnumCompare(w.title) !== alnumCompare(title));
+    const displayNote = note === "当届主竞赛入围" ? "" : note;
     return `<tr>
       <td style="white-space:nowrap">
         <a href="#awards?mode=pools&pool=${encodeURIComponent(ps.id)}${yr ? `&year=${yr}` : ""}"><strong>${esc(ps.short)}${yr ? ` ${yr}` : ""}</strong></a>
@@ -2608,19 +2686,18 @@ function renderPoolsView(params) {
       </td>
       <td>
         ${wid ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w?.title || title)}</strong></a>` : `<strong>${esc(title)}</strong>`}
-        ${wid && w?.title && normSearch(w.title) !== normSearch(title) ? `<small style="color:#64748b;margin-left:4px">(参评名: ${esc(title)})</small>` : ""}
+        ${showDiffTitle ? `<small style="color:#64748b;margin-left:4px">(参评名: ${esc(title)})</small>` : ""}
         ${creator ? `<div style="font-size:0.76rem;color:#64748b">${esc(creator)}</div>` : ""}
       </td>
       <td>
         ${rankOrOutBadge}
-        ${note ? `<div style="font-size:0.76rem;color:#475569;margin-top:3px">${esc(note)}</div>` : ""}
+        ${displayNote ? `<div style="font-size:0.76rem;color:#475569;margin-top:3px">${esc(displayNote)}</div>` : ""}
       </td>
       <td>
         <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-          ${w?.ownVers.length ? shareBadgeFromVers(w.ownVers) : ""}
-          ${stLink || (!w ? `<span style="color:#94a3b8;font-size:0.79rem">历史原型 / 未上架 Steam</span>` : "")}
+          ${ownPill}
+          ${stLink || (!w ? unlinkedStoreHtml : "")}
         </div>
-        ${w?.ownVers.length ? `<div style="font-size:0.75rem;color:#1e3a8a;margin-top:2px">已拥有: ${esc(verSum.text)}</div>` : ""}
       </td>
       <td>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">来源 ↗</a>` : "—"}</td>
     </tr>`;
