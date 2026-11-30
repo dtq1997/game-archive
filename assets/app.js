@@ -52,14 +52,14 @@ const EDITION_KIND_LABELS = {
 };
 
 const REL_LABELS = {
-  remake_of: ["重做自原作", "完全重做作品"],
+  remake_of: ["原作", "完全重制 / 复刻版"],
   sequel_to: ["前作", "续作"],
-  spinoff_of: ["本篇原作", "衍生作品"],
-  expansion_of: ["所属本体", "扩展资料片"],
+  spinoff_of: ["本篇原作", "同系衍生作"],
+  expansion_of: ["所属本体", "独立扩展资料片"],
   dlc_of: ["所属本体", "DLC 内容"],
   soundtrack_of: ["对应游戏", "原声音轨"],
   requires: ["依赖本体原作", "衍生社区战役 / 模组"],
-  inspired_by: ["借鉴前作灵感", "启发后续作品"],
+  inspired_by: ["参赛原型 / 灵感前作", "启发后续作品 / 精神续作"],
 };
 
 const OFFER_KIND_LABELS = {
@@ -247,9 +247,15 @@ let VN_LOADED = false;
 let ALL_WORKS = [];
 let MAINSTREAM_WORKS = [];
 let WORK_BY_ID = new Map();
+let RELEASE_BY_ID = new Map();
 let SERIES_SHORT_MAP = new Map();
 const SHARD_CACHE = new Map();
 const STEAM_URL_AID_RE = /store\.steampowered\.com\/app\/(\d+)/;
+
+function makeReleaseId(store, extId) {
+  const s = String(extId ?? "");
+  return store === "steam" ? `steam:app:${s}` : `${store}:${s}`;
+}
 
 let activeRegion = localStorage.getItem("ga_region") || "cn";
 if (!REGION_META[activeRegion]) activeRegion = "cn";
@@ -505,7 +511,7 @@ function hydrateWork(row, isVnSpecialist = false) {
       search: normSearch([title, subtitle, dev, acq?.[1]].filter(Boolean).join(" ")),
     };
   }
-  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, seriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask] = row;
+  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, seriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, linAw] = row;
   const vList = vers ?? [];
   const ownVers = vList.filter(v => v[8] === "owned");
   const borrowedVers = vList.filter(v => v[8] === "borrowed_family");
@@ -539,8 +545,9 @@ function hydrateWork(row, isVnSpecialist = false) {
     poolTags: pTags,
     acq: acq ?? null,
     acqMask: acqMask ?? 0,
+    linAw: linAw ?? null,
     tier: "mainstream",
-    search: normSearch([title, subtitle, dev, ...stNotes, ...hlList, ...specHlVals, ...pTags, ...acqSearchBits, ...(genres ?? []), ...(plats ?? [])].filter(Boolean).join(" ")),
+    search: normSearch([title, subtitle, dev, linAw?.[1], ...stNotes, ...hlList, ...specHlVals, ...pTags, ...acqSearchBits, ...(genres ?? []), ...(plats ?? [])].filter(Boolean).join(" ")),
   };
 }
 
@@ -567,7 +574,7 @@ function hydrateRelease(row, meta) {
   const inf = store === "steam" && extId ? getSteamRegionInfo(extId, "cn", saleCode) : null;
 
   return {
-    id: `${store}:${extId}:${workIds[0] || name}`,
+    id: makeReleaseId(store, extId),
     store, extId, kind, prodFlags, name, secName,
     year: row[5] ?? primaryWork?.year ?? null,
     saleCode,
@@ -1209,6 +1216,10 @@ async function ensureReleasesLoaded() {
   if (!RELEASES) {
     const raw = await loadJson("./data/releases.json");
     RELEASES = (raw.items ?? []).map(r => hydrateRelease(r, raw));
+    RELEASE_BY_ID = new Map();
+    for (const rel of RELEASES) {
+      if (!RELEASE_BY_ID.has(rel.id)) RELEASE_BY_ID.set(rel.id, rel);
+    }
   }
 }
 
@@ -1408,6 +1419,18 @@ function formatQualityMeta(w, platFallback = "") {
   return platFallback;
 }
 
+function renderCardLineageBox(w) {
+  if (!w?.linAw) return "";
+  const [relLbl, otherTitle, otherWins, otherNoms, otherOwn, otherWid] = w.linAw;
+  const parts = [];
+  if (otherWins > 0) parts.push(`🏆 获奖 ×${fmtNum(otherWins)}`);
+  else if (otherNoms > 0) parts.push(`提名 ×${fmtNum(otherNoms)}`);
+  if (otherOwn && !w.ownVers?.length) parts.push("✓ 已拥有");
+  if (!parts.length) return "";
+  const txt = `同系${relLbl}《${otherTitle}》· ${parts.join(" · ")}`;
+  return `<a class="card-lineage-box" href="#work?id=${encodeURIComponent(otherWid)}" title="${esc(`点击查看紧密关联作品《${otherTitle}》的详细荣誉与版本`)}">${esc(txt)}</a>`;
+}
+
 function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = false, matchedSteamOff = null) {
   const versToDisplay = activeVers !== null ? activeVers : w.ownVers;
   const borrowedOnly = !versToDisplay.length && !w.ownVers.length && w.borrowedVers.length > 0;
@@ -1439,6 +1462,7 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
       </div>
       ${w.subtitle ? `<div class="card-sub" title="${esc(w.subtitle)}">${esc(w.subtitle)}</div>` : ""}
       ${renderCardAwardBox(w)}
+      ${renderCardLineageBox(w)}
       <div class="card-tags">
         ${verSummary.text ? `<span class="badge badge-ver" title="${esc(verSummary.fullTitle)}">已拥有: ${esc(verSummary.text)}</span>` : ""}
         ${stLink}
@@ -1507,7 +1531,7 @@ function renderReleaseCard(rel) {
       ? `<span class="badge badge-subtle">家庭借入</span>`
       : "";
   const stBadge = releaseStoreBadgeHtml(rel, true);
-  const href = p ? `#work?id=${encodeURIComponent(p.id)}` : (rel.url || "#releases");
+  const href = `#release?id=${encodeURIComponent(rel.id)}`;
   const sysText = rel.systems.slice(0, 3).map(s => SYS_SHORT[s] || s).join("·");
   const rightMeta = rel.acqAt
     ? `${rel.acqAt} 入库`
@@ -1530,7 +1554,9 @@ function renderReleaseCard(rel) {
       <div class="card-title-row">
         <a class="card-title" href="${esc(href)}">${esc(rel.name)}</a>
       </div>
-      ${subLine ? `<div class="card-sub" title="${esc(subLine)}">${esc(subLine)}</div>` : ""}
+      ${p
+        ? `<div class="card-sub" title="${esc(subLine || p.title)}"><a href="#work?id=${encodeURIComponent(p.id)}" style="color:inherit">${esc(subLine || `作品页：${p.title}`)}</a></div>`
+        : (subLine ? `<div class="card-sub" title="${esc(subLine)}">${esc(subLine)}</div>` : "")}
       ${p ? renderCardAwardBox(p) : ""}
       <div class="card-tags">
         ${stBadge}
@@ -1557,12 +1583,13 @@ function renderReleaseTable(items) {
       : rel.ownSt === "borrowed_family"
         ? `<span class="badge badge-subtle">家庭借入</span>`
         : `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
+    const relHref = `#release?id=${encodeURIComponent(rel.id)}`;
     return `<tr>
       <td>
         <div class="table-work-cell">
           ${thumb ? `<img class="table-thumb" src="${esc(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
           <span class="table-title-stack">
-            ${rel.url ? `<a href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(rel.name)}</strong></a>` : `<strong>${esc(rel.name)}</strong>`}
+            <a href="${esc(relHref)}"><strong>${esc(rel.name)}</strong></a>
             ${rel.secName ? `<small>${esc(rel.secName)}</small>` : ""}
           </span>
         </div>
@@ -2899,8 +2926,9 @@ function renderCollectionView(params) {
   const pg = paginateList(matchedOffers, params.get("page"), 50);
   $("#coll-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 个已入库版本条目`;
   const rowsHtml = pg.slice.map(o => {
-    const [oStore, oKind, oName, oSec, oYear, oSys, oDeck, oStatus, oShare, oUrl, oCov, wid, oAcq, oOrd, oPrec, oEd] = o;
+    const [oStore, oKind, oName, oSec, oYear, oSys, oDeck, oStatus, oShare, oUrl, oCov, wid, oAcq, oOrd, oPrec, oEd, oRid] = o;
     const thumb = coverUrl(oCov, "card");
+    const relHref = oRid ? `#release?id=${encodeURIComponent(oRid)}` : (wid ? `#work?id=${encodeURIComponent(wid)}` : "");
     const shareTag = oShare !== "none"
       ? `<span class="badge badge-share">★ ${esc(SHARE_LABELS[oShare] || oShare)}</span>`
       : oStatus === "borrowed_family" ? `<span class="badge badge-subtle">家庭借入</span>`
@@ -2916,8 +2944,12 @@ function renderCollectionView(params) {
         <div class="table-work-cell">
           ${thumb ? `<img class="table-thumb" src="${esc(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
           <span class="table-title-stack">
-            ${wid ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(oName)}</strong></a>` : `<strong>${esc(oName)}</strong>`}
-            ${oSec || oEd ? `<small>${esc([oEd, oSec].filter(Boolean).join(" · "))}</small>` : ""}
+            ${relHref ? `<a href="${esc(relHref)}"><strong>${esc(oName)}</strong></a>` : `<strong>${esc(oName)}</strong>`}
+            <small>${[
+              oEd,
+              oSec,
+              wid ? `<a href="#work?id=${encodeURIComponent(wid)}">作品页 →</a>` : "",
+            ].filter(Boolean).map((x, idx) => idx === 2 ? x : esc(x)).join(" · ")}</small>
           </span>
         </div>
       </td>
@@ -2962,11 +2994,25 @@ function syncCollFromForm() {
   navigate("collection", next, true);
 }
 
-/* ==================== 4. UNIFIED WORK DETAIL VIEW (WITH 4-REGION PRICE MATRIX) ==================== */
+/* ==================== 4 & 5. DUAL WORK (#work) <-> RELEASE (#release) DETAIL VIEWS ==================== */
 
-function renderDetailAddonRows(list) {
+const ACCESS_STATE_LABELS = {
+  commercial_live: "商业数字渠道在售",
+  free_live: "官方免费下载直玩",
+  web_playable: "网页端 / 互动小说解释器直玩",
+  console_retro: "经典主机 / 街机原生独占",
+  abandonware: "历史停售归档 (Abandonware)",
+  discontinued: "在线服务已停服",
+  unreleased: "参赛展映原型 / 未正式商业发售",
+  installation: "线下定制硬件 / 现场艺术装置",
+  lost_media: "现存介质失传",
+};
+
+function renderDetailAddonRows(list, currentRid = "") {
   return list.map(a => {
     const [extId, store, aKind, name, yr, rawStCode, ownSt, acqAt, rawUrl] = a;
+    const rid = makeReleaseId(store, extId);
+    const isCur = currentRid && rid === currentRid;
     const [kindLbl, kindCls] = ADDON_KIND_BADGES[aKind] || ["附加内容", "badge-subtle"];
     const url = store === "steam" ? `https://store.steampowered.com/app/${extId}/` : rawUrl;
     const inf = store === "steam" ? getSteamRegionInfo(extId, activeRegion, rawStCode) : null;
@@ -2981,15 +3027,229 @@ function renderDetailAddonRows(list) {
       : ownSt === "borrowed_family"
         ? `<span class="badge badge-subtle">家庭借入</span>`
         : `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
-    return `<tr>
-      <td><strong>${esc(name)}</strong>${revStr}${regMatrix}</td>
+    return `<tr${isCur ? ' class="ver-current-row"' : ""}>
+      <td><a href="#release?id=${encodeURIComponent(rid)}"><strong>${esc(name)}</strong></a>${revStr}${regMatrix}</td>
       <td><span class="badge ${kindCls}">${esc(kindLbl)}</span></td>
       <td>${yr ?? "—"}</td>
       <td>${saleBadge}</td>
       <td>${ownBadge}</td>
-      <td>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">打开商店 ↗</a>` : "—"}</td>
+      <td style="white-space:nowrap">
+        <a class="release-detail-link" href="#release?id=${encodeURIComponent(rid)}">${isCur ? "当前版本" : "版本页 →"}</a>
+        ${url ? ` · <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">商店 ↗</a>` : ""}
+      </td>
     </tr>`;
   }).join("");
+}
+
+function renderAwardGroupsHtml(rawRecs, edNameById = new Map()) {
+  if (!rawRecs?.length || !AWARDS) return { groupsHtml: "", winCnt: 0, nomCnt: 0, mentionCnt: 0, seriesCount: 0 };
+  const winCnt = rawRecs.filter(r => r[8] === "winner" || r[8] === "inductee").length;
+  const mentionCnt = rawRecs.filter(r => r[8] === "honorable_mention" || r[8] === "jury_selection").length;
+  const nomCnt = rawRecs.length - winCnt - mentionCnt;
+  const byEdGroup = new Map();
+  const seriesSeen = new Set();
+  for (const r of rawRecs) {
+    const ed = AWARDS.editions[r[0]];
+    if (!ed) continue;
+    const [eid, sid] = ed;
+    seriesSeen.add(sid);
+    if (!byEdGroup.has(eid)) byEdGroup.set(eid, { ed, list: [] });
+    byEdGroup.get(eid).list.push(r);
+  }
+  const groupsHtml = [...byEdGroup.values()].map(({ ed, list }) => {
+    const [eid, sid, yr, edLbl, hname] = ed;
+    const sr = SERIES_BY_ID.get(sid);
+    const headTitle = sid === "ludum-dare"
+      ? `${edLbl} (${yr}) · ${sr?.name || sid}${hname?.includes("主题") ? " · " + hname.split("·").slice(1).join("·").trim() : ""}`
+      : `${edLbl} ${sr?.name || sid}`;
+    const itemsHtml = list.map(r => {
+      const [, catZh, catOrig, dom, , , , roleNote, res, place, tied, score, curl, , nomEdRef] = r;
+      const isWin = res === "winner" || res === "inductee";
+      const rankText = place
+        ? `${isWin ? "🏆 " : ""}第 ${place} 名${tied ? " (并列)" : ""}`
+        : `${isWin ? "🏆 " : ""}${RESULT_LABELS[res] || res}`;
+      const edRefLabel = nomEdRef ? (edNameById.get(nomEdRef) || "特定参评版本") : "";
+      return `<li class="nominee-item${isWin ? " is-winner" : ""}">
+        <div>
+          <strong>${esc(catZh)}</strong> ${catOrig ? `<small style="color:#64748b">(${esc(catOrig)})</small>` : ""}
+          <span class="badge badge-subtle" style="margin-left:6px">${esc(AWARDS.domains[dom] || "")}</span>
+          ${nomEdRef ? `<a class="badge badge-ver" style="margin-left:5px" href="#release?id=${encodeURIComponent(nomEdRef)}" title="点击查看获奖/参评对应版本的独立详情页">版本：${esc(edRefLabel)} →</a>` : ""}
+          ${roleNote ? `<div style="font-size:0.77rem;color:#475569;margin-top:2px">${esc(roleNote)}</div>` : ""}
+        </div>
+        <div style="text-align:right;flex-shrink:0">
+          <span class="badge ${resultBadgeClass(res, place)}">${esc(rankText)}</span>
+          ${score ? `<div class="nominee-score">${esc(score)} 分</div>` : ""}
+          ${curl ? `<div style="margin-top:2px;font-size:0.72rem"><a href="${esc(curl)}" target="_blank" rel="noopener noreferrer">来源 ↗</a></div>` : ""}
+        </div>
+      </li>`;
+    }).join("");
+    return `<div class="award-series-group">
+      <div class="award-series-group-head">
+        <a href="#awards?mode=explorer&series=${encodeURIComponent(sid)}&edition=${encodeURIComponent(eid)}"><strong>${esc(headTitle)}</strong></a>
+        <span style="font-size:0.77rem;color:#64748b">查看当届完整榜单 →</span>
+      </div>
+      <ul class="nominee-list">${itemsHtml}</ul>
+    </div>`;
+  }).join("");
+  return { groupsHtml, winCnt, nomCnt, mentionCnt, seriesCount: seriesSeen.size };
+}
+
+function renderVersionsComparisonTable(detail, currentRid = "") {
+  const offers = detail?.offers ?? [];
+  const rawEditions = detail?.editions ?? [];
+  const offerEdIds = new Set(offers.map(o => o.ed_id).filter(Boolean));
+  const extraEditions = rawEditions.filter(ed => {
+    const eid = Array.isArray(ed) && ed.length >= 4 ? ed[0] : "";
+    return eid && !offerEdIds.has(eid);
+  });
+  if (!offers.length && !extraEditions.length) return "";
+
+  const oRows = offers.map(o => {
+    const rid = o.rid || makeReleaseId(o.store, extractSteamAid(o.url) || o.name);
+    const isCur = Boolean(currentRid && (rid === currentRid || o.ed_id === currentRid));
+    const oAid = o.store === "steam" ? extractSteamAid(o.url) : null;
+    const baseCode = { live: 1, delisted: 2, upcoming: 3, cn_locked: 4 }[o.sale] ?? (o.delisted ? 2 : 1);
+    const stPill = oAid
+      ? renderSteamOfferPill(oAid, baseCode, {
+          viaRole: o.role === "included_work" ? 1 : 0,
+          prodCode: o.prod_kind === "dlc" ? 1 : 0,
+          compact: false,
+          ownsSteam: false,
+          forcePrice: true,
+        })
+      : "";
+    const regMatrix = oAid ? renderFourRegionMatrixHtml(oAid, baseCode) : "";
+
+    let ownBadge = "";
+    if (o.status === "unowned") {
+      ownBadge = `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
+    } else if (o.share && o.share !== "none") {
+      ownBadge = `<span class="badge badge-share">★ ${esc(SHARE_LABELS[o.share] || o.share)}</span>`;
+    } else if (o.status === "borrowed_family") {
+      ownBadge = `<span class="badge badge-subtle">家庭借入</span>`;
+    } else if (o.status === "historical") {
+      ownBadge = `<span class="badge badge-subtle">历史记录</span>`;
+    } else if (o.kind === "demo") {
+      ownBadge = `<span class="badge badge-nom">仅试玩/测试</span>`;
+    } else {
+      ownBadge = `<span class="badge badge-owned">已拥有</span>`;
+    }
+
+    const acqCell = o.status === "unowned" ? "—" : formatAcqLabel(o.acq, o.ord, o.prec, false);
+    const prodLabel = o.role === "included_work"
+      ? (o.prod_kind === "dlc" ? "合集收录 (Steam DLC)" : "合集收录")
+      : o.prod_kind === "dlc"
+        ? "DLC 形态售卖"
+        : (OFFER_KIND_LABELS[o.kind] || "游戏本体");
+    return `<tr${isCur ? ' class="ver-current-row"' : ""}>
+      <td>
+        <a href="#release?id=${encodeURIComponent(rid)}"><strong>${esc(o.name)}</strong></a>
+        ${o.year ? `<small style="color:#64748b;margin-left:5px">(${o.year})</small>` : ""}
+        ${regMatrix}
+      </td>
+      <td>${esc(o.edition || "标准版")}</td>
+      <td>${esc(CATALOG.stores[o.store] || o.store)}</td>
+      <td>${o.prod_kind === "dlc" ? `<span class="badge badge-dlc">${esc(prodLabel)}</span>` : esc(prodLabel)}</td>
+      <td>${esc((o.systems ?? []).join(" / ")) || "—"}</td>
+      <td style="white-space:nowrap;font-variant-numeric:tabular-nums">${esc(acqCell)}</td>
+      <td><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">${ownBadge} ${stPill}</div></td>
+      <td style="white-space:nowrap">
+        <a class="release-detail-link" href="#release?id=${encodeURIComponent(rid)}">${isCur ? "当前查看" : "版本详情 →"}</a>
+        ${o.url ? ` · <a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">商店 ↗</a>` : ""}
+      </td>
+    </tr>`;
+  }).join("");
+
+  const edRows = extraEditions.map(ed => {
+    const [eid, ename, ekind, edate, edPlats] = ed;
+    const isCur = Boolean(currentRid && eid === currentRid);
+    const yrTxt = edate ? edate.slice(0, 4) : "";
+    const platsArr = edPlats?.length ? edPlats : (detail.plats ?? []);
+    return `<tr${isCur ? ' class="ver-current-row"' : ""}>
+      <td>
+        <a href="#release?id=${encodeURIComponent(eid)}"><strong>${esc(ename)}</strong></a>
+        ${edate ? `<small style="color:#64748b;margin-left:5px">(${esc(edate)})</small>` : ""}
+      </td>
+      <td>${esc(EDITION_KIND_LABELS[ekind] || ekind)}</td>
+      <td>原生主机 / 历史版本</td>
+      <td><span class="badge badge-subtle">${esc(yrTxt ? `${yrTxt} 发行版` : "历史版本")}</span></td>
+      <td>${esc(platsArr.join(" / ") || "—")}</td>
+      <td>—</td>
+      <td><span style="color:#64748b;font-size:0.8rem">非个人数字商店条目</span></td>
+      <td style="white-space:nowrap">
+        <a class="release-detail-link" href="#release?id=${encodeURIComponent(eid)}">${isCur ? "当前查看" : "版本详情 →"}</a>
+      </td>
+    </tr>`;
+  }).join("");
+
+  return `<div class="data-table-wrap"><table class="data-table">
+    <thead><tr><th>发行版本 / 商店商品与四区价格</th><th>版本定位</th><th>渠道或载体</th><th>形态</th><th>支持平台</th><th>入库时间</th><th>持有与${esc(REGION_META[activeRegion].name)}状态</th><th>版本页与商店</th></tr></thead>
+    <tbody>${oRows}${edRows}</tbody>
+  </table></div>`;
+}
+
+function renderRelatedWorksSection(relWorks, headingTitle = "紧密关联作品与同系荣誉对照") {
+  if (!relWorks?.length) return "";
+  const cardsHtml = relWorks.map(rw => {
+    const rwWork = WORK_BY_ID.get(rw.id);
+    const relLabel = REL_LABELS[rw.rel]?.[rw.inv ?? 0] || "关联作品";
+    const thumb = coverUrl(rw.cov || rwWork?.cov, "card");
+    const mono = esc(monogramText(rw.t));
+    const wins = rw.w ?? rwWork?.wins ?? 0;
+    const noms = rw.n ?? rwWork?.noms ?? 0;
+    const awPill = awardBadgeHtml(wins, noms, rwWork?.awMask ?? (wins > 0 ? 1 : noms > 0 ? 2 : 0));
+    const ownPill = rwWork
+      ? ballotOwnedPillHtml(rwWork)
+      : (rw.own?.length ? `<span class="badge badge-owned">✓ 已拥有: ${esc(rw.own.map(s => STORE_CHIP_LABELS[s] || s).join("/"))}</span>` : "");
+    const storePill = rwWork
+      ? workAcquisitionHtml(rwWork, true, false)
+      : (rw.st ? renderSteamOfferPill(rw.st[0], rw.st[1], { viaRole: rw.st[2] || 0, prodCode: rw.st[5] || 0, compact: true }) : "");
+    const topLines = rw.top ?? rwWork?.hl ?? [];
+    let inlineAwardsFold = "";
+    if (rw.aws?.length && AWARDS) {
+      const rwRecs = rw.aws.map(idx => AWARDS.records[idx]).filter(Boolean);
+      if (rwRecs.length) {
+        const { groupsHtml } = renderAwardGroupsHtml(rwRecs);
+        inlineAwardsFold = `<details class="lineage-awards-fold">
+          <summary>展开查看《${esc(rw.t)}》全部 ${fmtNum(rwRecs.length)} 项获奖与提名记录</summary>
+          <div style="margin-top:8px">${groupsHtml}</div>
+        </details>`;
+      }
+    }
+    return `<article class="rel-work-card${noms > 0 ? " is-awarded" : ""}">
+      <div class="rel-work-head">
+        <a href="#work?id=${encodeURIComponent(rw.id)}" class="rel-work-thumb">
+          ${thumb ? `<img src="${esc(thumb)}" data-mono="${mono}" alt="" loading="lazy" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;border-radius:5px">` : mono}
+        </a>
+        <div class="rel-work-body">
+          <div class="rel-work-title-line">
+            <span class="badge badge-lineage">${esc(relLabel)}</span>
+            <a href="#work?id=${encodeURIComponent(rw.id)}">${esc(rw.t)}</a>
+            ${rw.yr ? `<small style="color:#64748b">(${rw.yr})</small>` : ""}
+          </div>
+          ${rw.sub ? `<div style="font-size:0.76rem;color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(rw.sub)}</div>` : ""}
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:2px">
+            ${awPill || `<span style="font-size:0.75rem;color:#64748b">暂无奖项记录</span>`}
+            ${ownPill}
+            ${storePill}
+          </div>
+          ${topLines.length ? `<div style="font-size:0.76rem;color:#475569;margin-top:2px">${esc(topLines.join(" · "))}</div>` : ""}
+        </div>
+      </div>
+      ${inlineAwardsFold}
+    </article>`;
+  }).join("");
+
+  const awardedRelCnt = relWorks.filter(rw => (rw.n ?? 0) > 0).length;
+  const totalRelWins = relWorks.reduce((acc, rw) => acc + (rw.w ?? 0), 0);
+  const totalRelNoms = relWorks.reduce((acc, rw) => acc + (rw.n ?? 0), 0);
+  return `<section class="panel-box">
+    <h2>${esc(headingTitle)} (${relWorks.length} 部)</h2>
+    ${totalRelNoms > 0 ? `<div class="award-summary-bar">
+      <span>同系关联作品中共有 <strong>${awardedRelCnt}</strong> 部留有正式奖项记录：合计 <strong>🏆 ${fmtNum(totalRelWins)}</strong> 次获奖 · <strong>${fmtNum(totalRelNoms)}</strong> 次入围/提名（各作独立核算，点击下方可原地展开核对）。</span>
+    </div>` : ""}
+    <div class="rel-works-grid">${cardsHtml}</div>
+  </section>`;
 }
 
 async function renderWorkDetail(workId) {
@@ -3006,14 +3266,23 @@ async function renderWorkDetail(workId) {
     return;
   }
 
-  const [detail] = await Promise.all([
-    fetchWorkDetail(workId, summary.shard),
-    summary.noms > 0 ? ensureAwardsLoaded() : Promise.resolve(),
-  ]);
-
+  const detail = await fetchWorkDetail(workId, summary.shard);
   if (!detail) {
     container.innerHTML = `<div class="detail-back-bar"><a href="${esc(lastListHash)}">← 返回列表</a></div><div class="empty-state">详情数据暂不可读。</div>`;
     return;
+  }
+
+  const needsAwards = summary.noms > 0 || Boolean(detail.awards?.length) || Boolean(detail.rel_works?.some(rw => rw.aws?.length));
+  if (needsAwards) {
+    await ensureAwardsLoaded();
+  }
+
+  const edNameById = new Map();
+  for (const ed of (detail.editions ?? [])) {
+    if (Array.isArray(ed) && ed.length >= 4 && ed[0]) edNameById.set(ed[0], ed[1]);
+  }
+  for (const o of (detail.offers ?? [])) {
+    if (o.ed_id && o.edition) edNameById.set(o.ed_id, o.edition);
   }
 
   const heroCov = coverUrl(detail.cov || summary.cov, "hero");
@@ -3031,18 +3300,6 @@ async function renderWorkDetail(workId) {
   const effSpct = summary.spct ?? detail.spct;
   const effScnt = summary.scnt ?? detail.scnt;
   const effThinky = summary.thinky || detail.thinky;
-
-  const ACCESS_STATE_LABELS = {
-    commercial_live: "商业数字渠道在售",
-    free_live: "官方免费下载直玩",
-    web_playable: "网页端 / 互动小说解释器直玩",
-    console_retro: "经典主机 / 街机原生独占",
-    abandonware: "历史停售归档 (Abandonware)",
-    discontinued: "在线服务已停服",
-    unreleased: "参赛展映原型 / 未正式商业发售",
-    installation: "线下定制硬件 / 现场艺术装置",
-    lost_media: "现存介质失传",
-  };
 
   const badges = [
     awardBadgeHtml(summary.wins, summary.noms, summary.awMask),
@@ -3066,74 +3323,33 @@ async function renderWorkDetail(workId) {
         ? "通过 Steam 家庭共享借入可玩"
         : "尚未入库";
 
-  // 1. Concrete Releases, Storefront Offers & Non-Steam Acquisition Channels Panel
+  const lineageHeroLinks = (detail.rel_works ?? [])
+    .filter(rw => (rw.n ?? 0) > 0 || rw.own?.length)
+    .slice(0, 4)
+    .map(rw => {
+      const rLbl = REL_LABELS[rw.rel]?.[rw.inv ?? 0] || "关联作";
+      const statBits = [];
+      if ((rw.w ?? 0) > 0) statBits.push(`🏆 ${rw.w} 获奖 / ${rw.n} 提名`);
+      else if ((rw.n ?? 0) > 0) statBits.push(`${rw.n} 提名`);
+      if (rw.own?.length) statBits.push("✓ 已拥有");
+      return `${esc(rLbl)} <a href="#work?id=${encodeURIComponent(rw.id)}"><strong>《${esc(rw.t)}》</strong></a>${rw.yr ? ` (${rw.yr})` : ""}${statBits.length ? ` [${esc(statBits.join(" · "))}]` : ""}`;
+    })
+    .join(" ； ");
+
+  // 1. Unified Editions, Digital Store Releases & Non-Steam Channels Panel
   let offersHtml = "";
-  const hasOffers = Boolean(detail.offers?.length);
+  const verTableHtml = renderVersionsComparisonTable(detail, "");
   const hasChannels = Boolean(detail.channels?.length);
   const steamRelBanner = detail.steam_rel ? (() => {
     const [relWid, relAid, relCode, relTitle] = detail.steam_rel;
     const relNoun = relCode === 1 ? "官方重制 / 复刻版" : relCode === 2 ? "商业续作 / 扩充正式版" : "精神续作 / 衍生作";
     return `<div class="award-summary-bar" style="margin-bottom:10px">
       <span class="badge badge-lineage">${esc(relNoun)}已上架 Steam</span>
-      <span>本作原版未直接登陆 Steam，其${esc(relNoun)} <a href="#work?id=${encodeURIComponent(relWid)}"><strong>《${esc(relTitle)}》</strong></a> (AppID: ${relAid}) 已在 Steam 发行。</span>
+      <span>本作原版未直接登陆 Steam，其${esc(relNoun)} <a href="#work?id=${encodeURIComponent(relWid)}"><strong>《${esc(relTitle)}》</strong></a> (<a href="#release?id=${encodeURIComponent(`steam:app:${relAid}`)}">Steam 版本详情 →</a>) 已在 Steam 发行。</span>
     </div>`;
   })() : "";
 
-  if (hasOffers || hasChannels || detail.state) {
-    let oTableHtml = "";
-    if (hasOffers) {
-      const oRows = detail.offers.map(o => {
-        const oAid = o.store === "steam" ? extractSteamAid(o.url) : null;
-        const baseCode = { live: 1, delisted: 2, upcoming: 3, cn_locked: 4 }[o.sale] ?? (o.delisted ? 2 : 1);
-        const stPill = oAid
-          ? renderSteamOfferPill(oAid, baseCode, {
-              viaRole: o.role === "included_work" ? 1 : 0,
-              prodCode: o.prod_kind === "dlc" ? 1 : 0,
-              compact: false,
-              ownsSteam: false,
-              forcePrice: true,
-            })
-          : "";
-        const regMatrix = oAid ? renderFourRegionMatrixHtml(oAid, baseCode) : "";
-
-        let ownBadge = "";
-        if (o.status === "unowned") {
-          ownBadge = `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
-        } else if (o.share && o.share !== "none") {
-          ownBadge = `<span class="badge badge-share">★ ${esc(SHARE_LABELS[o.share] || o.share)}</span>`;
-        } else if (o.status === "borrowed_family") {
-          ownBadge = `<span class="badge badge-subtle">家庭借入</span>`;
-        } else if (o.status === "historical") {
-          ownBadge = `<span class="badge badge-subtle">历史记录</span>`;
-        } else if (o.kind === "demo") {
-          ownBadge = `<span class="badge badge-nom">仅试玩/测试</span>`;
-        } else {
-          ownBadge = `<span class="badge badge-owned">已拥有</span>`;
-        }
-
-        const acqCell = o.status === "unowned" ? "—" : formatAcqLabel(o.acq, o.ord, o.prec, false);
-        const prodLabel = o.role === "included_work"
-          ? (o.prod_kind === "dlc" ? "合集收录 (Steam DLC)" : "合集收录")
-          : o.prod_kind === "dlc"
-            ? "DLC 形态售卖"
-            : (OFFER_KIND_LABELS[o.kind] || "游戏本体");
-        return `<tr>
-          <td><strong>${esc(o.name)}</strong>${regMatrix}</td>
-          <td>${esc(o.edition || "标准版")}</td>
-          <td>${esc(CATALOG.stores[o.store] || o.store)}</td>
-          <td>${o.prod_kind === "dlc" ? `<span class="badge badge-dlc">${esc(prodLabel)}</span>` : esc(prodLabel)}</td>
-          <td>${esc((o.systems ?? []).join(" / ")) || "—"}</td>
-          <td style="white-space:nowrap;font-variant-numeric:tabular-nums">${esc(acqCell)}</td>
-          <td><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">${ownBadge} ${stPill}</div></td>
-          <td>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">打开商店 ↗</a>` : "—"}</td>
-        </tr>`;
-      }).join("");
-      oTableHtml = `<div class="data-table-wrap"><table class="data-table">
-        <thead><tr><th>商店商品名称与四区价格对照</th><th>对应版本</th><th>商店平台</th><th>售卖形态</th><th>支持系统</th><th>入库时间</th><th>持有与${esc(REGION_META[activeRegion].name)}状态</th><th>商店链接</th></tr></thead>
-        <tbody>${oRows}</tbody>
-      </table></div>`;
-    }
-
+  if (verTableHtml || hasChannels || detail.state) {
     let chHtml = "";
     if (hasChannels) {
       const chBadges = detail.channels.map(([chKey, chLbl, chUrl, isFr]) => {
@@ -3149,17 +3365,17 @@ async function renderWorkDetail(workId) {
           ? `<a class="badge ${chCls}" style="padding:5px 10px" href="${esc(chUrl)}" target="_blank" rel="noopener noreferrer">${esc(tag)} ↗</a>`
           : `<span class="badge ${chCls}" style="padding:5px 10px">${esc(tag)}</span>`;
       }).join(" ");
-      chHtml = `<div style="${hasOffers ? "margin-top:12px" : ""}"><div style="font-size:0.81rem;color:#475569;margin-bottom:6px">${hasOffers ? "其他数字商店、主机与在线直玩入口：" : "非 Steam 获取渠道、主机商店与在线游玩入口："}</div><div style="display:flex;gap:7px;flex-wrap:wrap">${chBadges}</div></div>`;
-    } else if (!hasOffers && detail.state) {
+      chHtml = `<div style="${verTableHtml ? "margin-top:12px" : ""}"><div style="font-size:0.81rem;color:#475569;margin-bottom:6px">${verTableHtml ? "其他数字商店、主机与在线直玩入口：" : "非 Steam 获取渠道、主机商店与在线游玩入口："}</div><div style="display:flex;gap:7px;flex-wrap:wrap">${chBadges}</div></div>`;
+    } else if (!verTableHtml && detail.state) {
       const stDesc = ACCESS_STATE_LABELS[detail.state] || detail.state;
       chHtml = `<div style="font-size:0.86rem;color:#475569">当前可玩与发行状态：<strong>${esc(stDesc)}</strong>${detail.plats?.length ? `（原生平台：${esc(detail.plats.join(" · "))}）` : ""}</div>`;
     }
 
-    const totalCnt = (detail.offers?.length || 0) + (detail.channels?.length || 0);
+    const totalCnt = (detail.offers?.length || 0) + (detail.editions?.length || 0) + (detail.channels?.length || 0);
     offersHtml = `<section class="panel-box">
-      <h2>获取方式、登陆平台与数字商店${totalCnt ? ` (${totalCnt} 项)` : ""}</h2>
+      <h2>发行版本、商店商品与获取渠道${totalCnt ? ` (${totalCnt} 项)` : ""}</h2>
       ${steamRelBanner}
-      ${oTableHtml}
+      ${verTableHtml}
       ${chHtml}
     </section>`;
   }
@@ -3183,74 +3399,29 @@ async function renderWorkDetail(workId) {
         ${minList.length ? `<span class="badge badge-subtle">非实质性外观与杂项：已拥有 ${ownMin} / ${minList.length}</span>` : ""}
       </div>
       ${coreList.length ? `<div class="data-table-wrap"><table class="data-table">
-        <thead><tr><th>名称与四区价格对照</th><th>分类</th><th>年份</th><th>${esc(REGION_META[activeRegion].name)}价格状态</th><th>个人收藏</th><th>商店链接</th></tr></thead>
+        <thead><tr><th>名称与四区价格对照</th><th>分类</th><th>年份</th><th>${esc(REGION_META[activeRegion].name)}价格状态</th><th>个人收藏</th><th>版本与商店</th></tr></thead>
         <tbody>${renderDetailAddonRows(coreList)}</tbody>
       </table></div>` : ""}
       ${minList.length ? `<details class="minor-addons-fold"${!coreList.length ? " open" : ""}>
         <summary>展开非实质性 DLC（外观、贴纸、设定集与预购道具，共 ${minList.length} 项${ownMin ? `，已拥有 ${ownMin} 项` : ""}）</summary>
         <div class="data-table-wrap" style="border:0;border-radius:0;box-shadow:none"><table class="data-table">
-          <thead><tr><th>名称与四区价格对照</th><th>分类</th><th>年份</th><th>${esc(REGION_META[activeRegion].name)}价格状态</th><th>个人收藏</th><th>商店链接</th></tr></thead>
+          <thead><tr><th>名称与四区价格对照</th><th>分类</th><th>年份</th><th>${esc(REGION_META[activeRegion].name)}价格状态</th><th>个人收藏</th><th>版本与商店</th></tr></thead>
           <tbody>${renderDetailAddonRows(minList)}</tbody>
         </table></div>
       </details>` : ""}
     </section>`;
   }
 
-  // 3. Awards History Panel
+  // 3. Awards History Panel (Strictly scoped to THIS Work, with clickable Edition pills!)
   let awardsHtml = "";
   if (detail.awards?.length && AWARDS) {
     const rawRecs = detail.awards.map(idx => AWARDS.records[idx]).filter(Boolean);
-    const winCnt = rawRecs.filter(r => r[8] === "winner" || r[8] === "inductee").length;
-    const mentionCnt = rawRecs.filter(r => r[8] === "honorable_mention" || r[8] === "jury_selection").length;
-    const nomCnt = rawRecs.length - winCnt - mentionCnt;
-    const byEdGroup = new Map();
-    const seriesSeen = new Set();
-    for (const r of rawRecs) {
-      const ed = AWARDS.editions[r[0]];
-      const [eid, sid] = ed;
-      seriesSeen.add(sid);
-      if (!byEdGroup.has(eid)) byEdGroup.set(eid, { ed, list: [] });
-      byEdGroup.get(eid).list.push(r);
-    }
-    const groupsHtml = [...byEdGroup.values()].map(({ ed, list }) => {
-      const [eid, sid, yr, edLbl, hname] = ed;
-      const sr = SERIES_BY_ID.get(sid);
-      const headTitle = sid === "ludum-dare"
-        ? `${edLbl} (${yr}) · ${sr?.name || sid}${hname?.includes("主题") ? " · " + hname.split("·").slice(1).join("·").trim() : ""}`
-        : `${edLbl} ${sr?.name || sid}`;
-      const itemsHtml = list.map(r => {
-        const [, catZh, catOrig, dom, , , , roleNote, res, place, tied, score, curl] = r;
-        const isWin = res === "winner" || res === "inductee";
-        const rankText = place
-          ? `${isWin ? "🏆 " : ""}第 ${place} 名${tied ? " (并列)" : ""}`
-          : `${isWin ? "🏆 " : ""}${RESULT_LABELS[res] || res}`;
-        return `<li class="nominee-item${isWin ? " is-winner" : ""}">
-          <div>
-            <strong>${esc(catZh)}</strong> ${catOrig ? `<small style="color:#64748b">(${esc(catOrig)})</small>` : ""}
-            <span class="badge badge-subtle" style="margin-left:6px">${esc(AWARDS.domains[dom] || "")}</span>
-            ${roleNote ? `<div style="font-size:0.77rem;color:#475569;margin-top:2px">${esc(roleNote)}</div>` : ""}
-          </div>
-          <div style="text-align:right;flex-shrink:0">
-            <span class="badge ${resultBadgeClass(res, place)}">${esc(rankText)}</span>
-            ${score ? `<div class="nominee-score">${esc(score)} 分</div>` : ""}
-            ${curl ? `<div style="margin-top:2px;font-size:0.72rem"><a href="${esc(curl)}" target="_blank" rel="noopener noreferrer">来源 ↗</a></div>` : ""}
-          </div>
-        </li>`;
-      }).join("");
-      return `<div class="award-series-group">
-        <div class="award-series-group-head">
-          <a href="#awards?mode=explorer&series=${encodeURIComponent(sid)}&edition=${encodeURIComponent(eid)}"><strong>${esc(headTitle)}</strong></a>
-          <span style="font-size:0.77rem;color:#64748b">查看当届完整榜单 →</span>
-        </div>
-        <ul class="nominee-list">${itemsHtml}</ul>
-      </div>`;
-    }).join("");
-
+    const { groupsHtml, winCnt, nomCnt, mentionCnt, seriesCount } = renderAwardGroupsHtml(rawRecs, edNameById);
     const consSummary = formatConsensusSummary(summary, 3);
     awardsHtml = `<section class="panel-box">
-      <h2>作品获奖与提名记录 (${rawRecs.length} 项)</h2>
+      <h2>本作获奖与提名记录 (${rawRecs.length} 项)</h2>
       <div class="award-summary-bar">
-        <span>涉及 <strong>${seriesSeen.size}</strong> 个奖项系列：</span>
+        <span>涉及 <strong>${seriesCount}</strong> 个奖项系列：</span>
         ${winCnt > 0 ? `<span class="badge badge-gold">🏆 获奖 / 榜首 ×${winCnt}</span>` : ""}
         ${nomCnt > 0 ? `<span class="badge badge-nom">提名 / 入围 ×${nomCnt}</span>` : ""}
         ${mentionCnt > 0 ? `<span class="badge badge-mention">荣誉提及 / 推荐 ×${mentionCnt}</span>` : ""}
@@ -3260,6 +3431,9 @@ async function renderWorkDetail(workId) {
       ${groupsHtml}
     </section>`;
   }
+
+  // 3a. Closely Related Works & Lineage Honors Panel (SSOT Dual Counterpart!)
+  const relWorksHtml = renderRelatedWorksSection(detail.rel_works);
 
   // 3b. Layer-1.5 Submission Pools, Official Showcases, Canonical Polls & Peer Lineage Panel
   let poolsHtml = "";
@@ -3284,25 +3458,6 @@ async function renderWorkDetail(workId) {
     poolsHtml = `<section class="panel-box">
       <h2>参评本底、官方选片与口碑脉络 (${detail.pools.length} 项)</h2>
       <ul class="nominee-list">${pItemsHtml}</ul>
-    </section>`;
-  }
-
-  // 4. Editions & Related Works Panel
-  let editionsHtml = "";
-  if (detail.editions?.length > 1 || detail.rels?.length) {
-    const edItems = (detail.editions ?? []).map(([ename, ekind, edate]) =>
-      `<li><strong>${esc(ename)}</strong> · <span style="color:#475569">${esc(EDITION_KIND_LABELS[ekind] || ekind)}</span>${edate ? ` (${esc(edate)})` : ""}</li>`
-    ).join("");
-    const relItems = (detail.rels ?? []).map(([targetId, targetTitle, relKey, inv]) => {
-      const label = REL_LABELS[relKey]?.[inv] || "关联作品";
-      return `<li><span class="badge badge-subtle">${esc(label)}</span> <a href="#work?id=${encodeURIComponent(targetId)}"><strong>${esc(targetTitle)}</strong></a></li>`;
-    }).join("");
-    editionsHtml = `<section class="panel-box">
-      <h2>版本谱系与系列关联</h2>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
-        ${edItems ? `<div><h3 style="font-size:0.93rem;margin:0 0 8px">包含版本</h3><ul style="margin:0;padding-left:18px">${edItems}</ul></div>` : ""}
-        ${relItems ? `<div><h3 style="font-size:0.93rem;margin:0 0 8px">重做、续作与扩展</h3><ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px">${relItems}</ul></div>` : ""}
-      </div>
     </section>`;
   }
 
@@ -3347,16 +3502,380 @@ async function renderWorkDetail(workId) {
           ${detail.origin ? `<div style="grid-column: 1 / -1"><dt>作品起源与曾用名</dt><dd>${esc(detail.origin)}</dd></div>` : ""}
           <div style="grid-column: 1 / -1"><dt>发行平台</dt><dd>${esc((detail.plats ?? []).join(" · ") || "未公开")}</dd></div>
           <div style="grid-column: 1 / -1"><dt>个人收藏版本</dt><dd class="owned-kv-highlight">${esc(ownedSummaryLine)}</dd></div>
+          ${lineageHeroLinks ? `<div style="grid-column: 1 / -1"><dt>同系版本与关联荣誉</dt><dd>${lineageHeroLinks}</dd></div>` : ""}
         </dl>
       </div>
     </div>
     <div class="detail-panels">
       ${offersHtml}
-      ${addonsHtml}
       ${awardsHtml}
+      ${relWorksHtml}
+      ${addonsHtml}
       ${poolsHtml}
-      ${editionsHtml}
       ${extHtml}
+    </div>
+  `;
+}
+
+function renderReleaseFourRegionCards(aid, baseStCode) {
+  const cards = REGION_KEYS.map(rk => {
+    const m = REGION_META[rk];
+    const inf = getSteamRegionInfo(aid, rk, baseStCode);
+    const isAct = rk === activeRegion;
+    let stateLine = "在售";
+    let priceLine = "—";
+    let subLine = "";
+    let isSale = false;
+    if (!inf || inf.status === "delisted") {
+      stateLine = "已下架停售";
+    } else if (inf.status === "upcoming") {
+      stateLine = "未发售 / 即将推出";
+    } else if (inf.status === "locked") {
+      stateLine = `锁${m.name}（该区未上架）`;
+    } else if (inf.priceKind === "free") {
+      stateLine = "在售 · 免费";
+      priceLine = "免费游玩";
+    } else if (inf.priceKind === "noprice") {
+      stateLine = "捆绑或附赠（无单独售价）";
+    } else if (inf.priceKind === "sale") {
+      isSale = true;
+      stateLine = `特卖 -${inf.discPct}%${inf.lowFlag ? " · 史低" : ""}`;
+      priceLine = fmtRegPrice(rk, inf.finalVal);
+      const origS = fmtRegPrice(rk, inf.origVal);
+      const endS = fmtSaleEnd(inf.endTs);
+      subLine = [origS ? `原价 ${origS}` : "", endS ? `截止 ${endS}` : ""].filter(Boolean).join(" · ");
+    } else if (inf.priceKind === "regular") {
+      stateLine = inf.onlyHere ? `仅${m.name}在售` : "正常在售";
+      priceLine = fmtRegPrice(rk, inf.finalVal);
+    }
+    return `<div class="reg-price-card${isAct ? " is-active" : ""}${isSale ? " is-sale" : ""}">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>Steam ${esc(m.name)}</strong>
+        ${isAct ? `<span class="badge badge-subtle">当前选中</span>` : ""}
+      </div>
+      <div style="font-size:1.1rem;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums">${esc(priceLine)}</div>
+      <div style="font-size:0.78rem;color:var(--ink-secondary)">${esc(stateLine)}</div>
+      ${subLine ? `<div style="font-size:0.73rem;color:var(--ink-muted)">${esc(subLine)}</div>` : ""}
+    </div>`;
+  }).join("");
+  return `<section class="panel-box">
+    <h2>Steam 四区实时价格与在售状态 (CN / HK / JP / US)</h2>
+    <div class="reg-price-grid">${cards}</div>
+  </section>`;
+}
+
+async function renderReleaseDetail(rawReleaseId) {
+  const container = $("#release-detail-container");
+  container.innerHTML = `<div class="empty-state">正在读取发行版本详情…</div>`;
+  const releaseId = String(rawReleaseId ?? "").trim();
+  if (!releaseId) {
+    container.innerHTML = `<div class="detail-back-bar"><a href="#releases">← 返回发行版本列表</a></div><div class="empty-state">未指定发行版本编号。</div>`;
+    return;
+  }
+
+  // Case A: Historical / Console / Original Edition (`ed:<workId>:<suffix>`)
+  if (releaseId.startsWith("ed:")) {
+    const lastColon = releaseId.lastIndexOf(":");
+    const parentWid = lastColon > 3 ? releaseId.slice(3, lastColon) : "";
+    let wSum = WORK_BY_ID.get(parentWid);
+    if (!wSum && !VN_LOADED) {
+      await ensureVnLoaded();
+      wSum = WORK_BY_ID.get(parentWid);
+    }
+    if (!wSum) {
+      container.innerHTML = `<div class="detail-back-bar"><a href="${esc(lastListHash)}">← 返回列表</a></div><div class="empty-state">未找到历史版本 ${esc(releaseId)} 对应的规范作品。</div>`;
+      return;
+    }
+    const [detail] = await Promise.all([
+      fetchWorkDetail(parentWid, wSum.shard),
+      ensureAwardsLoaded(),
+    ]);
+    if (!detail) {
+      container.innerHTML = `<div class="detail-back-bar"><a href="#work?id=${encodeURIComponent(parentWid)}">← 返回作品页</a></div><div class="empty-state">版本详情暂不可读。</div>`;
+      return;
+    }
+    const edTuple = (detail.editions ?? []).find(e => e[0] === releaseId);
+    const matchOffer = (detail.offers ?? []).find(o => o.ed_id === releaseId);
+    const edName = edTuple?.[1] || matchOffer?.edition || matchOffer?.name || releaseId;
+    const edKind = edTuple?.[2] || "original";
+    const edDate = edTuple?.[3] || (matchOffer?.year ? String(matchOffer.year) : detail.date);
+    const edPlats = edTuple?.[4] || matchOffer?.systems || detail.plats || [];
+    const heroCov = coverUrl(detail.cov || wSum.cov, "hero");
+    const mono = esc(monogramText(edName));
+
+    const edNameById = new Map();
+    for (const ed of (detail.editions ?? [])) {
+      if (ed[0]) edNameById.set(ed[0], ed[1]);
+    }
+    const allWorkRecs = (detail.awards ?? []).map(idx => AWARDS?.records[idx]).filter(Boolean);
+    const edRecs = allWorkRecs.filter(r => r[14] === releaseId);
+    const otherWorkRecs = allWorkRecs.filter(r => r[14] !== releaseId);
+
+    const parentWorkCard = renderRelatedWorksSection([{
+      id: parentWid,
+      t: detail.t,
+      sub: detail.en || detail.orig,
+      yr: wSum.year,
+      cov: detail.cov || wSum.cov,
+      rel: "spinoff_of",
+      inv: 0,
+      w: wSum.wins,
+      n: wSum.noms,
+      top: wSum.hl,
+    }], "所属规范作品 (Work 主档案)").replace("本篇原作", "所属规范作品");
+
+    const siblingTable = renderVersionsComparisonTable(detail, releaseId);
+    let edAwardsHtml = "";
+    if (edRecs.length) {
+      const { groupsHtml, winCnt, nomCnt } = renderAwardGroupsHtml(edRecs, edNameById);
+      edAwardsHtml = `<section class="panel-box">
+        <h2>直接归属本版本的奖项与提名 (${edRecs.length} 项)</h2>
+        <div class="award-summary-bar">
+          <span class="badge badge-ver">本版本专属参评记录</span>
+          ${winCnt > 0 ? `<span class="badge badge-gold">🏆 获奖 ×${winCnt}</span>` : ""}
+          ${nomCnt > 0 ? `<span class="badge badge-nom">提名 ×${nomCnt}</span>` : ""}
+        </div>
+        ${groupsHtml}
+      </section>`;
+    }
+    let otherAwardsHtml = "";
+    if (otherWorkRecs.length) {
+      const { groupsHtml } = renderAwardGroupsHtml(otherWorkRecs, edNameById);
+      otherAwardsHtml = `<section class="panel-box">
+        <h2>所属作品《${esc(detail.t)}》的其他奖项记录 (${otherWorkRecs.length} 项)</h2>
+        ${groupsHtml}
+      </section>`;
+    }
+
+    container.innerHTML = `
+      <div class="detail-back-bar">
+        <a href="#work?id=${encodeURIComponent(parentWid)}">← 返回《${esc(detail.t)}》作品主档案</a>
+        <span style="margin:0 8px;color:#cbd5e1">|</span>
+        <a href="#releases">浏览全部发行版本</a>
+      </div>
+      <div class="detail-hero">
+        <div class="detail-cover-box">
+          ${heroCov ? `<img src="${esc(heroCov)}" data-mono="${mono}" alt="" referrerpolicy="no-referrer">` : `<span class="monogram">${mono}</span>`}
+        </div>
+        <div class="detail-main-info">
+          <div style="margin-bottom:6px"><span class="badge badge-ver">历史 / 平台发行版本档案</span></div>
+          <h1>${esc(edName)}</h1>
+          <p class="detail-subtitles">所属作品：<a href="#work?id=${encodeURIComponent(parentWid)}"><strong>${esc(detail.t)}</strong></a>${detail.en && detail.en !== detail.t ? ` (${esc(detail.en)})` : ""}</p>
+          <div class="detail-badges">
+            <span class="badge badge-subtle">${esc(EDITION_KIND_LABELS[edKind] || edKind)}</span>
+            ${edRecs.length ? `<span class="badge badge-gold">本版本关联奖项 ×${edRecs.length}</span>` : ""}
+            ${edPlats.map(p => `<span class="badge badge-console-ext">${esc(p)}</span>`).join("")}
+          </div>
+          <dl class="kv-grid">
+            <div><dt>版本标识 (Edition ID)</dt><dd style="font-family:monospace;font-size:0.82rem">${esc(releaseId)}</dd></div>
+            <div><dt>版本发行日期</dt><dd>${esc(edDate || "未公开")}</dd></div>
+            <div><dt>版本定位</dt><dd>${esc(EDITION_KIND_LABELS[edKind] || edKind)}</dd></div>
+            <div><dt>运行平台</dt><dd>${esc(edPlats.join(" · ") || "未公开")}</dd></div>
+            <div><dt>开发团队</dt><dd>${esc((detail.devs ?? []).join("、") || "未注明")}</dd></div>
+            <div><dt>发行方</dt><dd>${esc((detail.pubs ?? []).join("、") || "未注明")}</dd></div>
+          </dl>
+        </div>
+      </div>
+      <div class="detail-panels">
+        ${parentWorkCard}
+        ${siblingTable ? `<section class="panel-box"><h2>同作品全部发行版本与商店商品对照</h2>${siblingTable}</section>` : ""}
+        ${edAwardsHtml}
+        ${otherAwardsHtml}
+        ${renderRelatedWorksSection(detail.rel_works)}
+      </div>
+    `;
+    return;
+  }
+
+  // Case B: Concrete Digital Store Release (`steam:app:...`, `nintendo_eshop:...`, `gog:...`, etc.)
+  await Promise.all([ensureReleasesLoaded(), ensureAwardsLoaded()]);
+  let normId = releaseId;
+  if (/^steam:\d+$/.test(normId)) normId = `steam:app:${normId.slice(6)}`;
+  const rel = RELEASE_BY_ID.get(normId);
+
+  if (!rel) {
+    container.innerHTML = `<div class="detail-back-bar"><a href="#releases">← 返回发行版本列表</a></div><div class="empty-state">未找到编号为 ${esc(releaseId)} 的发行版本记录。</div>`;
+    return;
+  }
+
+  const linkedWorks = [];
+  for (const wid of rel.workIds) {
+    let w = WORK_BY_ID.get(wid);
+    if (!w && !VN_LOADED) {
+      await ensureVnLoaded();
+      w = WORK_BY_ID.get(wid);
+    }
+    if (w) linkedWorks.push(w);
+  }
+  const workDetails = await Promise.all(linkedWorks.slice(0, 12).map(w => fetchWorkDetail(w.id, w.shard)));
+  const primaryWork = linkedWorks[0] || null;
+  const primaryDetail = workDetails[0] || null;
+
+  const [kindLbl, kindCls] = RELEASE_KIND_BADGES[rel.kind] || ["数字发行版", "badge-subtle"];
+  const storeName = CATALOG.stores[rel.store] || rel.store;
+  const heroCov = coverUrl(rel.cov || primaryDetail?.cov || primaryWork?.cov, "hero");
+  const mono = esc(monogramText(rel.name));
+
+  const isComp = Boolean((rel.prodFlags & 4) || linkedWorks.length > 1);
+  const isDlcPkg = Boolean(rel.prodFlags & 1);
+  const isMusicPkg = Boolean(rel.prodFlags & 2);
+  const pkgDesc = isComp
+    ? `多作品合集 / 内置收录包（共关联 ${linkedWorks.length} 部规范作品）`
+    : isMusicPkg
+      ? "原声音轨商品 (Steam Music)"
+      : isDlcPkg
+        ? (rel.kind === "game" ? "以 Steam DLC 形态封装发行的独立作品" : "附加扩展内容 (DLC)")
+        : (OFFER_KIND_LABELS[rel.kind] || "标准独立数字商品");
+
+  const ownBadge = rel.ownSt === "owned"
+    ? (rel.shareMode !== "none"
+      ? `<span class="badge badge-share">✓ 已拥有 · ★ ${esc(SHARE_LABELS[rel.shareMode] || "可共享")}</span>`
+      : `<span class="badge badge-owned">✓ 已拥有</span>`)
+    : rel.ownSt === "borrowed_family"
+      ? `<span class="badge badge-subtle">家庭共享借入</span>`
+      : `<span class="badge badge-subtle">未拥有</span>`;
+
+  const ownDetailLine = rel.ownSt === "owned"
+    ? `${formatAcqLabel(rel.acqAt, rel.acqOrd, rel.acqPrec, false)}${rel.shareMode !== "none" ? ` · 支持 ${SHARE_LABELS[rel.shareMode] || rel.shareMode}` : ""}`
+    : rel.ownSt === "borrowed_family"
+      ? "通过 Steam 家庭共享组借入可玩"
+      : "尚未入库";
+
+  const stPill = releaseStoreBadgeHtml(rel, false);
+  const regionCardsHtml = rel.store === "steam" && rel.extId ? renderReleaseFourRegionCards(rel.extId, rel.saleCode) : "";
+
+  // Contained / Parent Canonical Works Section (Dual -> #work!)
+  let containedWorksHtml = "";
+  if (linkedWorks.length) {
+    const cwCards = linkedWorks.map((w, idx) => {
+      const wd = workDetails[idx];
+      const matchOff = wd?.offers?.find(o => o.rid === rel.id);
+      const roleTag = rel.kind === "soundtrack"
+        ? "原声所属作品"
+        : rel.kind.startsWith("dlc")
+          ? (w.id === primaryWork?.id && wd?.kind !== "game" ? "对应独立扩展条目" : "所属本体作品")
+          : matchOff?.role === "included_work"
+            ? "合集内置收录作品"
+            : idx === 0
+              ? "对应规范作品 (本体)"
+              : "合集收录作品";
+      const wThumb = coverUrl(w.cov, "card");
+      const wMono = esc(monogramText(w.title));
+      return `<article class="rel-work-card${w.noms > 0 ? " is-awarded" : ""}">
+        <div class="rel-work-head">
+          <a href="#work?id=${encodeURIComponent(w.id)}" class="rel-work-thumb">
+            ${wThumb ? `<img src="${esc(wThumb)}" data-mono="${wMono}" alt="" loading="lazy" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;border-radius:5px">` : wMono}
+          </a>
+          <div class="rel-work-body">
+            <div class="rel-work-title-line">
+              <span class="badge badge-ver">${esc(roleTag)}</span>
+              <a href="#work?id=${encodeURIComponent(w.id)}">${esc(w.title)}</a>
+              ${w.year ? `<small style="color:#64748b">(${w.year})</small>` : ""}
+            </div>
+            ${w.subtitle || w.dev ? `<div style="font-size:0.76rem;color:#64748b">${esc([w.subtitle, w.dev].filter(Boolean).join(" · "))}</div>` : ""}
+            <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:2px">
+              ${awardBadgeHtml(w.wins, w.noms, w.awMask) || `<span style="font-size:0.75rem;color:#64748b">暂无奖项记录</span>`}
+              ${ballotOwnedPillHtml(w)}
+              <a class="release-detail-link" href="#work?id=${encodeURIComponent(w.id)}">打开作品全貌页 →</a>
+            </div>
+            ${w.hl?.length ? `<div style="font-size:0.76rem;color:#475569;margin-top:2px">${esc(w.hl.join(" · "))}</div>` : ""}
+          </div>
+        </div>
+      </article>`;
+    }).join("");
+    containedWorksHtml = `<section class="panel-box">
+      <h2>本发行版关联 / 收录的规范作品 (${linkedWorks.length} 部)</h2>
+      <div class="rel-works-grid">${cwCards}</div>
+    </section>`;
+  }
+
+  // Sibling Versions Table (from primaryDetail)
+  let siblingVersionsHtml = "";
+  if (primaryDetail) {
+    if (rel.kind === "game") {
+      const sibTable = renderVersionsComparisonTable(primaryDetail, rel.id);
+      if (sibTable) {
+        siblingVersionsHtml = `<section class="panel-box">
+          <h2>《${esc(primaryDetail.t)}》全部发行版本与跨平台商品对照</h2>
+          ${sibTable}
+        </section>`;
+      }
+    } else if (primaryDetail.addons?.length) {
+      siblingVersionsHtml = `<section class="panel-box">
+        <h2>《${esc(primaryDetail.t)}》同系列附加内容与音轨 (${primaryDetail.addons.length} 项)</h2>
+        <div class="data-table-wrap"><table class="data-table">
+          <thead><tr><th>名称与四区价格对照</th><th>分类</th><th>年份</th><th>${esc(REGION_META[activeRegion].name)}价格状态</th><th>个人收藏</th><th>版本与商店</th></tr></thead>
+          <tbody>${renderDetailAddonRows(primaryDetail.addons.slice(0, 40), rel.id)}</tbody>
+        </table></div>
+      </section>`;
+    }
+  }
+
+  // Awards of Contained Work(s) + Lineage Honors
+  let relAwardsHtml = "";
+  if (primaryDetail?.awards?.length && AWARDS && rel.kind === "game") {
+    const edNameById = new Map();
+    for (const ed of (primaryDetail.editions ?? [])) {
+      if (ed[0]) edNameById.set(ed[0], ed[1]);
+    }
+    const rawRecs = primaryDetail.awards.map(idx => AWARDS.records[idx]).filter(Boolean);
+    const { groupsHtml, winCnt, nomCnt, mentionCnt, seriesCount } = renderAwardGroupsHtml(rawRecs, edNameById);
+    relAwardsHtml = `<section class="panel-box">
+      <h2>对应作品《${esc(primaryDetail.t)}》获奖与提名记录 (${rawRecs.length} 项)</h2>
+      <div class="award-summary-bar">
+        <span>涉及 <strong>${seriesCount}</strong> 个奖项系列：</span>
+        ${winCnt > 0 ? `<span class="badge badge-gold">🏆 获奖 / 榜首 ×${winCnt}</span>` : ""}
+        ${nomCnt > 0 ? `<span class="badge badge-nom">提名 / 入围 ×${nomCnt}</span>` : ""}
+        ${mentionCnt > 0 ? `<span class="badge badge-mention">荣誉提及 / 推荐 ×${mentionCnt}</span>` : ""}
+      </div>
+      ${groupsHtml}
+    </section>`;
+  }
+
+  const lineageHtml = primaryDetail?.rel_works?.length
+    ? renderRelatedWorksSection(primaryDetail.rel_works, `《${primaryDetail.t}》紧密关联作品与同系荣誉对照`)
+    : "";
+
+  container.innerHTML = `
+    <div class="detail-back-bar">
+      <a href="${esc(lastListHash.startsWith("#release") ? "#releases" : lastListHash)}">← 返回上一列表</a>
+      ${primaryWork ? `<span style="margin:0 8px;color:#cbd5e1">|</span><a href="#work?id=${encodeURIComponent(primaryWork.id)}">前往《${esc(primaryWork.title)}》作品主档案 →</a>` : ""}
+    </div>
+    <div class="detail-hero">
+      <div class="detail-cover-box">
+        ${heroCov ? `<img src="${esc(heroCov)}" data-mono="${mono}" alt="" referrerpolicy="no-referrer">` : `<span class="monogram">${mono}</span>`}
+      </div>
+      <div class="detail-main-info">
+        <div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <span class="badge ${kindCls}">${esc(kindLbl)}</span>
+          ${isComp ? `<span class="badge badge-lineage">合集 / 多作品收录</span>` : ""}
+          <span class="badge badge-subtle">${esc(storeName)} 发行版</span>
+        </div>
+        <h1>${esc(rel.name)}</h1>
+        ${rel.secName && rel.secName !== rel.name ? `<p class="detail-subtitles">${esc(rel.secName)}</p>` : ""}
+        <div class="detail-badges">
+          ${ownBadge}
+          ${stPill}
+          ${rel.deck === "verified" ? `<span class="badge badge-deck">Steam Deck 验证</span>` : rel.deck === "playable" ? `<span class="badge badge-subtle">Steam Deck 可玩</span>` : ""}
+          ${rel.spct != null ? `<span class="badge badge-subtle">Steam 好评 ${rel.spct}% (${fmtNum(rel.scnt)})</span>` : ""}
+          ${rel.url ? `<a class="badge badge-steam-link" href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">打开官方商店页 ↗</a>` : ""}
+        </div>
+        <dl class="kv-grid">
+          <div><dt>发行版本标识 (Release ID)</dt><dd style="font-family:monospace;font-size:0.82rem">${esc(rel.id)}</dd></div>
+          <div><dt>所属商店与编号</dt><dd>${esc(storeName)}${rel.extId ? ` · ${esc(rel.store === "steam" ? `AppID ${rel.extId}` : rel.extId)}` : ""}</dd></div>
+          <div><dt>版本发售年份</dt><dd>${esc(rel.year ?? "未公开")}</dd></div>
+          <div><dt>支持运行系统</dt><dd>${esc(rel.systems.join(" · ") || "未公开")}</dd></div>
+          <div style="grid-column: 1 / -1"><dt>商品封装形态</dt><dd>${esc(pkgDesc)}</dd></div>
+          <div style="grid-column: 1 / -1"><dt>个人入库与共享状态</dt><dd class="owned-kv-highlight">${esc(ownDetailLine)}</dd></div>
+        </dl>
+      </div>
+    </div>
+    <div class="detail-panels">
+      ${regionCardsHtml}
+      ${containedWorksHtml}
+      ${siblingVersionsHtml}
+      ${relAwardsHtml}
+      ${lineageHtml}
     </div>
   `;
 }
@@ -3383,18 +3902,19 @@ async function route(keepScroll = false) {
   }
 
   let view = rawViewName;
-  if (!["works", "catalog", "releases", "awards", "collection", "work"].includes(view)) {
+  if (!["works", "catalog", "releases", "awards", "collection", "work", "release"].includes(view)) {
     view = "works";
   }
 
   const isBrowserView = view === "works" || view === "catalog" || view === "releases";
   const resolvedMode = isBrowserView ? parseFacetsFromParams(view, params).mode : null;
-  const activeNavKey = isBrowserView ? resolvedMode : view;
+  const activeNavKey = isBrowserView ? resolvedMode : (view === "release" ? "releases" : view === "work" ? "works" : view);
 
   $("#view-catalog").hidden = !isBrowserView;
   $("#view-awards").hidden = view !== "awards";
   $("#view-collection").hidden = view !== "collection";
   $("#view-work").hidden = view !== "work";
+  $("#view-release").hidden = view !== "release";
 
   $$(".main-nav a").forEach(a => {
     if (a.dataset.nav === activeNavKey) a.setAttribute("aria-current", "page");
@@ -3414,6 +3934,8 @@ async function route(keepScroll = false) {
     renderCollectionView(params);
   } else if (view === "work") {
     await renderWorkDetail(params.get("id") || "");
+  } else if (view === "release") {
+    await renderReleaseDetail(params.get("id") || "");
   }
 
   if (!keepScroll) window.scrollTo({ top: 0, behavior: "instant" });

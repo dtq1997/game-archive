@@ -1031,6 +1031,126 @@ a:hover { text-decoration: underline; }
 .minor-addons-fold summary:hover { color: var(--ink); }
 .minor-addons-fold[open] summary { border-bottom: 1px solid var(--border); }
 
+/* Dual Work <-> Release Lineage & Region Cards */
+.card-lineage-box {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  background: #f5f3ff;
+  border-left: 3px solid #8b5cf6;
+  font-size: 0.73rem;
+  color: #4c1d95;
+  line-height: 1.35;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-lineage-box:hover {
+  background: #ede9fe;
+  text-decoration: none;
+}
+.rel-works-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+}
+.rel-work-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 13px;
+  background: #fcfdff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rel-work-card.is-awarded {
+  border-color: #fde68a;
+  background: #fffdf7;
+}
+.rel-work-head {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+}
+.rel-work-thumb {
+  width: 54px;
+  height: 72px;
+  border-radius: 5px;
+  object-fit: cover;
+  background: #0f172a;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #cbd5e1;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.rel-work-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rel-work-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+.rel-work-title-line a {
+  font-weight: 650;
+  font-size: 0.95rem;
+  color: var(--ink);
+}
+.lineage-awards-fold {
+  border-top: 1px dashed var(--border);
+  padding-top: 6px;
+  margin-top: 2px;
+}
+.lineage-awards-fold summary {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  user-select: none;
+}
+.lineage-awards-fold summary:hover { text-decoration: underline; }
+.reg-price-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+.reg-price-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.reg-price-card.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.reg-price-card.is-sale {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+.ver-current-row td {
+  background: #eff6ff;
+}
+.release-detail-link {
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* Pagination & Empty */
 .pagination {
   display: flex;
@@ -1081,6 +1201,6 @@ a:hover { text-decoration: underline; }
   .facet-row { grid-template-columns: 56px 1fr; }
   .detail-hero { grid-template-columns: 1fr; }
   .detail-cover-box { max-width: 200px; margin: 0 auto; }
-  .sector-grid, .ballot-grid { grid-template-columns: 1fr; }
+  .sector-grid, .ballot-grid, .rel-works-grid { grid-template-columns: 1fr; }
   .cards-grid { grid-template-columns: repeat(auto-fill, minmax(162px, 1fr)); gap: 10px; }
 }
