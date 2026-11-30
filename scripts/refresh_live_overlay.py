@@ -465,13 +465,14 @@ def collect_steam_store(
         except Exception:
             steam_ts = None
 
-    # Local IP-safe delta mode: when non-CI local run has <18h fresh steam_v3, only query newly added AppIDs!
+    # Local IP-safe delta mode: when non-CI local run has <72h fresh steam_v3, only query newly added AppIDs
+    # (full 74k 4-region scans run in GitHub Actions cloud so local/campus IP never hits Steam HTTP 429).
     if (
         not force
         and os.environ.get("GITHUB_ACTIONS") != "true"
         and prev_steam
         and len(prev_steam) >= 60000
-        and hours_since(steam_ts) < 18.0
+        and hours_since(steam_ts) < 72.0
     ):
         missing_aids = [a for a in appids if str(a) not in prev_steam]
         print(
