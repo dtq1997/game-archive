@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f172a">
-  <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、国港日美四区实时价格与折扣及跨平台个人收藏。">
+  <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、全球 40 个定价区实时价格与锁区对照及跨平台个人收藏。">
   <title>游戏数据库</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-family='sans-serif' font-weight='700' font-size='28'%3EGA%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/style.css?v=20261201-3">
-  <script type="module" src="./assets/app.js?v=20261201-3"></script>
+  <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
+  <link rel="stylesheet" href="./assets/style.css?v=20261201-7">
+  <script type="module" src="./assets/app.js?v=20261201-7"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="topbar-left">
         <a class="brand" href="#works">
-          <span class="brand-mark" aria-hidden="true">GA</span>
+          <img class="brand-logo" src="./assets/logo.svg" width="30" height="30" alt="">
           <strong class="brand-title">游戏数据库</strong>
         </a>
         <nav class="main-nav" aria-label="主导航">
@@ -26,13 +26,27 @@
         </nav>
       </div>
       <div class="topbar-right">
-        <div class="region-switch" id="region-switch" role="group" aria-label="Steam 价格区域">
-          <button type="button" data-region="cn" class="active" title="Steam 国区 (人民币 ¥)">国区 ¥</button>
-          <button type="button" data-region="hk" title="Steam 港区 (港币 HK$)">港区 HK$</button>
-          <button type="button" data-region="jp" title="Steam 日区 (日元 JP¥)">日区 JP¥</button>
-          <button type="button" data-region="us" title="Steam 美区 (美元 $)">美区 $</button>
+        <div class="region-picker" id="region-picker">
+          <button type="button" id="btn-region-trigger" class="region-trigger" aria-haspopup="dialog" aria-expanded="false" title="切换全局价格与在售判定区域（支持全球 40 个官方定价区）">
+            <span class="region-trigger-dot" aria-hidden="true"></span>
+            <span id="region-trigger-label">国区 ¥</span>
+            <span class="region-trigger-caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="region-popover" class="region-popover" role="dialog" aria-label="选择全局定价区域" hidden>
+            <div class="region-pop-sec">
+              <div class="region-pop-title">常用定价区 · 一键全局适配</div>
+              <div id="region-quick-grid" class="region-quick-grid"></div>
+            </div>
+            <div class="region-pop-sec region-pop-all">
+              <div class="region-pop-head">
+                <span class="region-pop-title">全部 40 个官方定价区</span>
+                <input id="region-filter-q" type="search" placeholder="搜地区或货币…" autocomplete="off">
+              </div>
+              <div id="region-all-list" class="region-all-list"></div>
+            </div>
+          </div>
         </div>
-        <button type="button" id="btn-live-sync" class="btn-live-sync" title="实时同步刚购买的 Steam 游戏并刷新当前页面四区实况价格">⚡ 实时同步</button>
+        <button type="button" id="btn-live-sync" class="btn-live-sync" title="实时同步刚购买的游戏并刷新当前区域实况价格">⚡ 实时同步</button>
         <div class="topbar-stats" id="topbar-stats"></div>
       </div>
     </div>
@@ -181,70 +195,70 @@
               </div>
 
               <div class="facet-row" id="f-rkind-row" hidden>
-                <span class="facet-label">内容类型</span>
+                <span class="facet-label">商品类型</span>
                 <div class="facet-pills" id="f-rkind-pills">
                   <button type="button" data-rkind="" class="fpill active">不限</button>
                   <button type="button" data-rkind="game" class="fpill">游戏本体</button>
                   <button type="button" data-rkind="dlc_substantive" class="fpill">实质性 DLC</button>
                   <button type="button" data-rkind="soundtrack" class="fpill">原声音轨</button>
-                  <button type="button" data-rkind="dlc_minor" class="fpill">非实质性 DLC</button>
+                  <button type="button" data-rkind="bundle" class="fpill">捆绑包 / 合集</button>
+                  <button type="button" data-rkind="dlc_minor" class="fpill">外观与杂项 DLC</button>
                   <button type="button" data-rkind="demo" class="fpill">试玩版</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">获取渠道</span>
+                <span class="facet-label">分发渠道</span>
                 <div class="facet-pills" data-facet="store">
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="steam" class="fpill">Steam</button>
-                  <button type="button" data-val="itch" class="fpill">itch.io</button>
                   <button type="button" data-val="gog" class="fpill">GOG</button>
+                  <button type="button" data-val="itch" class="fpill">itch.io</button>
                   <button type="button" data-val="epic" class="fpill">Epic</button>
                   <button type="button" data-val="web_free" class="fpill">网页 / 免费版</button>
                   <button type="button" data-val="nintendo_eshop" class="fpill">Switch</button>
                   <button type="button" data-val="playstation_store" class="fpill">PlayStation</button>
                   <button type="button" data-val="xbox_store" class="fpill">Xbox</button>
                   <button type="button" data-val="mobile" class="fpill">iOS / Android</button>
-                  <button type="button" data-val="vn_store" class="fpill">DLsite / DMM</button>
+                  <button type="button" data-val="vn_store" class="fpill">DLsite / 官店</button>
                   <button type="button" data-val="no_steam" class="fpill">未上 Steam</button>
-                  <button type="button" data-val="steam_lineage" class="fpill" title="原作本身未登陆 Steam，但官方重制版或商业续作已登陆 Steam">重制/续作在 Steam</button>
-                  <button type="button" data-val="retro_archival" class="fpill" title="老主机独占、暂无现行数字版、已停服或线下装置展品">老主机 / 暂无数字版</button>
+                  <button type="button" data-val="steam_lineage" class="fpill" title="原作本身未登陆 Steam，但官方重制版或商业续作已登陆 Steam">重制/续作已上架</button>
+                  <button type="button" data-val="retro_archival" class="fpill" title="经典主机独占、历史停售归档、已停服或现场装置">经典主机 / 历史归档</button>
                 </div>
               </div>
 
               <div class="facet-row" id="f-prod-row">
-                <span class="facet-label">售卖形态</span>
+                <span class="facet-label">发行形态</span>
                 <div class="facet-pills" data-facet="prod">
                   <button type="button" data-val="" class="fpill active">不限</button>
-                  <button type="button" data-val="game" class="fpill">游戏本体形态</button>
-                  <button type="button" data-val="dlc" class="fpill">Steam DLC 形态</button>
+                  <button type="button" data-val="game" class="fpill">独立本体</button>
+                  <button type="button" data-val="dlc" class="fpill">扩展 / DLC</button>
                   <button type="button" data-val="comp" class="fpill">合集收录</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label" id="f-reg-avail-label">区域上架</span>
+                <span class="facet-label" id="f-reg-avail-label" title="跟随顶栏所选定价区动态判定；全球所有区均无可购价格才归为已下架">在售状态</span>
                 <div class="facet-pills" data-facet="avail">
                   <button type="button" data-val="" class="fpill active">不限</button>
-                  <button type="button" data-val="live" class="fpill" id="fpill-reg-live">当前区在售</button>
-                  <button type="button" data-val="locked" class="fpill" id="fpill-reg-locked">锁当前区</button>
-                  <button type="button" data-val="any_live" class="fpill">任一区在售</button>
-                  <button type="button" data-val="only_here" class="fpill" id="fpill-reg-only">仅当前区在售</button>
-                  <button type="button" data-val="upcoming" class="fpill">未发售</button>
-                  <button type="button" data-val="delisted" class="fpill">已下架</button>
-                  <button type="button" data-val="noprice" class="fpill">无单独售价</button>
+                  <button type="button" data-val="live" class="fpill" id="fpill-reg-live">本区在售</button>
+                  <button type="button" data-val="locked" class="fpill" id="fpill-reg-locked" title="全球其他区域有售，但顶栏当前所选区域未定价/不可购买">本区锁区</button>
+                  <button type="button" data-val="any_live" class="fpill">全球任一区在售</button>
+                  <button type="button" data-val="only_here" class="fpill" id="fpill-reg-only">仅本区在售</button>
+                  <button type="button" data-val="upcoming" class="fpill">即将发售</button>
+                  <button type="button" data-val="delisted" class="fpill" title="全球全部定价区均已停止售卖或下架">全球已下架</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label" id="f-reg-deal-label">价格特卖</span>
+                <span class="facet-label" id="f-reg-deal-label">价格折扣</span>
                 <div class="facet-pills" data-facet="deal">
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="sale" class="fpill">打折中</button>
                   <button type="button" data-val="sale_50" class="fpill">≥50% OFF</button>
                   <button type="button" data-val="sale_75" class="fpill">≥75% OFF</button>
                   <button type="button" data-val="free" class="fpill">免费</button>
-                  <button type="button" data-val="priced" class="fpill">付费标价</button>
+                  <button type="button" data-val="priced" class="fpill">付费</button>
                 </div>
               </div>
 
@@ -321,32 +335,34 @@
                 <option value="mention">荣誉提及 / 评审推荐</option>
               </select>
             </label>
-            <label><span>获取方式与区域状态</span>
+            <label><span>渠道与在售状态</span>
               <select name="store" id="aw-store">
-                <option value="">全部渠道</option>
-                <optgroup label="Steam 渠道与区域状态">
-                  <option value="steam_sale">Steam 当前区打折中</option>
-                  <option value="steam_sale_50">Steam 当前区 ≥50% OFF</option>
-                  <option value="steam_cn">Steam 当前区在售</option>
-                  <option value="steam_cn_locked">Steam 锁当前区 (他区在售)</option>
-                  <option value="steam_live">Steam 任一区在售</option>
-                  <option value="steam_upcoming">Steam 未发售</option>
-                  <option value="steam_delisted">Steam 已下架</option>
-                  <option value="steam_dlc_type">Steam DLC 售卖形态</option>
-                  <option value="steam_comp">Steam 合集收录作品</option>
+                <option value="">全部渠道与状态</option>
+                <optgroup label="在售与折扣 (跟随顶栏所选区域)">
+                  <option value="steam_sale">本区打折中</option>
+                  <option value="steam_sale_50">本区 ≥50% OFF</option>
+                  <option value="steam_cn">本区在售</option>
+                  <option value="steam_cn_locked">本区锁区 (其他区在售)</option>
+                  <option value="steam_live">全球任一区在售</option>
+                  <option value="steam_upcoming">即将发售</option>
+                  <option value="steam_delisted">全球已下架</option>
+                  <option value="steam_dlc_type">扩展 / DLC 形态</option>
+                  <option value="steam_comp">合集收录作品</option>
                 </optgroup>
-                <optgroup label="非 Steam 渠道与现存状态">
-                  <option value="no_steam">全部未上 Steam 作品</option>
-                  <option value="itch">itch.io 可获取</option>
-                  <option value="gog">GOG 可获取</option>
-                  <option value="web_free">网页即玩 / 免费下载版</option>
+                <optgroup label="分发商店与保存状态">
+                  <option value="steam_any">Steam</option>
+                  <option value="gog">GOG</option>
+                  <option value="itch">itch.io</option>
+                  <option value="epic">Epic</option>
+                  <option value="web_free">网页即玩 / 免费直装</option>
                   <option value="nintendo_eshop">Nintendo Switch</option>
-                  <option value="playstation_store">PlayStation (PS4/PS5)</option>
+                  <option value="playstation_store">PlayStation</option>
                   <option value="xbox_store">Xbox</option>
                   <option value="mobile">iOS / Android</option>
-                  <option value="vn_store">DLsite / DMM / 视觉小说商店</option>
-                  <option value="steam_lineage">原作未上 · 重制版或续作在 Steam</option>
-                  <option value="retro_archival">老主机独占 / 暂无数字版 / 已停服</option>
+                  <option value="vn_store">DLsite / DMM / 官店</option>
+                  <option value="no_steam">未上 Steam</option>
+                  <option value="steam_lineage">原作未上 · 重制/续作已上架</option>
+                  <option value="retro_archival">经典主机 / 历史归档</option>
                 </optgroup>
               </select>
             </label>
@@ -394,20 +410,21 @@
                 <option value="prototype_only">历史原型 / 未上架独立条目</option>
               </select>
             </label>
-            <label><span>获取方式与区域状态</span>
+            <label><span>渠道与在售状态</span>
               <select name="store" id="pl-store">
-                <option value="">全部渠道</option>
-                <option value="steam_sale">Steam 当前区打折中</option>
-                <option value="steam_cn">Steam 当前区在售</option>
-                <option value="steam_cn_locked">Steam 锁当前区 (他区在售)</option>
-                <option value="steam_live">Steam 任一区在售</option>
-                <option value="steam_upcoming">Steam 未发售</option>
-                <option value="steam_delisted">Steam 已下架</option>
-                <option value="no_steam">未上架 Steam</option>
-                <option value="itch">itch.io 可获取</option>
-                <option value="web_free">网页即玩 / 高校与社区免费直装</option>
-                <option value="mobile">iOS / Android 移动端</option>
-                <option value="steam_lineage">重制版或续作在 Steam</option>
+                <option value="">全部渠道与状态</option>
+                <option value="steam_sale">本区打折中</option>
+                <option value="steam_cn">本区在售</option>
+                <option value="steam_cn_locked">本区锁区 (其他区在售)</option>
+                <option value="steam_live">全球任一区在售</option>
+                <option value="steam_upcoming">即将发售</option>
+                <option value="steam_delisted">全球已下架</option>
+                <option value="gog">GOG</option>
+                <option value="itch">itch.io</option>
+                <option value="web_free">网页即玩 / 社区免费直装</option>
+                <option value="mobile">iOS / Android</option>
+                <option value="no_steam">未上 Steam</option>
+                <option value="steam_lineage">重制版或续作已上架</option>
               </select>
             </label>
             <label><span>个人持有状态</span>
@@ -491,7 +508,7 @@
       <div id="coll-pagination" class="pagination"></div>
     </section>
 
-    <!-- 4. 作品详情页 (展示作品信息 + 四区对照版本商品表 + 紧密关联作品荣誉 + 三级关联 DLC/音轨) -->
+    <!-- 4. 作品详情页 (展示作品信息 + 多区对照版本商品表 + 紧密关联作品荣誉 + 三级关联 DLC/音轨) -->
     <section id="view-work" class="view-section" hidden>
       <div id="work-detail-container"></div>
     </section>

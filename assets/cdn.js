@@ -14,8 +14,12 @@ export function coverUrlCandidates(code, size = "card", backupCode = null) {
     if (!c || c === "nsfw") return;
     if (c.startsWith("ig:")) {
       const id = c.slice(3);
-      const preset = sz === "hero" ? "t_cover_big_2x" : "t_cover_big";
-      push(`https://images.igdb.com/igdb/image/upload/${preset}/${id}.jpg`);
+      if (sz === "hero") {
+        push(`https://images.igdb.com/igdb/image/upload/t_cover_big/${id}.jpg`);
+        push(`https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${id}.jpg`);
+      } else {
+        push(`https://images.igdb.com/igdb/image/upload/t_cover_big/${id}.jpg`);
+      }
       return;
     }
     if (c.startsWith("igs:")) {

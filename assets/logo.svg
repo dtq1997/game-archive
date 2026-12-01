@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ga-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="52%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="ga-pad" x1="14" y1="18" x2="42" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#cbd5e1"/>
+    </linearGradient>
+    <linearGradient id="ga-star" x1="38" y1="10" x2="54" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="55%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded archival tile with subtle inner bevel -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ga-bg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+  <!-- Subtle archival spine accent on left edge -->
+  <path d="M10 15.5C10 13.567 11.567 12 13.5 12H15V52H13.5C11.567 52 10 50.433 10 48.5V15.5Z" fill="#60a5fa" fill-opacity="0.18"/>
+  <!-- Tactile classic directional cross (Games) -->
+  <path d="M25.5 21C25.5 19.6193 26.6193 18.5 28 18.5H33C34.3807 18.5 35.5 19.6193 35.5 21V28.5H43C44.3807 28.5 45.5 29.6193 45.5 31V36C45.5 37.3807 44.3807 38.5 43 38.5H35.5V46C35.5 47.3807 34.3807 48.5 33 48.5H28C26.6193 48.5 25.5 47.3807 25.5 46V38.5H18C16.6193 38.5 15.5 37.3807 15.5 36V31C15.5 29.6193 16.6193 28.5 18 28.5H25.5V21Z" fill="url(#ga-pad)"/>
+  <!-- Center pivot dimple -->
+  <circle cx="30.5" cy="33.5" r="2.6" fill="#1e293b" fill-opacity="0.32"/>
+  <!-- Four-point honor star (Awards & Canon) -->
+  <path d="M46.5 10.5L48.65 16.35L54.5 18.5L48.65 20.65L46.5 26.5L44.35 20.65L38.5 18.5L44.35 16.35L46.5 10.5Z" fill="url(#ga-star)"/>
+</svg>
