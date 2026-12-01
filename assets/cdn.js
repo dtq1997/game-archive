@@ -1,40 +1,157 @@
 /**
  * Expand compact CDN cover & icon codes into official HTTPS URLs (zero local image storage).
+ * Supports MobyGames-inspired multi-tier cover roles (retail box art, store capsule,
+ * official gameplay/title screenshot, contest submission capture, and video frame)
+ * plus ordered multi-step fallback chains.
  */
-export function coverUrl(code, size = "card") {
-  if (!code) return null;
-  if (code.startsWith("ig:")) {
-    const id = code.slice(3);
-    const preset = size === "hero" ? "t_cover_big_2x" : "t_cover_big";
-    return `https://images.igdb.com/igdb/image/upload/${preset}/${id}.jpg`;
-  }
-  if (code.startsWith("st:")) {
-    const appid = code.slice(3);
-    return `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`;
-  }
-  if (code.startsWith("ns:")) {
-    const hash = code.slice(3);
-    const px = size === "hero" ? "512" : "256";
-    return `https://atum-img-lp1.cdn.nintendo.net/i/c/${hash}_${px}`;
-  }
-  if (code.startsWith("vn:")) {
-    const num = code.slice(3);
-    const dir = String(Number(num) % 100).padStart(2, "0");
-    return `https://t.vndb.org/cv/${dir}/${num}.jpg`;
-  }
-  if (code.startsWith("th:")) {
-    return `https://static.prod.thinkygames.com/uploads/screenshots/${code.slice(3)}`;
-  }
-  if (code.startsWith("https://")) return code;
-  return null;
+export function coverUrlCandidates(code, size = "card", backupCode = null) {
+  const out = [];
+  const push = u => {
+    if (u && !out.includes(u)) out.push(u);
+  };
+
+  const expandOne = (c, sz) => {
+    if (!c || c === "nsfw") return;
+    if (c.startsWith("ig:")) {
+      const id = c.slice(3);
+      const preset = sz === "hero" ? "t_cover_big_2x" : "t_cover_big";
+      push(`https://images.igdb.com/igdb/image/upload/${preset}/${id}.jpg`);
+      return;
+    }
+    if (c.startsWith("igs:")) {
+      const id = c.slice(4);
+      const preset = sz === "hero" ? "t_screenshot_big" : "t_screenshot_med";
+      push(`https://images.igdb.com/igdb/image/upload/${preset}/${id}.jpg`);
+      return;
+    }
+    if (c.startsWith("st:")) {
+      const rest = c.slice(3);
+      const slashIdx = rest.indexOf("/");
+      if (slashIdx > 0) {
+        const appid = rest.slice(0, slashIdx);
+        const sub = rest.slice(slashIdx + 1);
+        const relFile = /\.[a-z0-9]{3,4}$/i.test(sub) ? sub : `${sub}/header.jpg`;
+        push(`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/${relFile}`);
+        push(`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`);
+        push(`https://cdn.akamai.steamstatic.com/steam/apps/${appid}/capsule_616x353.jpg`);
+      } else {
+        const appid = rest;
+        push(`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`);
+        push(`https://cdn.akamai.steamstatic.com/steam/apps/${appid}/capsule_616x353.jpg`);
+        push(`https://cdn.akamai.steamstatic.com/steam/apps/${appid}/capsule_231x87.jpg`);
+      }
+      return;
+    }
+    if (c.startsWith("ns:")) {
+      const hash = c.slice(3);
+      const px = sz === "hero" ? "512" : "256";
+      push(`https://atum-img-lp1.cdn.nintendo.net/i/c/${hash}_${px}`);
+      return;
+    }
+    if (c.startsWith("vn:")) {
+      const num = c.slice(3);
+      const dir = String(Number(num) % 100).padStart(2, "0");
+      push(`https://t.vndb.org/cv/${dir}/${num}.jpg`);
+      return;
+    }
+    if (c.startsWith("vs:")) {
+      const num = c.slice(3);
+      const dir = String(Number(num) % 100).padStart(2, "0");
+      push(`https://t.vndb.org/sf/${dir}/${num}.jpg`);
+      return;
+    }
+    if (c.startsWith("gg:")) {
+      push(`https://${c.slice(3)}`);
+      return;
+    }
+    if (c.startsWith("th:")) {
+      push(`https://static.prod.thinkygames.com/uploads/screenshots/${c.slice(3)}`);
+      return;
+    }
+    if (c.startsWith("if:")) {
+      const tuid = c.slice(3);
+      if (sz === "hero") {
+        push(`https://ifdb.org/coverart?id=${tuid}`);
+      }
+      push(`https://ifdb.org/coverart?id=${tuid}&thumbnail=240x240`);
+      return;
+    }
+    if (c.startsWith("js:")) {
+      push(`https://play.js13kgames.com/${c.slice(3)}`);
+      return;
+    }
+    if (c.startsWith("wd:")) {
+      const sub = c.slice(3); // e.g. "15/22"
+      push(`https://silversecond.com/WolfRPGEditor/Contest/Entry${sub}.jpg`);
+      push(`https://silversecond.com/WolfRPGEditor/Contest/Entry${sub}_mini.jpg`);
+      return;
+    }
+    if (c.startsWith("fr:")) {
+      const [fid, qh] = c.slice(3).split("?");
+      if (fid && qh) {
+        push(`https://fpiccdn.com/${fid}/w250/h190/mcrop/ejpg/?${qh}`);
+      }
+      return;
+    }
+    if (c.startsWith("igf:")) {
+      const rest = c.slice(4); // e.g. "2024/94f6..._450.jpg"
+      const sl = rest.indexOf("/");
+      if (sl > 0) {
+        const yr = rest.slice(0, sl);
+        const fn = rest.slice(sl + 1);
+        if (sz === "hero" && fn.endsWith("_450.jpg")) {
+          push(`https://igf-entries.knnlab.com/${yr}/1000/${fn.slice(0, -8)}_1000.jpg`);
+        }
+        push(`https://igf-entries.knnlab.com/${yr}/450/${fn}`);
+      }
+      return;
+    }
+    if (c.startsWith("igfm:")) {
+      push(`https://media.submit.igf.com/${c.slice(5)}`);
+      return;
+    }
+    if (c.startsWith("ld:")) {
+      push(`https://cdn.ldj.am/cover/${c.slice(3)}`);
+      return;
+    }
+    if (c.startsWith("yt:")) {
+      const vid = c.slice(3);
+      push(`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`);
+      push(`https://i.ytimg.com/vi/${vid}/mqdefault.jpg`);
+      return;
+    }
+    if (c.startsWith("https://")) {
+      push(c);
+    }
+  };
+
+  expandOne(code, size);
+  if (backupCode && backupCode !== code) expandOne(backupCode, size);
+  return out;
 }
 
-export function fallbackCoverUrl(code) {
-  if (!code) return null;
-  if (code.startsWith("st:")) {
-    const appid = code.slice(3);
-    return `https://cdn.akamai.steamstatic.com/steam/apps/${appid}/capsule_616x353.jpg`;
+export function coverUrl(code, size = "card") {
+  const cands = coverUrlCandidates(code, size);
+  return cands.length ? cands[0] : null;
+}
+
+export function fallbackCoverUrl(code, size = "card", backupCode = null) {
+  const cands = coverUrlCandidates(code, size, backupCode);
+  return cands.length > 1 ? cands.slice(1).join("|") : "";
+}
+
+export function isPortraitHint(code) {
+  if (!code) return false;
+  return code.startsWith("ig:") || code.startsWith("vn:") || code.startsWith("ns:") || code.startsWith("if:");
+}
+
+export function coverMediaRole(code) {
+  if (!code || code === "nsfw") return null;
+  if (code.startsWith("igs:") || code.startsWith("vs:") || code.startsWith("th:")) return "实机 / 标题画面";
+  if (code.startsWith("igf:") || code.startsWith("igfm:") || code.startsWith("js:") || code.startsWith("wd:") || code.startsWith("fr:") || code.startsWith("ld:")) {
+    return "参赛 / 原版存档画面";
   }
+  if (code.startsWith("yt:")) return "演示影像帧";
   return null;
 }
 

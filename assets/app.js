@@ -1,4 +1,4 @@
-import { coverUrl, fallbackCoverUrl, iconUrl, monogramText } from "./cdn.js?v=20261130-6";
+import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261201-2";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -1252,31 +1252,110 @@ async function fetchWorkDetail(workId, shardId) {
   return SHARD_CACHE.get(shardId)?.[workId] ?? null;
 }
 
-function renderCoverHtml(covCode, title, mode = "card") {
-  const url = coverUrl(covCode, mode);
-  const fb = fallbackCoverUrl(covCode) || "";
-  const mono = esc(monogramText(title));
-  const isPortrait = covCode && (covCode.startsWith("ig:") || covCode.startsWith("vn:") || covCode.startsWith("ns:"));
-  if (!url) {
-    return `<div class="card-cover"><span class="monogram">${mono}</span></div>`;
+function buildArchivalPlateInner(covCode, title, metaObj = null) {
+  let cls = "archival-plate";
+  let kicker = "历史档案记录";
+  let metaLine = "";
+  if (covCode === "nsfw") {
+    cls += " is-nsfw";
+    kicker = "18+ 封面已折叠";
+  } else if (metaObj) {
+    const genres = metaObj.genres || [];
+    const acqKind = metaObj.acq?.[0] || metaObj.state || "";
+    if (genres.includes("交互小说") || metaObj.acq?.[1]?.includes("IFDB")) {
+      cls += " is-if";
+      kicker = "交互小说 · 文本原作";
+    } else if (acqKind === "inst" || acqKind === "installation") {
+      cls += " is-lost";
+      kicker = "线下实体装置";
+    } else if (acqKind === "unrel" || acqKind === "unreleased") {
+      cls += " is-lost";
+      kicker = "参赛原型档案";
+    } else if (acqKind === "disc" || acqKind === "discontinued" || acqKind === "lost_media" || acqKind === "abandon") {
+      cls += " is-lost";
+      kicker = "暂无存世封绘";
+    }
+    const yr = metaObj.year || metaObj.yr || "";
+    const dev = metaObj.dev || metaObj.devs?.[0] || "";
+    metaLine = [yr, dev].filter(Boolean).join(" · ");
   }
-  return `<div class="card-cover${isPortrait && mode === "card" ? " is-portrait" : ""}">
-    <img src="${esc(url)}" data-fb="${esc(fb)}" data-mono="${mono}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+  return `<div class="${cls}">
+    <span class="archival-plate-kicker">${esc(kicker)}</span>
+    <div class="archival-plate-title">${esc(title || "")}</div>
+    ${metaLine ? `<div class="archival-plate-meta">${esc(metaLine)}</div>` : ""}
   </div>`;
 }
+
+function renderCoverHtml(covCode, title, mode = "card", metaObj = null, backupCovCode = null) {
+  const effCode = (covCode && covCode !== "nsfw") ? covCode : (backupCovCode && backupCovCode !== "nsfw" ? backupCovCode : covCode);
+  const url = coverUrl(effCode, mode);
+  const fb = fallbackCoverUrl(effCode, mode, backupCovCode);
+  const mono = esc(monogramText(title));
+  const isPortrait = isPortraitHint(effCode);
+  if (!url) {
+    return `<div class="card-cover">${buildArchivalPlateInner(covCode, title, metaObj)}</div>`;
+  }
+  return `<div class="card-cover${isPortrait && mode === "card" ? " is-portrait" : ""}">
+    <img src="${esc(url)}" data-fb="${esc(fb)}" data-mono="${mono}" data-title="${esc(title || "")}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+  </div>`;
+}
+
+function renderHeroCoverBoxHtml(covCode, title, metaObj = null, backupCovCode = null) {
+  const effCode = (covCode && covCode !== "nsfw") ? covCode : (backupCovCode && backupCovCode !== "nsfw" ? backupCovCode : covCode);
+  const url = coverUrl(effCode, "hero");
+  const fb = fallbackCoverUrl(effCode, "hero", backupCovCode);
+  const mono = esc(monogramText(title));
+  const roleTag = coverMediaRole(effCode);
+  const isLandscape = Boolean(effCode && !isPortraitHint(effCode));
+  if (!url) {
+    return `<div class="detail-cover-box is-landscape">${buildArchivalPlateInner(covCode, title, metaObj)}</div>`;
+  }
+  return `<div class="detail-cover-box${isLandscape ? " is-landscape" : ""}">
+    <img src="${esc(url)}" data-fb="${esc(fb)}" data-mono="${mono}" data-title="${esc(title || "")}" alt="" referrerpolicy="no-referrer">
+    ${roleTag ? `<span class="cover-role-tag">${esc(roleTag)}</span>` : ""}
+  </div>`;
+}
+
+document.addEventListener("load", e => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement)) return;
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (!w || !h) return;
+  const ratio = w / h;
+  const cardBox = img.closest(".card-cover");
+  if (cardBox) {
+    cardBox.classList.toggle("is-portrait", ratio < 1.28);
+    return;
+  }
+  const heroBox = img.closest(".detail-cover-box");
+  if (heroBox) {
+    heroBox.classList.toggle("is-landscape", ratio > 1.15);
+  }
+}, true);
 
 document.addEventListener("error", e => {
   const img = e.target;
   if (!(img instanceof HTMLImageElement)) return;
-  const fb = img.dataset.fb;
-  if (fb && img.src !== fb) {
-    img.src = fb;
-    img.dataset.fb = "";
-    return;
+  const fbRaw = img.dataset.fb || "";
+  if (fbRaw) {
+    const parts = fbRaw.split("|").filter(Boolean);
+    const nextUrl = parts.shift();
+    img.dataset.fb = parts.join("|");
+    if (nextUrl && nextUrl !== img.src) {
+      img.src = nextUrl;
+      return;
+    }
   }
+  const parent = img.parentElement;
+  const tText = img.dataset.title;
   const mono = img.dataset.mono;
-  if (mono && img.parentElement) {
-    img.parentElement.classList.remove("is-portrait");
+  if (parent && (parent.classList.contains("card-cover") || parent.classList.contains("detail-cover-box")) && tText) {
+    parent.classList.remove("is-portrait");
+    if (parent.classList.contains("detail-cover-box")) parent.classList.add("is-landscape");
+    parent.innerHTML = buildArchivalPlateInner(null, tText, null);
+  } else if (mono && parent) {
+    parent.classList.remove("is-portrait");
     img.replaceWith(Object.assign(document.createElement("span"), { className: "monogram", textContent: mono }));
   } else {
     img.remove();
@@ -1452,7 +1531,7 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
 
   return `<article class="game-card">
     <a href="#work?id=${encodeURIComponent(w.id)}" class="card-cover-link">
-      ${renderCoverHtml(w.cov, w.title, "card")}
+      ${renderCoverHtml(w.cov, w.title, "card", w)}
       ${(topLeft || topRight) ? `<div class="cover-badges"><span>${topLeft}</span><span>${topRight}</span></div>` : ""}
     </a>
     <div class="card-body">
@@ -1547,7 +1626,7 @@ function renderReleaseCard(rel) {
 
   return `<article class="game-card">
     <a href="${esc(href)}" class="card-cover-link">
-      ${renderCoverHtml(rel.cov, rel.name, "card")}
+      ${renderCoverHtml(rel.cov, rel.name, "card", p, p?.cov)}
       <div class="cover-badges"><span>${topLeft}</span><span>${topRight}</span></div>
     </a>
     <div class="card-body">
@@ -2682,9 +2761,12 @@ function renderPoolsView(params) {
   const alnumCompare = s => normSearch(s).replace(/[^\p{L}\p{N}]+/gu, "");
   const pg = paginateList(matches, params.get("page"), 50);
   const rowsHtml = pg.slice.map(it => {
-    const [pIdx, yr, trk, rk, title, creator, wid, note, url, outCode] = it;
+    const [pIdx, yr, trk, rk, title, creator, wid, note, url, outCode, pCov] = it;
     const ps = POOLS.series[pIdx];
     const w = wid ? WORK_BY_ID.get(wid) : null;
+    const effPoolCov = w?.cov || pCov || null;
+    const poolThumb = coverUrl(effPoolCov, "card");
+    const poolFb = fallbackCoverUrl(effPoolCov, "card");
     const ownPill = w ? ballotOwnedPillHtml(w) : "";
     const stLink = w ? workAcquisitionHtml(w, false, true) : "";
     const oc = outCode ?? (wid ? 1 : 0);
@@ -2702,6 +2784,12 @@ function renderPoolsView(params) {
         unlinkedStoreHtml = `<a class="badge badge-itch" href="${esc(url)}" target="_blank" rel="noopener noreferrer">itch.io ↗</a>`;
       } else if (lowU.includes("digipen.edu")) {
         unlinkedStoreHtml = `<a class="badge badge-web-free" href="${esc(url)}" target="_blank" rel="noopener noreferrer">DigiPen 免费版 ↗</a>`;
+      } else if (lowU.includes("js13kgames.com")) {
+        unlinkedStoreHtml = `<a class="badge badge-web-free" href="${esc(url)}" target="_blank" rel="noopener noreferrer">13KB 网页即玩 ↗</a>`;
+      } else if (lowU.includes("silversecond.com")) {
+        unlinkedStoreHtml = `<a class="badge badge-web-free" href="${esc(url)}" target="_blank" rel="noopener noreferrer">ウディコン免费页 ↗</a>`;
+      } else if (lowU.includes("ldjam.com") || lowU.includes("ldj.am")) {
+        unlinkedStoreHtml = `<a class="badge badge-web-free" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Ludum Dare 页 ↗</a>`;
       }
     }
     const showDiffTitle = Boolean(wid && w?.title && alnumCompare(w.title) !== alnumCompare(title));
@@ -2712,9 +2800,14 @@ function renderPoolsView(params) {
         ${trk ? `<div style="font-size:0.75rem;color:#64748b">${esc(trk)}</div>` : ""}
       </td>
       <td>
-        ${wid ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w?.title || title)}</strong></a>` : `<strong>${esc(title)}</strong>`}
-        ${showDiffTitle ? `<small style="color:#64748b;margin-left:4px">(参评名: ${esc(title)})</small>` : ""}
-        ${creator ? `<div style="font-size:0.76rem;color:#64748b">${esc(creator)}</div>` : ""}
+        <div class="ver-row-cell">
+          ${poolThumb ? `<img class="pool-row-thumb" src="${esc(poolThumb)}" data-fb="${esc(poolFb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
+          <div>
+            ${wid ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w?.title || title)}</strong></a>` : `<strong>${esc(title)}</strong>`}
+            ${showDiffTitle ? `<small style="color:#64748b;margin-left:4px">(参评名: ${esc(title)})</small>` : ""}
+            ${creator ? `<div style="font-size:0.76rem;color:#64748b">${esc(creator)}</div>` : ""}
+          </div>
+        </div>
       </td>
       <td>
         ${rankOrOutBadge}
@@ -3141,11 +3234,19 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
       : o.prod_kind === "dlc"
         ? "DLC 形态售卖"
         : (OFFER_KIND_LABELS[o.kind] || "游戏本体");
+    const oCovCode = (o.cov && o.cov !== "nsfw") ? o.cov : detail.cov;
+    const oThumb = coverUrl(oCovCode, "card");
+    const oFb = fallbackCoverUrl(oCovCode, "card", detail.cov);
     return `<tr${isCur ? ' class="ver-current-row"' : ""}>
       <td>
-        <a href="#release?id=${encodeURIComponent(rid)}"><strong>${esc(o.name)}</strong></a>
-        ${o.year ? `<small style="color:#64748b;margin-left:5px">(${o.year})</small>` : ""}
-        ${regMatrix}
+        <div class="ver-row-cell">
+          ${oThumb ? `<img class="ver-row-thumb" src="${esc(oThumb)}" data-fb="${esc(oFb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
+          <div>
+            <a href="#release?id=${encodeURIComponent(rid)}"><strong>${esc(o.name)}</strong></a>
+            ${o.year ? `<small style="color:#64748b;margin-left:5px">(${o.year})</small>` : ""}
+            ${regMatrix}
+          </div>
+        </div>
       </td>
       <td>${esc(o.edition || "标准版")}</td>
       <td>${esc(CATALOG.stores[o.store] || o.store)}</td>
@@ -3161,14 +3262,22 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
   }).join("");
 
   const edRows = extraEditions.map(ed => {
-    const [eid, ename, ekind, edate, edPlats] = ed;
+    const [eid, ename, ekind, edate, edPlats, edCov] = ed;
     const isCur = Boolean(currentRid && eid === currentRid);
     const yrTxt = edate ? edate.slice(0, 4) : "";
     const platsArr = edPlats?.length ? edPlats : (detail.plats ?? []);
+    const eCovCode = edCov || detail.cov;
+    const eThumb = coverUrl(eCovCode, "card");
+    const eFb = fallbackCoverUrl(eCovCode, "card", detail.cov);
     return `<tr${isCur ? ' class="ver-current-row"' : ""}>
       <td>
-        <a href="#release?id=${encodeURIComponent(eid)}"><strong>${esc(ename)}</strong></a>
-        ${edate ? `<small style="color:#64748b;margin-left:5px">(${esc(edate)})</small>` : ""}
+        <div class="ver-row-cell">
+          ${eThumb ? `<img class="ver-row-thumb" src="${esc(eThumb)}" data-fb="${esc(eFb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
+          <div>
+            <a href="#release?id=${encodeURIComponent(eid)}"><strong>${esc(ename)}</strong></a>
+            ${edate ? `<small style="color:#64748b;margin-left:5px">(${esc(edate)})</small>` : ""}
+          </div>
+        </div>
       </td>
       <td>${esc(EDITION_KIND_LABELS[ekind] || ekind)}</td>
       <td>原生主机 / 历史版本</td>
@@ -3486,9 +3595,7 @@ async function renderWorkDetail(workId) {
   container.innerHTML = `
     <div class="detail-back-bar"><a href="${esc(lastListHash)}">← 返回上一列表</a></div>
     <div class="detail-hero">
-      <div class="detail-cover-box">
-        ${heroCov ? `<img src="${esc(heroCov)}" data-mono="${mono}" alt="" referrerpolicy="no-referrer">` : `<span class="monogram">${mono}</span>`}
-      </div>
+      ${renderHeroCoverBoxHtml(detail.cov || summary.cov, detail.t, { ...detail, year: summary.year, acq: summary.acq })}
       <div class="detail-main-info">
         <h1>${esc(detail.t)}</h1>
         ${uniqNames.length ? `<p class="detail-subtitles">${esc(uniqNames.join(" / "))}</p>` : ""}
@@ -3654,9 +3761,7 @@ async function renderReleaseDetail(rawReleaseId) {
         <a href="#releases">浏览全部发行版本</a>
       </div>
       <div class="detail-hero">
-        <div class="detail-cover-box">
-          ${heroCov ? `<img src="${esc(heroCov)}" data-mono="${mono}" alt="" referrerpolicy="no-referrer">` : `<span class="monogram">${mono}</span>`}
-        </div>
+        ${renderHeroCoverBoxHtml(edTuple?.[5] || matchOffer?.cov || detail.cov || wSum.cov, edName, detail, detail.cov || wSum.cov)}
         <div class="detail-main-info">
           <div style="margin-bottom:6px"><span class="badge badge-ver">历史 / 平台发行版本档案</span></div>
           <h1>${esc(edName)}</h1>
@@ -3842,9 +3947,7 @@ async function renderReleaseDetail(rawReleaseId) {
       ${primaryWork ? `<span style="margin:0 8px;color:#cbd5e1">|</span><a href="#work?id=${encodeURIComponent(primaryWork.id)}">前往《${esc(primaryWork.title)}》作品主档案 →</a>` : ""}
     </div>
     <div class="detail-hero">
-      <div class="detail-cover-box">
-        ${heroCov ? `<img src="${esc(heroCov)}" data-mono="${mono}" alt="" referrerpolicy="no-referrer">` : `<span class="monogram">${mono}</span>`}
-      </div>
+      ${renderHeroCoverBoxHtml(rel.cov, rel.name, primaryDetail || primaryWork, primaryDetail?.cov || primaryWork?.cov)}
       <div class="detail-main-info">
         <div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           <span class="badge ${kindCls}">${esc(kindLbl)}</span>

@@ -329,6 +329,7 @@ class SteamKeepAliveClient:
         if with_meta:
             req_flags["include_platforms"] = True
             req_flags["include_reviews"] = True
+            req_flags["include_assets"] = True
         payload = {
             "ids": [{"appid": int(a)} for a in appids],
             "context": {
