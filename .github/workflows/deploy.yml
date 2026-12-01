@@ -169,15 +169,19 @@ jobs:
                       sys.exit(f"Privacy guard blocked {f} (rule={name})")
           print("Privacy check passed across all static, script, workflow & live files.")
           '
-          rm -rf scripts .github
+          rm -rf _site
+          mkdir -p _site
+          cp index.html _site/
+          cp -R assets data _site/
+          touch _site/.nojekyll
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
-          path: '.'
+          path: '_site'
 
       - name: Deploy to GitHub Pages
         id: deployment
