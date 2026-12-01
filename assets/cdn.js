@@ -151,11 +151,11 @@ export function isPortraitHint(code) {
 
 export function coverMediaRole(code) {
   if (!code || code === "nsfw") return null;
-  if (code.startsWith("igs:") || code.startsWith("vs:") || code.startsWith("th:")) return "实机 / 标题画面";
+  if (code.startsWith("igs:") || code.startsWith("vs:") || code.startsWith("th:")) return "游戏截图";
   if (code.startsWith("igf:") || code.startsWith("igfm:") || code.startsWith("js:") || code.startsWith("wd:") || code.startsWith("fr:") || code.startsWith("ld:")) {
-    return "参赛 / 原版存档画面";
+    return "参赛作品图片";
   }
-  if (code.startsWith("yt:")) return "演示影像帧";
+  if (code.startsWith("yt:")) return "演示视频截图";
   return null;
 }
 

@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f172a">
-  <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、全球 41 个官方定价档实时价格与锁区对照及跨平台个人收藏。">
+  <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261201-8">
-  <script type="module" src="./assets/app.js?v=20261201-9"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261202-2">
+  <script type="module" src="./assets/app.js?v=20261202-2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -27,55 +27,55 @@
       </div>
       <div class="topbar-right">
         <div class="region-picker" id="region-picker">
-          <button type="button" id="btn-region-trigger" class="region-trigger" aria-haspopup="dialog" aria-expanded="false" title="切换全局价格与在售判定区域（覆盖全部 41 个 Steam 官方定价档：37 种货币 + 4 个美元区域组）">
+          <button type="button" id="btn-region-trigger" class="region-trigger" aria-haspopup="dialog" aria-expanded="false" title="切换商店地区与货币">
             <span class="region-trigger-dot" aria-hidden="true"></span>
-            <span id="region-trigger-label">国区 ¥ · 41区</span>
+            <span id="region-trigger-label">中国大陆 ¥</span>
             <span class="region-trigger-caret" aria-hidden="true">▾</span>
           </button>
-          <div id="region-popover" class="region-popover" role="dialog" aria-label="选择全局定价区域" hidden>
+          <div id="region-popover" class="region-popover" role="dialog" aria-label="选择商店地区" hidden>
             <div class="region-pop-sec">
-              <div class="region-pop-title">常用定价区 · 一键全局适配</div>
+              <div class="region-pop-title">常用地区</div>
               <div id="region-quick-grid" class="region-quick-grid"></div>
             </div>
             <div class="region-pop-sec region-pop-all">
               <div class="region-pop-head">
-                <span class="region-pop-title" id="region-pop-all-title">全部 41 个官方定价区</span>
-                <input id="region-filter-q" type="search" placeholder="搜地区或货币…" autocomplete="off">
+                <span class="region-pop-title" id="region-pop-all-title">所有地区</span>
+                <input id="region-filter-q" type="search" placeholder="搜索地区或货币…" autocomplete="off">
               </div>
               <div id="region-all-list" class="region-all-list"></div>
             </div>
           </div>
         </div>
-        <button type="button" id="btn-live-sync" class="btn-live-sync" title="实时同步刚购买的游戏并刷新当前区域实况价格">⚡ 实时同步</button>
+        <button type="button" id="btn-live-sync" class="btn-live-sync" title="同步最新购买或入库的游戏">↻ 同步收藏</button>
         <div class="topbar-stats" id="topbar-stats"></div>
       </div>
     </div>
   </header>
 
   <main class="container main-stage" id="app-root">
-    <!-- 1. 作品 (Works) & 版本与商品 (Releases) 双对象统一检索引擎 -->
+    <!-- 1. 作品与发行版本浏览 -->
     <section id="view-catalog" class="view-section">
       <div class="query-shell">
         <div class="control-bar">
-          <input id="cat-q" type="search" placeholder="搜索作品中文名、原名、制作团队或版本商品名称…" autocomplete="off">
+          <input id="cat-q" type="search" placeholder="搜索游戏名称、开发团队或发行版本…" autocomplete="off">
           <button type="button" id="btn-toggle-facets" class="btn-facets" aria-expanded="false">
             <span>筛选条件</span>
             <span id="facet-badge-count" class="facet-count" hidden>0</span>
           </button>
           <div class="control-bar-right">
-            <span id="cat-count" class="result-count">正在载入…</span>
+            <span id="cat-count" class="result-count">正在加载…</span>
             <select id="cat-sort" aria-label="排序方式">
-              <option value="prestige">默认排序 (奖项与口碑优先)</option>
-              <option value="consensus">跨机构同项长处共识优先</option>
-              <option value="disc_desc">当前区折扣：从大到小</option>
-              <option value="price_asc">当前区价格：从低到高</option>
-              <option value="price_desc">当前区价格：从高到低</option>
+              <option value="prestige">默认排序（奖项与评价优先）</option>
+              <option value="consensus">同类奖项记录较多优先</option>
+              <option value="disc_desc">折扣力度：从大到小</option>
+              <option value="price_asc">当前地区价格：从低到高</option>
+              <option value="price_desc">当前地区价格：从高到低</option>
               <option value="rating">评分与好评率优先</option>
-              <option value="acq_desc">入库日期：从新到旧</option>
-              <option value="acq_asc">入库日期：从旧到新</option>
+              <option value="acq_desc">收藏时间：从新到旧</option>
+              <option value="acq_asc">收藏时间：从旧到新</option>
               <option value="newest">发行年份：从新到旧</option>
               <option value="oldest">发行年份：从旧到新</option>
-              <option value="title">名称 A–Z</option>
+              <option value="title">按名称排序</option>
             </select>
             <div class="layout-switch" role="group" aria-label="展示布局">
               <button type="button" data-layout="grid" class="active">卡片</button>
@@ -84,13 +84,13 @@
           </div>
         </div>
 
-        <!-- 已生效的筛选条件摘要胶囊条 -->
+        <!-- 已选筛选条件 -->
         <div id="active-chips-bar" class="active-chips-bar" hidden></div>
 
-        <!-- 双层对象正交筛选面板 -->
+        <!-- 筛选面板 -->
         <div id="facet-drawer" class="facet-drawer" hidden>
           <div class="facet-columns">
-            <!-- 左栏：作品概念层属性 -->
+            <!-- 左栏：作品筛选 -->
             <div class="facet-card">
               <div class="facet-card-head">
                 <strong>作品</strong>
@@ -100,181 +100,181 @@
                 <span class="facet-label">奖项记录</span>
                 <div class="facet-pills" data-facet="award">
                   <button type="button" data-val="" class="fpill active">不限</button>
-                  <button type="button" data-val="any_award" class="fpill">有奖</button>
-                  <button type="button" data-val="winner" class="fpill">获奖</button>
-                  <button type="button" data-val="finalist" class="fpill">提名入围</button>
+                  <button type="button" data-val="any_award" class="fpill">有奖项记录</button>
+                  <button type="button" data-val="winner" class="fpill">获奖或入选</button>
+                  <button type="button" data-val="finalist" class="fpill">提名或入围</button>
                   <button type="button" data-val="mention" class="fpill">荣誉提及</button>
                   <button type="button" data-val="prerelease" class="fpill">发售前获选</button>
-                  <button type="button" data-val="none" class="fpill">无奖</button>
+                  <button type="button" data-val="none" class="fpill">无奖项记录</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">指定奖项</span>
+                <span class="facet-label">奖项类别</span>
                 <div class="facet-inline-selects">
-                  <select id="f-award-series" aria-label="指定奖项系列"><option value="">全部奖项系列</option></select>
-                  <select id="f-domain" aria-label="长处共识与奖项方向">
-                    <option value="">全部长处方向</option>
-                    <optgroup label="跨机构同项长处共识 (≥2 家认可)">
-                      <option value="cons:any">任意同项长处获 ≥2 家认可</option>
-                      <option value="cons:design_innovation">设计与创新获 ≥2 家认可</option>
-                      <option value="cons:narrative_character">叙事与剧本获 ≥2 家认可</option>
-                      <option value="cons:visual_art">美术与画面获 ≥2 家认可</option>
-                      <option value="cons:audio_performance">音乐与音效获 ≥2 家认可</option>
-                      <option value="cons:goty_grand">综合大奖获 ≥2 家认可</option>
+                  <select id="f-award-series" aria-label="奖项系列"><option value="">全部奖项系列</option></select>
+                  <select id="f-domain" aria-label="奖项方向与参展名单">
+                    <option value="">全部奖项方向</option>
+                    <optgroup label="同一类别获多个奖项认可">
+                      <option value="cons:any">任意类别获至少 2 个奖项认可</option>
+                      <option value="cons:design_innovation">游戏设计获至少 2 个奖项认可</option>
+                      <option value="cons:narrative_character">叙事与角色获至少 2 个奖项认可</option>
+                      <option value="cons:visual_art">美术与动画获至少 2 个奖项认可</option>
+                      <option value="cons:audio_performance">音乐与音效获至少 2 个奖项认可</option>
+                      <option value="cons:goty_grand">综合大奖获至少 2 个奖项认可</option>
                     </optgroup>
-                    <optgroup label="按单项长处筛选 (≥1 家认可)">
+                    <optgroup label="按奖项大类筛选">
                       <option value="dom:design_innovation">游戏设计与玩法创新</option>
-                      <option value="dom:narrative_character">剧情、剧本与角色</option>
+                      <option value="dom:narrative_character">叙事、剧本与角色</option>
                       <option value="dom:visual_art">美术、画面与动画</option>
-                      <option value="dom:audio_performance">音乐、音效与演出</option>
-                      <option value="dom:tech_engineering">技术与系统表现</option>
-                      <option value="dom:indie_impact">独立新秀与无障碍关怀</option>
+                      <option value="dom:audio_performance">音乐、音效与表演</option>
+                      <option value="dom:tech_engineering">技术与工程表现</option>
+                      <option value="dom:indie_impact">独立游戏、首作与社会议题</option>
                       <option value="dom:goty_grand">年度最佳与综合大奖</option>
                     </optgroup>
-                    <optgroup label="细分专项与类型荣誉 (跨奖直达)">
-                      <option value="tag:puzzle_craft">谜题设计与顿悟瞬间</option>
-                      <option value="tag:control_feel">操控精度与手感</option>
-                      <option value="tag:system_altctrl">系统机制与另类交互</option>
-                      <option value="tag:interactive_music">互动配乐与音效设计</option>
-                      <option value="tag:horror">恐怖与惊悚荣誉</option>
-                      <option value="tag:vr_xr">VR 与空间沉浸荣誉</option>
-                      <option value="tag:tabletop_strategy">数字桌游与策略荣誉</option>
-                      <option value="tag:adventure_if">互动小说与冒险荣誉</option>
-                      <option value="tag:rpg_craft">RPG 与独立角色扮演荣誉</option>
-                      <option value="tag:accessibility">无障碍与视障友好</option>
-                      <option value="tag:localization">优秀翻译与本地化</option>
-                      <option value="tag:underrated_youth">遗珠发掘与少儿评审</option>
+                    <optgroup label="按细分方向与题材筛选">
+                      <option value="tag:puzzle_craft">谜题设计</option>
+                      <option value="tag:control_feel">操控与手感</option>
+                      <option value="tag:system_altctrl">系统机制与特殊控制器</option>
+                      <option value="tag:interactive_music">互动配乐与音效</option>
+                      <option value="tag:horror">恐怖与惊悚游戏</option>
+                      <option value="tag:vr_xr">VR 与扩展现实</option>
+                      <option value="tag:tabletop_strategy">数字桌游与策略游戏</option>
+                      <option value="tag:adventure_if">互动小说与冒险游戏</option>
+                      <option value="tag:rpg_craft">角色扮演游戏</option>
+                      <option value="tag:accessibility">无障碍设计</option>
+                      <option value="tag:localization">翻译与本地化</option>
+                      <option value="tag:underrated_youth">被低估作品与少儿评选</option>
                     </optgroup>
-                    <optgroup label="参评本底、官方选片与口碑脉络">
-                      <option value="pool:igf_snubbed">IGF 正式报名但未入围</option>
-                      <option value="pool:igf_multi">IGF 跨届多次报名 (≥2 届)</option>
-                      <option value="pool:igf_entered">IGF 曾报名参评 (含入围与未入围)</option>
-                      <option value="pool:not_igf">未报名参评 IGF</option>
-                      <option value="pool:curated_zero_award">零正式奖项 · 获选片/代表作/同行背书</option>
-                      <option value="pool:showcase_any">入选任一官方独立选片展映 (9 大选片库)</option>
-                      <option value="pool:day_of_devs_megabooth">Day of the Devs / Indie MEGABOOTH 选片</option>
-                      <option value="pool:ludonarracon_wholesome">LudoNarraCon 叙事节 / Wholesome 选片</option>
-                      <option value="pool:cerebral_warp">脑洞解谜节 / Warp Door 先锋选片</option>
-                      <option value="pool:thinky_essential">Thinky 编辑部解谜门类代表作 (32 部)</option>
-                      <option value="pool:ifdb_alltime">intfiction.org 互动小说历史总票选 Top 50</option>
-                      <option value="pool:designer_lineage">同行点名灵感、机制解析与社区再创作</option>
+                    <optgroup label="参赛、参展与推荐">
+                      <option value="pool:igf_snubbed">曾报名 IGF 但未入围</option>
+                      <option value="pool:igf_multi">参加过至少两届 IGF</option>
+                      <option value="pool:igf_entered">有 IGF 报名记录</option>
+                      <option value="pool:not_igf">无 IGF 报名记录</option>
+                      <option value="pool:curated_zero_award">无正式奖项但入选展会或推荐</option>
+                      <option value="pool:showcase_any">入选独立游戏展或线上展映</option>
+                      <option value="pool:day_of_devs_megabooth">Day of the Devs 或 Indie MEGABOOTH</option>
+                      <option value="pool:ludonarracon_wholesome">LudoNarraCon 或 Wholesome Direct</option>
+                      <option value="pool:cerebral_warp">Cerebral 解谜节或 Warp Door 推荐</option>
+                      <option value="pool:thinky_essential">Thinky 编辑部入门推荐解谜作</option>
+                      <option value="pool:ifdb_alltime">intfiction.org 互动小说票选 Top 50</option>
+                      <option value="pool:designer_lineage">开发者设计灵感与玩家自制战役</option>
                     </optgroup>
                   </select>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">口碑精选</span>
+                <span class="facet-label">评价筛选</span>
                 <div class="facet-pills" id="f-qual-pills">
                   <button type="button" data-qual="thinky" class="fpill">Thinky 解谜</button>
                   <button type="button" data-qual="steam_overwhelming" class="fpill">Steam 好评如潮</button>
-                  <button type="button" data-qual="mc_90" class="fpill">MC ≥ 90</button>
-                  <button type="button" data-qual="mc_85" class="fpill">MC ≥ 85</button>
-                  <button type="button" data-qual="oc_90" class="fpill">OC ≥ 90</button>
-                  <button type="button" data-qual="oc_85" class="fpill">OC ≥ 85</button>
+                  <button type="button" data-qual="mc_90" class="fpill">Metacritic ≥ 90</button>
+                  <button type="button" data-qual="mc_85" class="fpill">Metacritic ≥ 85</button>
+                  <button type="button" data-qual="oc_90" class="fpill">OpenCritic ≥ 90</button>
+                  <button type="button" data-qual="oc_85" class="fpill">OpenCritic ≥ 85</button>
                   <button type="button" data-qual="vndb_85" class="fpill">VNDB ≥ 8.5</button>
                   <button type="button" data-qual="vndb_80" class="fpill">VNDB ≥ 8.0</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">类型年代</span>
+                <span class="facet-label">类型与年份</span>
                 <div class="facet-inline-selects">
                   <select id="f-genre" aria-label="游戏类型"><option value="">全部游戏类型</option></select>
                   <select id="f-year" aria-label="发行年份"><option value="">全部发行年份</option></select>
-                  <button type="button" id="f-include-vn" class="fpill">含未上架视觉小说</button>
+                  <button type="button" id="f-include-vn" class="fpill">显示更多视觉小说</button>
                 </div>
               </div>
             </div>
 
-            <!-- 右栏：版本与数字商品层属性 -->
+            <!-- 右栏：版本与商品筛选 -->
             <div class="facet-card">
               <div class="facet-card-head">
                 <strong>版本与商品</strong>
               </div>
 
               <div class="facet-row" id="f-rkind-row" hidden>
-                <span class="facet-label">商品类型</span>
+                <span class="facet-label">内容类型</span>
                 <div class="facet-pills" id="f-rkind-pills">
                   <button type="button" data-rkind="" class="fpill active">不限</button>
                   <button type="button" data-rkind="game" class="fpill">游戏本体</button>
-                  <button type="button" data-rkind="dlc_substantive" class="fpill">实质性 DLC</button>
-                  <button type="button" data-rkind="soundtrack" class="fpill">原声音轨</button>
-                  <button type="button" data-rkind="bundle" class="fpill">捆绑包 / 合集</button>
-                  <button type="button" data-rkind="dlc_minor" class="fpill">外观与杂项 DLC</button>
+                  <button type="button" data-rkind="dlc_substantive" class="fpill">玩法扩展与剧情 DLC</button>
+                  <button type="button" data-rkind="soundtrack" class="fpill">游戏原声带</button>
+                  <button type="button" data-rkind="bundle" class="fpill">合集与捆绑包</button>
+                  <button type="button" data-rkind="dlc_minor" class="fpill">外观与附加道具</button>
                   <button type="button" data-rkind="demo" class="fpill">试玩版</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">分发渠道</span>
+                <span class="facet-label">商店与渠道</span>
                 <div class="facet-pills" data-facet="store">
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="steam" class="fpill">Steam</button>
                   <button type="button" data-val="gog" class="fpill">GOG</button>
                   <button type="button" data-val="itch" class="fpill">itch.io</button>
                   <button type="button" data-val="epic" class="fpill">Epic</button>
-                  <button type="button" data-val="web_free" class="fpill">网页 / 免费版</button>
+                  <button type="button" data-val="web_free" class="fpill">网页版或免费下载</button>
                   <button type="button" data-val="nintendo_eshop" class="fpill">Switch</button>
                   <button type="button" data-val="playstation_store" class="fpill">PlayStation</button>
                   <button type="button" data-val="xbox_store" class="fpill">Xbox</button>
                   <button type="button" data-val="mobile" class="fpill">iOS / Android</button>
-                  <button type="button" data-val="vn_store" class="fpill">DLsite / 官店</button>
-                  <button type="button" data-val="no_steam" class="fpill">未上 Steam</button>
-                  <button type="button" data-val="steam_lineage" class="fpill" title="原作本身未登陆 Steam，但官方重制版或商业续作已登陆 Steam">重制/续作已上架</button>
-                  <button type="button" data-val="retro_archival" class="fpill" title="经典主机独占、历史停售归档、已停服或现场装置">经典主机 / 历史归档</button>
+                  <button type="button" data-val="vn_store" class="fpill">DLsite 等商店</button>
+                  <button type="button" data-val="no_steam" class="fpill">无 Steam 版</button>
+                  <button type="button" data-val="steam_lineage" class="fpill" title="原作未在 Steam 发行，但重制版或续作已在 Steam 上架">重制或续作在 Steam</button>
+                  <button type="button" data-val="retro_archival" class="fpill" title="老主机版、已停服游戏、现场装置或暂无现售数字版">老主机与历史作品</button>
                 </div>
               </div>
 
               <div class="facet-row" id="f-prod-row">
-                <span class="facet-label">发行形态</span>
+                <span class="facet-label">发售方式</span>
                 <div class="facet-pills" data-facet="prod">
                   <button type="button" data-val="" class="fpill active">不限</button>
-                  <button type="button" data-val="game" class="fpill">独立本体</button>
-                  <button type="button" data-val="dlc" class="fpill">扩展 / DLC</button>
-                  <button type="button" data-val="comp" class="fpill">合集收录</button>
+                  <button type="button" data-val="game" class="fpill">单独发售</button>
+                  <button type="button" data-val="dlc" class="fpill">作为 DLC 发售</button>
+                  <button type="button" data-val="comp" class="fpill">收录于合集</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label" id="f-reg-avail-label" title="跟随顶栏所选定价区动态判定；全球所有区均无可购价格才归为已下架">在售状态</span>
+                <span class="facet-label" id="f-reg-avail-label" title="按顶栏所选商店地区判定；所有地区均无在售价格才归为已下架">在售状态</span>
                 <div class="facet-pills" data-facet="avail">
                   <button type="button" data-val="" class="fpill active">不限</button>
-                  <button type="button" data-val="live" class="fpill" id="fpill-reg-live">本区在售</button>
-                  <button type="button" data-val="locked" class="fpill" id="fpill-reg-locked" title="全球其他区域有售，但顶栏当前所选区域未定价/不可购买">本区锁区</button>
-                  <button type="button" data-val="any_live" class="fpill">全球任一区在售</button>
-                  <button type="button" data-val="only_here" class="fpill" id="fpill-reg-only">仅本区在售</button>
+                  <button type="button" data-val="live" class="fpill" id="fpill-reg-live">当前地区在售</button>
+                  <button type="button" data-val="locked" class="fpill" id="fpill-reg-locked" title="其他地区有售，但顶栏当前所选地区暂不提供购买">当前地区不可购买</button>
+                  <button type="button" data-val="any_live" class="fpill">任一地区在售</button>
+                  <button type="button" data-val="only_here" class="fpill" id="fpill-reg-only">仅当前地区在售</button>
                   <button type="button" data-val="upcoming" class="fpill">即将发售</button>
-                  <button type="button" data-val="delisted" class="fpill" title="全球全部定价区均已停止售卖或下架">全球已下架</button>
+                  <button type="button" data-val="delisted" class="fpill" title="所有地区均已停售下架">已下架</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label" id="f-reg-deal-label">价格折扣</span>
+                <span class="facet-label" id="f-reg-deal-label">价格与折扣</span>
                 <div class="facet-pills" data-facet="deal">
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="sale" class="fpill">打折中</button>
-                  <button type="button" data-val="sale_50" class="fpill">≥50% OFF</button>
-                  <button type="button" data-val="sale_75" class="fpill">≥75% OFF</button>
+                  <button type="button" data-val="sale_50" class="fpill">五折及以下</button>
+                  <button type="button" data-val="sale_75" class="fpill">二五折及以下</button>
                   <button type="button" data-val="free" class="fpill">免费</button>
                   <button type="button" data-val="priced" class="fpill">付费</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">个人持有</span>
+                <span class="facet-label">收藏状态</span>
                 <div class="facet-pills" data-facet="own">
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="owned" class="fpill">已拥有</button>
                   <button type="button" data-val="unowned" class="fpill">未拥有</button>
-                  <button type="button" data-val="share_any" class="fpill">★ 可共享</button>
-                  <button type="button" data-val="borrowed" class="fpill">家庭借入</button>
+                  <button type="button" data-val="share_any" class="fpill">★ 支持共享或无 DRM</button>
+                  <button type="button" data-val="borrowed" class="fpill">家庭共享借入</button>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">运行系统</span>
+                <span class="facet-label">支持平台</span>
                 <div class="facet-inline-selects">
                   <select id="f-system" aria-label="支持系统或掌机"><option value="">全部系统与掌机</option></select>
                 </div>
@@ -292,9 +292,9 @@
     <section id="view-awards" class="view-section" hidden>
       <div class="subview-bar">
         <div class="seg-tabs" role="tablist" aria-label="奖项查看方式">
-          <button type="button" class="seg-tab active" data-award-mode="overview">按奖项系列浏览</button>
-          <button type="button" class="seg-tab" data-award-mode="explorer">跨奖项检索与单届名单</button>
-          <button type="button" class="seg-tab" data-award-mode="pools">参评本底与选片库</button>
+          <button type="button" class="seg-tab active" data-award-mode="overview">按奖项浏览</button>
+          <button type="button" class="seg-tab" data-award-mode="explorer">搜索历届名单</button>
+          <button type="button" class="seg-tab" data-award-mode="pools">参赛、参展与推荐</button>
         </div>
         <div id="awards-inline-stats" class="inline-stats"></div>
       </div>
@@ -304,7 +304,7 @@
       <div id="awards-explorer" hidden>
         <form id="award-form" class="filter-panel" role="search">
           <div class="control-bar">
-            <input id="aw-q" name="q" type="search" placeholder="搜索获奖或提名作品、具体奖项名、参赛原型名、配音演员或作者…" autocomplete="off">
+            <input id="aw-q" name="q" type="search" placeholder="搜索获奖或提名作品、奖项名称、演员或创作者…" autocomplete="off">
             <div class="control-bar-right">
               <span id="aw-count" class="result-count"></span>
               <button type="reset" id="aw-reset" class="btn-ghost" hidden>重置</button>
@@ -317,63 +317,63 @@
             <label><span>奖项系列</span>
               <select name="series" id="aw-series"><option value="">全部奖项系列</option></select>
             </label>
-            <label><span>颁奖届次</span>
+            <label><span>年份或届次</span>
               <select name="edition" id="aw-edition"><option value="">全部届次</option></select>
             </label>
-            <label><span>类别方向</span>
-              <select name="domain" id="aw-domain"><option value="">全部类别方向</option></select>
+            <label><span>奖项类别</span>
+              <select name="domain" id="aw-domain"><option value="">全部类别</option></select>
             </label>
             <label><span>具体奖项</span>
               <select name="category" id="aw-category"><option value="">全部具体奖项</option></select>
             </label>
-            <label><span>获奖级别</span>
+            <label><span>评选结果</span>
               <select name="result" id="aw-result">
-                <option value="">全部级别 (获奖·提名·荣誉提及)</option>
-                <option value="win_only">仅看获奖 / 榜首 / 入选</option>
-                <option value="top3">前三名 / 金银铜赏</option>
-                <option value="finalist">提名 / 入围</option>
-                <option value="mention">荣誉提及 / 评审推荐</option>
+                <option value="">全部结果</option>
+                <option value="win_only">获奖或入选</option>
+                <option value="top3">获奖、入选或前三名</option>
+                <option value="finalist">提名或入围</option>
+                <option value="mention">荣誉提及或评审推荐</option>
               </select>
             </label>
-            <label><span>渠道与在售状态</span>
+            <label><span>商店与在售状态</span>
               <select name="store" id="aw-store">
-                <option value="">全部渠道与状态</option>
-                <optgroup label="在售与折扣 (跟随顶栏所选区域)">
-                  <option value="steam_sale">本区打折中</option>
-                  <option value="steam_sale_50">本区 ≥50% OFF</option>
-                  <option value="steam_cn">本区在售</option>
-                  <option value="steam_cn_locked">本区锁区 (其他区在售)</option>
-                  <option value="steam_live">全球任一区在售</option>
+                <option value="">全部商店与状态</option>
+                <optgroup label="在售与折扣（跟随所选地区）">
+                  <option value="steam_sale">当前地区打折中</option>
+                  <option value="steam_sale_50">当前地区五折及以下</option>
+                  <option value="steam_cn">当前地区在售</option>
+                  <option value="steam_cn_locked">当前地区不可购买（其他地区有售）</option>
+                  <option value="steam_live">任一地区在售</option>
                   <option value="steam_upcoming">即将发售</option>
-                  <option value="steam_delisted">全球已下架</option>
-                  <option value="steam_dlc_type">扩展 / DLC 形态</option>
-                  <option value="steam_comp">合集收录作品</option>
+                  <option value="steam_delisted">已下架</option>
+                  <option value="steam_dlc_type">作为 DLC 发售</option>
+                  <option value="steam_comp">收录于合集</option>
                 </optgroup>
-                <optgroup label="分发商店与保存状态">
+                <optgroup label="其他商店与发行形式">
                   <option value="steam_any">Steam</option>
                   <option value="gog">GOG</option>
                   <option value="itch">itch.io</option>
                   <option value="epic">Epic</option>
-                  <option value="web_free">网页即玩 / 免费直装</option>
+                  <option value="web_free">网页版或免费下载</option>
                   <option value="nintendo_eshop">Nintendo Switch</option>
                   <option value="playstation_store">PlayStation</option>
                   <option value="xbox_store">Xbox</option>
                   <option value="mobile">iOS / Android</option>
-                  <option value="vn_store">DLsite / DMM / 官店</option>
-                  <option value="no_steam">未上 Steam</option>
-                  <option value="steam_lineage">原作未上 · 重制/续作已上架</option>
-                  <option value="retro_archival">经典主机 / 历史归档</option>
+                  <option value="vn_store">DLsite / DMM 等商店</option>
+                  <option value="no_steam">无 Steam 版</option>
+                  <option value="steam_lineage">重制版或续作已在 Steam 上架</option>
+                  <option value="retro_archival">老主机与历史作品</option>
                 </optgroup>
               </select>
             </label>
-            <label><span>个人持有状态</span>
+            <label><span>收藏状态</span>
               <select name="own_state" id="aw-own-state">
-                <option value="">不限是否拥有</option>
+                <option value="">不限</option>
                 <option value="owned">已拥有</option>
                 <option value="unowned">未拥有</option>
-                <option value="shareable">★ 可共享或出借</option>
+                <option value="shareable">★ 支持共享或无 DRM</option>
                 <option value="owned_mac">已拥有 macOS 版本</option>
-                <option value="unowned_mac">未拥有 · 支持 macOS</option>
+                <option value="unowned_mac">未拥有（支持 macOS）</option>
               </select>
             </label>
           </div>
@@ -388,51 +388,51 @@
       <div id="awards-pools" hidden>
         <form id="pool-form" class="filter-panel" role="search">
           <div class="control-bar">
-            <input id="pl-q" name="q" type="search" placeholder="搜索参评原型名、商业发行名、开发者、院校或选片备注…" autocomplete="off">
+            <input id="pl-q" name="q" type="search" placeholder="搜索作品名称、参赛原名、开发者或学校…" autocomplete="off">
             <div class="control-bar-right">
               <span id="pl-count" class="result-count"></span>
               <button type="reset" id="pl-reset" class="btn-ghost" hidden>重置</button>
             </div>
           </div>
           <div class="select-grid select-grid-5">
-            <label><span>本底与选片来源</span>
-              <select name="pool" id="pl-pool"><option value="">全部本底与选片库</option></select>
+            <label><span>名单来源</span>
+              <select name="pool" id="pl-pool"><option value="">全部来源</option></select>
             </label>
-            <label><span>参评/票选年份</span>
+            <label><span>年份</span>
               <select name="year" id="pl-year"><option value="">全部年份</option></select>
             </label>
-            <label><span>结果与关联状态</span>
+            <label><span>收录与获奖情况</span>
               <select name="outcome" id="pl-outcome">
-                <option value="">全部条目</option>
-                <option value="snubbed_linked">已上架/入库 · 未获该奖入围</option>
-                <option value="placed">已获正式奖项认可</option>
-                <option value="linked_any">已对齐游戏目录作品</option>
-                <option value="prototype_only">历史原型 / 未上架独立条目</option>
+                <option value="">全部记录</option>
+                <option value="snubbed_linked">有作品页 · 未获该奖入围</option>
+                <option value="placed">已有正式奖项记录</option>
+                <option value="linked_any">已有作品页</option>
+                <option value="prototype_only">仅保留参赛记录（无作品页）</option>
               </select>
             </label>
-            <label><span>渠道与在售状态</span>
+            <label><span>商店与在售状态</span>
               <select name="store" id="pl-store">
-                <option value="">全部渠道与状态</option>
-                <option value="steam_sale">本区打折中</option>
-                <option value="steam_cn">本区在售</option>
-                <option value="steam_cn_locked">本区锁区 (其他区在售)</option>
-                <option value="steam_live">全球任一区在售</option>
+                <option value="">全部商店与状态</option>
+                <option value="steam_sale">当前地区打折中</option>
+                <option value="steam_cn">当前地区在售</option>
+                <option value="steam_cn_locked">当前地区不可购买（其他地区有售）</option>
+                <option value="steam_live">任一地区在售</option>
                 <option value="steam_upcoming">即将发售</option>
-                <option value="steam_delisted">全球已下架</option>
+                <option value="steam_delisted">已下架</option>
                 <option value="gog">GOG</option>
                 <option value="itch">itch.io</option>
-                <option value="web_free">网页即玩 / 社区免费直装</option>
+                <option value="web_free">网页版或免费下载</option>
                 <option value="mobile">iOS / Android</option>
-                <option value="no_steam">未上 Steam</option>
-                <option value="steam_lineage">重制版或续作已上架</option>
+                <option value="no_steam">无 Steam 版</option>
+                <option value="steam_lineage">重制版或续作在 Steam</option>
               </select>
             </label>
-            <label><span>个人持有状态</span>
+            <label><span>收藏状态</span>
               <select name="own_state" id="pl-own-state">
-                <option value="">不限是否拥有</option>
+                <option value="">不限</option>
                 <option value="owned">已拥有</option>
                 <option value="unowned">未拥有</option>
-                <option value="shareable">★ 可家庭共享 / 可出借</option>
+                <option value="shareable">★ 支持共享或无 DRM</option>
               </select>
             </label>
           </div>
@@ -452,17 +452,17 @@
         <div class="control-bar">
           <div class="seg-tabs" role="tablist" aria-label="收藏查看方式">
             <button type="button" class="seg-tab active" data-coll-mode="works">按作品查看</button>
-            <button type="button" class="seg-tab" data-coll-mode="offers">按入库版本条目查看 (含 DLC / 音轨)</button>
+            <button type="button" class="seg-tab" data-coll-mode="offers">按版本与附加内容查看</button>
           </div>
-          <input id="coll-q" name="q" type="search" placeholder="搜索个人收藏中的作品、具体版本、DLC 或原声音轨…" autocomplete="off">
+          <input id="coll-q" name="q" type="search" placeholder="搜索收藏中的游戏、版本、DLC 或原声带…" autocomplete="off">
           <div class="control-bar-right">
             <span id="coll-count" class="result-count"></span>
             <select id="coll-sort" aria-label="个人收藏排序">
-              <option value="acq_desc">入库日期：从新到旧</option>
-              <option value="acq_asc">入库日期：从旧到新</option>
-              <option value="prestige">奖项与口碑优先</option>
-              <option value="newest">首发年份：从新到旧</option>
-              <option value="title">名称 A–Z</option>
+              <option value="acq_desc">收藏时间：从新到旧</option>
+              <option value="acq_asc">收藏时间：从旧到新</option>
+              <option value="prestige">奖项与评价优先</option>
+              <option value="newest">发行年份：从新到旧</option>
+              <option value="title">按名称排序</option>
             </select>
             <button type="reset" id="coll-reset" class="btn-ghost" hidden>重置</button>
           </div>
@@ -470,35 +470,35 @@
 
         <div class="select-grid select-grid-6">
           <label><span>所属平台</span>
-            <select name="store" id="coll-store"><option value="">全部七个平台</option></select>
+            <select name="store" id="coll-store"><option value="">全部平台</option></select>
           </label>
           <label><span>内容类型</span>
             <select name="kind" id="coll-kind">
-              <option value="">全部已入库内容</option>
+              <option value="">全部内容</option>
               <option value="game">游戏本体</option>
-              <option value="dlc_substantive">实质性 DLC</option>
-              <option value="soundtrack">原声音轨</option>
-              <option value="dlc_minor">非实质性 DLC</option>
+              <option value="dlc_substantive">玩法扩展与剧情 DLC</option>
+              <option value="soundtrack">游戏原声带</option>
+              <option value="dlc_minor">外观与附加道具</option>
               <option value="demo">试玩版</option>
             </select>
           </label>
-          <label><span>共享与出借</span>
+          <label><span>共享与无 DRM</span>
             <select name="share" id="coll-share">
-              <option value="">不限共享方式</option>
-              <option value="any">★ 可家庭共享或出借</option>
+              <option value="">不限</option>
+              <option value="any">★ 支持共享或无 DRM</option>
             </select>
           </label>
-          <label><span>该版本支持系统</span>
-            <select name="system" id="coll-system"><option value="">全部系统或掌机</option></select>
+          <label><span>支持系统</span>
+            <select name="system" id="coll-system"><option value="">全部系统与掌机</option></select>
           </label>
-          <label><span>入库时间</span>
-            <select name="acq_year" id="coll-acq-year"><option value="">全部入库记录</option></select>
+          <label><span>收藏时间</span>
+            <select name="acq_year" id="coll-acq-year"><option value="">全部记录</option></select>
           </label>
-          <label><span>所属作品奖项</span>
+          <label><span>作品奖项</span>
             <select name="honor" id="coll-honor">
               <option value="">不限</option>
-              <option value="any_award">有奖作品</option>
-              <option value="winner">获奖作品</option>
+              <option value="any_award">有奖项记录</option>
+              <option value="winner">获奖或入选作品</option>
             </select>
           </label>
         </div>
@@ -508,12 +508,12 @@
       <div id="coll-pagination" class="pagination"></div>
     </section>
 
-    <!-- 4. 作品详情页 (展示作品信息 + 多区对照版本商品表 + 紧密关联作品荣誉 + 三级关联 DLC/音轨) -->
+    <!-- 4. 作品详情页 -->
     <section id="view-work" class="view-section" hidden>
       <div id="work-detail-container"></div>
     </section>
 
-    <!-- 5. 发行版本详情页 (与作品页对偶：展示单款商店商品/历史版本的平台、价格、收录作品、兄弟版本与奖项) -->
+    <!-- 5. 发行版本详情页 -->
     <section id="view-release" class="view-section" hidden>
       <div id="release-detail-container"></div>
     </section>
