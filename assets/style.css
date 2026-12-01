@@ -1289,8 +1289,71 @@ a:hover { text-decoration: underline; }
 .footer-inner { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .footer-inner p { margin: 0; }
 
+.btn-live-sync {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.77rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.btn-live-sync:hover { background: #dbeafe; border-color: #93c5fd; }
+.btn-live-sync:disabled { opacity: 0.65; cursor: wait; }
+.btn-live-sync.is-synced { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+
+.live-ccu-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.live-ccu-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  display: inline-block;
+}
+
+.steam-universe-section {
+  margin-top: 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+.steam-universe-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.steam-universe-head h3 {
+  margin: 0;
+  font-size: 0.96rem;
+  color: var(--ink);
+}
+.steam-universe-head small {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+}
+
 @media (max-width: 760px) {
   .topbar-stats { display: none; }
+  .btn-live-sync { padding: 4px 8px; font-size: 0.73rem; }
   .seg-tab { padding: 5px 8px; font-size: 0.79rem; }
   .edition-banner { flex-direction: column; align-items: flex-start; }
   .facet-columns { grid-template-columns: 1fr; }

@@ -1,4 +1,4 @@
-import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261201-2";
+import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261201-3";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -247,10 +247,23 @@ let VN_LOADED = false;
 let ALL_WORKS = [];
 let MAINSTREAM_WORKS = [];
 let WORK_BY_ID = new Map();
+let WORK_BY_STEAM_AID = new Map();
 let RELEASE_BY_ID = new Map();
 let SERIES_SHORT_MAP = new Map();
 const SHARD_CACHE = new Map();
 const STEAM_URL_AID_RE = /store\.steampowered\.com\/app\/(\d+)/;
+
+const EDGE_API = "https://game-archive-live.dtq-game-archive.workers.dev";
+const LIVE_OWNED_MAP = new Map();       // aid -> { acqAt, shareable }
+const LIVE_APPLIED_OWNED = new Set();   // aids dynamically added to in-memory works/stats
+const EDGE_DELTA_APPS = new Map();      // aid -> formatted delta item from D1/live
+const LIVE_CCU_BY_AID = new Map();      // aid -> current concurrent players
+const LIVE_HDR_BY_AID = new Map();      // aid -> SHA1 header subpath
+const STEAM_BUCKET_CACHE = new Map();   // hexBucket -> Promise<Array>
+let STEAM_LONGTAIL_IDX = null;          // lazy-loaded 209k searchable Steam index
+let STEAM_LONGTAIL_PROMISE = null;
+const FRESH_ITEM_TS = new Map();        // aid -> unix ms last live-checked
+let EDGE_SYNC_STAMP = "";
 
 function makeReleaseId(store, extId) {
   const s = String(extId ?? "");
@@ -276,6 +289,420 @@ async function loadJson(path) {
 function extractSteamAid(url) {
   const m = url ? STEAM_URL_AID_RE.exec(url) : null;
   return m ? Number(m[1]) : null;
+}
+
+/* ==================== CLOUD EDGE REAL-TIME & 285K STEAM SHARD ENGINE ==================== */
+
+function ensureLiveContainer() {
+  if (!LIVE || typeof LIVE !== "object") {
+    LIVE = { v: 3, updated_at: "", stats: {}, steam: {}, works: {} };
+  }
+  if ((LIVE.v ?? 1) < 3) LIVE.v = 3;
+  if (!LIVE.steam) LIVE.steam = {};
+}
+
+function mergeEdgeItemIntoLive(aidNum, rec) {
+  const aid = Number(aidNum);
+  if (!aid || !rec) return false;
+  ensureLiveContainer();
+  const key = String(aid);
+  const prev = Array.isArray(LIVE.steam[key]) && LIVE.steam[key].length >= 8 ? LIVE.steam[key] : null;
+  const rok = rec.rok ?? 15;
+  const srcMask = rec.m8 ?? rec.v3?.[0] ?? 85;
+  const prevMask = prev ? (prev[0] ?? 0) : 0;
+
+  let nextMask = 0;
+  const regPrices = [0, 0, 0, 0];
+  const regBits = [
+    ["cn", 1, 0, 4],
+    ["hk", 2, 2, 5],
+    ["jp", 4, 4, 6],
+    ["us", 8, 6, 7],
+  ];
+  for (let i = 0; i < 4; i++) {
+    const [rk, okBit, shift, pIdx] = regBits[i];
+    if (rok & okBit) {
+      const st2 = (srcMask >> shift) & 3;
+      nextMask |= (st2 << shift);
+      let np = rec.p?.[rk] ?? rec.v3?.[pIdx] ?? 0;
+      // Preserve historical low flag if price matches or beats prior low
+      const prevP = prev?.[pIdx];
+      if (Array.isArray(np) && Array.isArray(prevP) && prevP[4] && np[0] <= prevP[0] && np.length === 4) {
+        np = [...np, 1];
+      }
+      regPrices[i] = np ?? 0;
+    } else {
+      nextMask |= (((prevMask >> shift) & 3) << shift);
+      regPrices[i] = prev ? prev[pIdx] : 0;
+    }
+  }
+
+  const spct = rec.rv?.[0] ?? rec.v3?.[1] ?? prev?.[1] ?? 0;
+  const scnt = rec.rv?.[1] ?? rec.v3?.[2] ?? prev?.[2] ?? 0;
+  const deckV3 = rec.dk ?? rec.v3?.[3] ?? prev?.[3] ?? 0;
+
+  LIVE.steam[key] = [nextMask, spct, scnt, deckV3, regPrices[0], regPrices[1], regPrices[2], regPrices[3]];
+  if (rec.ccu != null) LIVE_CCU_BY_AID.set(aid, Number(rec.ccu));
+  if (rec.hd) LIVE_HDR_BY_AID.set(aid, rec.hd);
+  if (rec.nm || rec.zh) EDGE_DELTA_APPS.set(aid, { ...EDGE_DELTA_APPS.get(aid), ...rec, a: aid });
+
+  const w = WORK_BY_STEAM_AID.get(aid);
+  if (w) applyLiveToWork(w);
+  const rel = RELEASE_BY_ID.get(`steam:app:${aid}`);
+  if (rel) {
+    if (spct > 0) { rel.spct = spct; rel.scnt = scnt; }
+    if (deckV3 === 2) rel.deck = "verified";
+    else if (!rel.deck && deckV3 === 1) rel.deck = "playable";
+    if (rec.hd && (!rel.cov || rel.cov === `st:${aid}`)) rel.cov = `st:${aid}/${rec.hd}`;
+  }
+  return true;
+}
+
+function hydrateShardedSteamTuple(row) {
+  // [0:aid, 1:name, 2:name_zh, 3:kindCode(0=game,1=dlc,2=music,3=other), 4:stCode(1/4/2/3), 5:yr, 6:parentAid, 7:platMask, 8:isFree, 9:hdrSub]
+  const aid = Number(row[0]);
+  const name = row[1] || `Steam App ${aid}`;
+  const zh = row[2] || "";
+  const kindCode = row[3] ?? 0;
+  const stCode = row[4] ?? 1;
+  const yr = row[5] || null;
+  const parentAid = row[6] || 0;
+  const pm = row[7] ?? 0;
+  const hdrSub = LIVE_HDR_BY_AID.get(aid) || row[9] || "";
+
+  const kind = kindCode === 1 ? "dlc_substantive" : kindCode === 2 ? "soundtrack" : kindCode === 3 ? "demo" : "game";
+  const prodFlags = kindCode === 1 ? 1 : kindCode === 2 ? 2 : 0;
+  const systems = [];
+  if (pm & 1) systems.push("Windows");
+  if (pm & 2) systems.push("macOS");
+  if (pm & 4) systems.push("Linux");
+  if (!systems.length && kind === "game") systems.push("Windows");
+
+  const parentWork = parentAid > 0 ? (WORK_BY_STEAM_AID.get(parentAid) || null) : (WORK_BY_STEAM_AID.get(aid) || null);
+  const liveOwn = LIVE_OWNED_MAP.get(aid);
+  const inf = getSteamRegionInfo(aid, "cn", stCode);
+  const dispTitle = zh || name;
+  const secName = zh && zh !== name ? name : null;
+
+  return {
+    id: `steam:app:${aid}`,
+    store: "steam",
+    extId: String(aid),
+    kind,
+    prodFlags,
+    name: dispTitle,
+    secName,
+    year: yr ?? parentWork?.year ?? null,
+    saleCode: stCode,
+    ownSt: liveOwn ? "owned" : null,
+    shareMode: liveOwn ? (liveOwn.shareable ? "steam_family" : "none") : "none",
+    acqAt: liveOwn?.acqAt || null,
+    acqOrd: null,
+    acqPrec: liveOwn?.acqAt ? "day" : "unknown",
+    systems,
+    workIds: parentWork ? [parentWork.id] : [],
+    primaryWork: parentWork,
+    allWorks: parentWork ? [parentWork] : [],
+    deck: inf?.deck || null,
+    spct: inf?.spct ?? null,
+    scnt: inf?.scnt ?? null,
+    cov: hdrSub ? `st:${aid}/${hdrSub}` : `st:${aid}`,
+    url: `https://store.steampowered.com/app/${aid}/`,
+    isShardedSteam: true,
+    search: normSearch([dispTitle, secName, String(aid), parentWork?.title].filter(Boolean).join(" ")),
+  };
+}
+
+function buildReleaseFromEdgeObj(aidNum, rec) {
+  const aid = Number(aidNum);
+  if (!rec || (!rec.nm && !rec.zh)) return null;
+  const hdr = rec.hd || LIVE_HDR_BY_AID.get(aid) || "";
+  return hydrateShardedSteamTuple([
+    aid,
+    rec.nm || rec.zh || `Steam App ${aid}`,
+    rec.zh || "",
+    rec.t ?? 0,
+    rec.st ?? 1,
+    rec.yr || 0,
+    0,
+    rec.pm ?? 1,
+    rec.f ?? 0,
+    hdr,
+  ]);
+}
+
+async function lookupSteamShardRelease(aidNum) {
+  const aid = Number(aidNum);
+  if (!Number.isInteger(aid) || aid <= 0) return null;
+  const existing = RELEASE_BY_ID.get(`steam:app:${aid}`);
+  if (existing) return existing;
+  if (EDGE_DELTA_APPS.has(aid)) {
+    const dRel = buildReleaseFromEdgeObj(aid, EDGE_DELTA_APPS.get(aid));
+    if (dRel) return dRel;
+  }
+  const hex = (aid & 0xff).toString(16).padStart(2, "0");
+  if (!STEAM_BUCKET_CACHE.has(hex)) {
+    STEAM_BUCKET_CACHE.set(
+      hex,
+      loadJson(`./data/steam/b${hex}.json`).catch(() => [])
+    );
+  }
+  const bucket = await STEAM_BUCKET_CACHE.get(hex);
+  const found = bucket.find(r => r[0] === aid);
+  return found ? hydrateShardedSteamTuple(found) : null;
+}
+
+async function ensureSteamLongtailIndex() {
+  if (STEAM_LONGTAIL_IDX) return STEAM_LONGTAIL_IDX;
+  if (!STEAM_LONGTAIL_PROMISE) {
+    STEAM_LONGTAIL_PROMISE = loadJson("./data/steam/delisted.json")
+      .then(d => {
+        STEAM_LONGTAIL_IDX = (d?.items || []).map(r => ({
+          r,
+          s: normSearch(`${r[1]} ${r[2] || ""} ${r[0]}`),
+        }));
+        return STEAM_LONGTAIL_IDX;
+      })
+      .catch(() => {
+        STEAM_LONGTAIL_IDX = [];
+        return STEAM_LONGTAIL_IDX;
+      });
+  }
+  return STEAM_LONGTAIL_PROMISE;
+}
+
+async function fetchEdgeLiveItems(appids, includePlayers = false, forceNoCache = false) {
+  const now = Date.now();
+  const clean = [...new Set(appids.map(Number).filter(x => Number.isInteger(x) && x > 0))].filter(aid => {
+    if (forceNoCache || includePlayers) return true;
+    const prevTs = FRESH_ITEM_TS.get(aid) || 0;
+    return now - prevTs > 45000;
+  }).slice(0, 80);
+  if (!clean.length) return {};
+
+  try {
+    const qs = new URLSearchParams({ ids: clean.join(",") });
+    if (includePlayers) qs.set("players", "1");
+    if (forceNoCache) qs.set("nocache", "1");
+    const resp = await fetch(`${EDGE_API}/v1/items?${qs.toString()}`, {
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!resp.ok) return {};
+    const data = await resp.json();
+    const items = data?.items || {};
+    for (const [k, rec] of Object.entries(items)) {
+      const aid = Number(k);
+      FRESH_ITEM_TS.set(aid, now);
+      mergeEdgeItemIntoLive(aid, rec);
+    }
+    return items;
+  } catch {
+    return {};
+  }
+}
+
+async function searchFullSteamUniverse(rawQuery) {
+  const q = String(rawQuery || "").trim();
+  if (!q) return [];
+  const tokens = normSearch(q).split(/\s+/).filter(Boolean);
+  const outByAid = new Map();
+
+  if (/^\d{1,10}$/.test(q)) {
+    const aid = Number(q);
+    const [shRel, liveItems] = await Promise.all([
+      lookupSteamShardRelease(aid),
+      fetchEdgeLiveItems([aid], false, false),
+    ]);
+    const rel = shRel || buildReleaseFromEdgeObj(aid, liveItems?.[aid]);
+    if (rel && !RELEASE_BY_ID.has(rel.id) && !WORK_BY_STEAM_AID.has(aid)) {
+      outByAid.set(aid, rel);
+    }
+    return [...outByAid.values()];
+  }
+
+  const liveSearchPromise = fetch(`${EDGE_API}/v1/search?${new URLSearchParams({ q }).toString()}`, {
+    signal: AbortSignal.timeout(3200),
+  })
+    .then(r => (r.ok ? r.json() : null))
+    .then(j => j?.items || [])
+    .catch(() => []);
+
+  const [idxList, liveMatches] = await Promise.all([
+    ensureSteamLongtailIndex(),
+    liveSearchPromise,
+  ]);
+
+  for (const it of liveMatches) {
+    const aid = Number(it.appid || it.a);
+    if (!aid) continue;
+    mergeEdgeItemIntoLive(aid, it);
+    if (!RELEASE_BY_ID.has(`steam:app:${aid}`)) {
+      const rel = buildReleaseFromEdgeObj(aid, it);
+      if (rel) outByAid.set(aid, rel);
+    }
+  }
+
+  for (const entry of idxList) {
+    if (outByAid.size >= 80) break;
+    if (tokens.every(t => entry.s.includes(t))) {
+      const aid = entry.r[0];
+      if (!outByAid.has(aid) && !RELEASE_BY_ID.has(`steam:app:${aid}`)) {
+        const hdr = LIVE_HDR_BY_AID.get(aid) || "";
+        outByAid.set(aid, hydrateShardedSteamTuple([aid, entry.r[1], entry.r[2], entry.r[3], entry.r[4], entry.r[5], 0, 1, 0, hdr]));
+      }
+    }
+  }
+  return [...outByAid.values()];
+}
+
+function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = []) {
+  let changed = false;
+  const revSet = new Set((ownedRevoked || []).map(Number));
+
+  for (const revAid of revSet) {
+    if (LIVE_OWNED_MAP.has(revAid)) {
+      LIVE_OWNED_MAP.delete(revAid);
+      changed = true;
+    }
+    if (LIVE_APPLIED_OWNED.has(revAid)) {
+      LIVE_APPLIED_OWNED.delete(revAid);
+      const w = WORK_BY_STEAM_AID.get(revAid);
+      if (w) {
+        w.vers = w.vers.filter(v => !(v[0] === "steam" && v[7] === String(revAid) && v._edgeAdded));
+        w.ownVers = w.vers.filter(v => v[8] === "owned");
+        for (const s of w.stAll) { if (Number(s[0]) === revAid) s[6] = 0; }
+        if (!w.ownVers.length && CATALOG?.stats) CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
+      }
+      const rel = RELEASE_BY_ID.get(`steam:app:${revAid}`);
+      if (rel && rel._edgeOwned) {
+        rel.ownSt = null;
+        rel.shareMode = "none";
+        rel._edgeOwned = false;
+      }
+      changed = true;
+    }
+  }
+
+  for (const [rawAid, acqAt, shareFlag] of (ownedDelta || [])) {
+    const aid = Number(rawAid);
+    if (!aid || revSet.has(aid)) continue;
+    const shareable = Boolean(shareFlag);
+    LIVE_OWNED_MAP.set(aid, { acqAt, shareable });
+
+    if (!LIVE_APPLIED_OWNED.has(aid)) {
+      const w = WORK_BY_STEAM_AID.get(aid);
+      if (w) {
+        const alreadyOwnsAny = w.ownVers.length > 0;
+        const alreadyOwnsSteam = w.ownVers.some(v => v[0] === "steam");
+        if (!alreadyOwnsSteam) {
+          const newVer = ["steam", ["Windows"], shareable ? "steam_family" : "none", w.deck, acqAt, null, "exact_date", `Steam (AppID ${aid})`, "owned", "game"];
+          newVer._edgeAdded = true;
+          w.vers.unshift(newVer);
+          w.ownVers = w.vers.filter(v => v[8] === "owned");
+          for (const s of w.stAll) { if (Number(s[0]) === aid) s[6] = 1; }
+          if (CATALOG?.stats) {
+            if (!alreadyOwnsAny) CATALOG.stats.owned_works += 1;
+            if (w.noms > 0) {
+              CATALOG.stats.awarded_steam_owned += 1;
+              CATALOG.stats.awarded_steam_unowned = Math.max(0, CATALOG.stats.awarded_steam_unowned - 1);
+            }
+          }
+          LIVE_APPLIED_OWNED.add(aid);
+          changed = true;
+        }
+      }
+      if (RELEASES) {
+        let rel = RELEASE_BY_ID.get(`steam:app:${aid}`);
+        if (rel && rel.ownSt !== "owned") {
+          rel.ownSt = "owned";
+          rel.acqAt = rel.acqAt || acqAt;
+          rel.acqPrec = "day";
+          rel.shareMode = shareable ? "steam_family" : "none";
+          rel._edgeOwned = true;
+          LIVE_APPLIED_OWNED.add(aid);
+          changed = true;
+        } else if (!rel && EDGE_DELTA_APPS.has(aid)) {
+          rel = buildReleaseFromEdgeObj(aid, EDGE_DELTA_APPS.get(aid));
+          if (rel) {
+            rel._edgeOwned = true;
+            RELEASES.unshift(rel);
+            RELEASE_BY_ID.set(rel.id, rel);
+            LIVE_APPLIED_OWNED.add(aid);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+async function initEdgeBootstrap() {
+  try {
+    let cursorTs = 0;
+    let totalOwnedDelta = [];
+    let totalRevoked = [];
+    for (let page = 0; page < 4; page++) {
+      const resp = await fetch(`${EDGE_API}/v1/bootstrap?after_ts=${cursorTs}`, {
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!resp.ok) break;
+      const data = await resp.json();
+      if (page === 0) {
+        totalOwnedDelta = data.owned_delta || [];
+        totalRevoked = data.owned_revoked || [];
+        if (data.synced_at) EDGE_SYNC_STAMP = data.synced_at.slice(0, 16).replace("T", " ");
+      }
+      for (const appRec of (data.apps_delta || [])) {
+        mergeEdgeItemIntoLive(appRec.a, appRec);
+      }
+      if (!data.has_more_apps || !data.next_after_ts || data.next_after_ts <= cursorTs) break;
+      cursorTs = data.next_after_ts;
+    }
+    const ownChanged = applyEdgeOwnershipDelta(totalOwnedDelta, totalRevoked);
+    updateRegionUI();
+    if (ownChanged) {
+      void route(true);
+    }
+  } catch {
+    // Graceful offline / static fallback
+  }
+}
+
+async function triggerManualLiveSync() {
+  const btn = $("#btn-live-sync");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.classList.remove("is-synced");
+  btn.textContent = "同步中…";
+  try {
+    FRESH_ITEM_TS.clear();
+    const resp = await fetch(`${EDGE_API}/v1/sync-owned`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(6500),
+    });
+    let addedCnt = 0;
+    if (resp.ok) {
+      const data = await resp.json();
+      addedCnt = (data.newly_added || []).length;
+      if (data.synced_at) EDGE_SYNC_STAMP = data.synced_at.slice(0, 16).replace("T", " ");
+      applyEdgeOwnershipDelta(data.owned_delta || [], data.owned_revoked || []);
+    }
+    updateRegionUI();
+    await route(true);
+    btn.classList.add("is-synced");
+    btn.textContent = addedCnt > 0 ? `✓ 已同步 (+${addedCnt})` : "✓ 已是最新";
+    setTimeout(() => {
+      btn.classList.remove("is-synced");
+      btn.textContent = "⚡ 实时同步";
+    }, 2800);
+  } catch {
+    btn.textContent = "⚡ 实时同步";
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 /* ==================== 4-REGION LIVE STEAM ENGINE ==================== */
@@ -1220,6 +1647,25 @@ async function ensureReleasesLoaded() {
     for (const rel of RELEASES) {
       if (!RELEASE_BY_ID.has(rel.id)) RELEASE_BY_ID.set(rel.id, rel);
     }
+    if (LIVE_OWNED_MAP.size > 0) {
+      for (const [aid, info] of LIVE_OWNED_MAP.entries()) {
+        let rel = RELEASE_BY_ID.get(`steam:app:${aid}`);
+        if (rel && rel.ownSt !== "owned") {
+          rel.ownSt = "owned";
+          rel.acqAt = rel.acqAt || info.acqAt;
+          rel.acqPrec = "day";
+          rel.shareMode = info.shareable ? "steam_family" : "none";
+          rel._edgeOwned = true;
+        } else if (!rel && EDGE_DELTA_APPS.has(aid)) {
+          rel = buildReleaseFromEdgeObj(aid, EDGE_DELTA_APPS.get(aid));
+          if (rel) {
+            rel._edgeOwned = true;
+            RELEASES.unshift(rel);
+            RELEASE_BY_ID.set(rel.id, rel);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -1869,16 +2315,16 @@ function updateRegionUI() {
     const s = CATALOG.stats;
     const saleMap = LIVE?.stats?.steam_on_sale;
     const saleCnt = typeof saleMap === "object" ? saleMap?.[activeRegion] : saleMap;
-    const liveStamp = LIVE?.updated_at ? LIVE.updated_at.slice(0, 16).replace("T", " ") : "";
+    const liveStamp = EDGE_SYNC_STAMP || (LIVE?.updated_at ? LIVE.updated_at.slice(0, 16).replace("T", " ") : "");
     $("#topbar-stats").innerHTML = `
       <span>收藏 <strong>${fmtNum(s.owned_works)}</strong></span>
       <span>Steam有奖 <strong>${fmtNum(s.awarded_steam_owned)}/${fmtNum(s.awarded_steam_works)}</strong></span>
       ${saleCnt != null
-        ? `<a class="topbar-sale-link" href="#works?award=any_award&store=steam&deal=sale&own=unowned&sort=disc_desc" title="点击查看${esc(regMeta.name)}打折中的未拥有有奖作品（动态指标刷新于 ${esc(liveStamp)}）">${esc(regMeta.name)}特卖 <strong>${fmtNum(saleCnt)}</strong></a>`
+        ? `<a class="topbar-sale-link" href="#works?award=any_award&store=steam&deal=sale&own=unowned&sort=disc_desc" title="点击查看${esc(regMeta.name)}打折中的未拥有有奖作品（四区实况同步于 ${esc(liveStamp)}）">${esc(regMeta.name)}特卖 <strong>${fmtNum(saleCnt)}</strong></a>`
         : `<span>奖项 <strong>${fmtNum(s.award_series)}</strong> 系列</span>`}
     `;
     $("#footer-sync-stamp").textContent = liveStamp
-      ? `个人收藏同步: ${CATALOG.updated} · 四区价格与口碑刷新: ${liveStamp}`
+      ? `个人库存与四区实时流已连接 (${liveStamp}) · 全量 Steam 覆盖 285,078+ 商品`
       : `最近同步: ${CATALOG.updated}`;
   }
 }
@@ -2022,7 +2468,7 @@ function pushFacetState() {
   navigate(objMode, facetsToParams(ACTIVE_FACETS, objMode), true);
 }
 
-async function renderUnifiedBrowser(viewName, params) {
+async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const { mode, f } = parseFacetsFromParams(viewName, params);
   objMode = mode;
   ACTIVE_FACETS = f;
@@ -2034,9 +2480,10 @@ async function renderUnifiedBrowser(viewName, params) {
     if (!RELEASES) {
       $("#cat-count").textContent = "正在载入版本与商品目录…";
       await ensureReleasesLoaded();
+      if (seq !== ROUTE_SEQ) return;
     }
     const ownMode = f.own || "";
-    const filteredRel = RELEASES.filter(rel => {
+    const filterReleasePool = (poolList) => poolList.filter(rel => {
       // 1. Disjoint 5-basis content role filter (empty = 不限)
       if (f.rkinds.size > 0 && !f.rkinds.has(rel.kind)) return false;
 
@@ -2089,20 +2536,41 @@ async function renderUnifiedBrowser(viewName, params) {
       return true;
     });
 
-    const sortedRel = sortReleases(filteredRel, f.sort);
-    const pg = paginateList(sortedRel, params.get("page"), currentLayout === "grid" ? 36 : 50);
-    $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 个商品版本`;
-    $("#cat-results").innerHTML = pg.slice.length
-      ? (currentLayout === "grid"
-        ? `<div class="cards-grid">${pg.slice.map(renderReleaseCard).join("")}</div>`
-        : renderReleaseTable(pg.slice))
-      : `<div class="empty-state">没有同时满足当前条件的数字商品或版本。</div>`;
-    renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
-      const next = facetsToParams(f, "releases");
-      next.set("page", String(nextP));
-      navigate("releases", next, false);
-    });
+    const paintReleases = (filteredRel) => {
+      const sortedRel = sortReleases(filteredRel, f.sort);
+      const pg = paginateList(sortedRel, params.get("page"), currentLayout === "grid" ? 36 : 50);
+      $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 个商品版本`;
+      $("#cat-results").innerHTML = pg.slice.length
+        ? (currentLayout === "grid"
+          ? `<div class="cards-grid">${pg.slice.map(renderReleaseCard).join("")}</div>`
+          : renderReleaseTable(pg.slice))
+        : `<div class="empty-state">没有同时满足当前条件的数字商品或版本。</div>`;
+      renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
+        const next = facetsToParams(f, "releases");
+        next.set("page", String(nextP));
+        navigate("releases", next, false);
+      });
+      const visSteamIds = pg.slice.filter(r => r.store === "steam" && r.extId).map(r => Number(r.extId));
+      if (visSteamIds.length) {
+        void fetchEdgeLiveItems(visSteamIds, false, false);
+      }
+    };
+
+    // Instant 0ms synchronous render of core releases
+    paintReleases(filterReleasePool(RELEASES));
     lastListHash = location.hash || "#releases";
+
+    // Progressive expansion across full 285k+ Steam shards & live search
+    if (f.q.trim() && f.store !== "no_steam" && (!f.store || f.store === "steam")) {
+      void (async () => {
+        const extraSteam = await searchFullSteamUniverse(f.q.trim());
+        if (seq !== ROUTE_SEQ || !extraSteam.length) return;
+        const matchedExtra = filterReleasePool(extraSteam);
+        if (matchedExtra.length) {
+          paintReleases([...filterReleasePool(RELEASES), ...matchedExtra]);
+        }
+      })();
+    }
     return;
   }
 
@@ -2110,6 +2578,7 @@ async function renderUnifiedBrowser(viewName, params) {
   if (f.incVn && !VN_LOADED) {
     $("#cat-count").textContent = "正在载入未上架视觉小说作品索引…";
     await ensureVnLoaded();
+    if (seq !== ROUTE_SEQ) return;
   }
 
   const isRelScoped = Boolean(f.store || f.prod || f.avail || f.deal || f.own || f.system);
@@ -2147,6 +2616,44 @@ async function renderUnifiedBrowser(viewName, params) {
     navigate("works", next, false);
   });
   lastListHash = location.hash || "#works";
+  const visWorkSteamIds = pg.slice.map(w => getSteamOff(w)?.[0]).filter(Boolean).map(Number);
+  if (visWorkSteamIds.length) {
+    void fetchEdgeLiveItems(visWorkSteamIds, false, false);
+  }
+
+  const hasStrictWorkOnlyPred = Boolean(f.award || f.series || f.dom || f.quals.size || f.genre || f.store === "no_steam" || (f.system && !["Windows", "macOS", "Linux", "__deck"].includes(f.system)));
+  if (f.q.trim() && !hasStrictWorkOnlyPred && (!f.store || f.store === "steam")) {
+    void (async () => {
+      const rawExtra = await searchFullSteamUniverse(f.q.trim());
+      if (seq !== ROUTE_SEQ) return;
+      const extraSteamRels = rawExtra
+        .filter(rel => {
+          if (f.own === "owned" && rel.ownSt !== "owned") return false;
+          if (f.own === "unowned" && rel.ownSt === "owned") return false;
+          if (f.avail || f.deal) {
+            const inf = getSteamRegionInfo(rel.extId, activeRegion, rel.saleCode);
+            if (!matchesSteamAvailAndDeal(inf, f.avail, f.deal)) return false;
+          }
+          return true;
+        })
+        .slice(0, 18);
+      if (!extraSteamRels.length || seq !== ROUTE_SEQ) return;
+      const extraHtml = `<section class="steam-universe-section">
+        <div class="steam-universe-head">
+          <h3>全量 Steam 实时与历史目录直达 (${extraSteamRels.length} 项)</h3>
+          <small>涵盖尚未建立独立作品主卡的新上架、长尾及历史下架 Steam 商品，点击查看四区实况详情</small>
+        </div>
+        <div class="cards-grid">${extraSteamRels.map(renderReleaseCard).join("")}</div>
+      </section>`;
+      const container = $("#cat-results");
+      if (!pg.slice.length) {
+        container.innerHTML = extraHtml;
+      } else {
+        container.querySelector(".steam-universe-section")?.remove();
+        container.insertAdjacentHTML("beforeend", extraHtml);
+      }
+    })();
+  }
 }
 
 /* ==================== 2. AWARDS VIEW ==================== */
@@ -3361,13 +3868,14 @@ function renderRelatedWorksSection(relWorks, headingTitle = "紧密关联作品�
   </section>`;
 }
 
-async function renderWorkDetail(workId) {
+async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const container = $("#work-detail-container");
   container.innerHTML = `<div class="empty-state">正在读取详情…</div>`;
 
   let summary = WORK_BY_ID.get(workId);
   if (!summary && !VN_LOADED) {
     await ensureVnLoaded();
+    if (seq !== ROUTE_SEQ) return;
     summary = WORK_BY_ID.get(workId);
   }
   if (!summary) {
@@ -3376,15 +3884,19 @@ async function renderWorkDetail(workId) {
   }
 
   const detail = await fetchWorkDetail(workId, summary.shard);
+  if (seq !== ROUTE_SEQ) return;
   if (!detail) {
     container.innerHTML = `<div class="detail-back-bar"><a href="${esc(lastListHash)}">← 返回列表</a></div><div class="empty-state">详情数据暂不可读。</div>`;
     return;
   }
 
   const needsAwards = summary.noms > 0 || Boolean(detail.awards?.length) || Boolean(detail.rel_works?.some(rw => rw.aws?.length));
-  if (needsAwards) {
-    await ensureAwardsLoaded();
-  }
+  const workSteamAids = [...new Set((summary.stAll ?? []).map(s => Number(s[0])).filter(Boolean))];
+  await Promise.all([
+    needsAwards ? ensureAwardsLoaded() : Promise.resolve(),
+    workSteamAids.length ? fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false) : Promise.resolve(),
+  ]);
+  if (seq !== ROUTE_SEQ) return;
 
   const edNameById = new Map();
   for (const ed of (detail.editions ?? [])) {
@@ -3410,11 +3922,15 @@ async function renderWorkDetail(workId) {
   const effScnt = summary.scnt ?? detail.scnt;
   const effThinky = summary.thinky || detail.thinky;
 
+  const primaryWorkAid = workSteamAids[0] || null;
+  const workLiveCcu = primaryWorkAid && LIVE_CCU_BY_AID.has(primaryWorkAid) ? LIVE_CCU_BY_AID.get(primaryWorkAid) : null;
+
   const badges = [
     awardBadgeHtml(summary.wins, summary.noms, summary.awMask),
     effThinky ? `<span class="badge badge-thinky">Thinky 精选解谜</span>` : "",
     shareBadgeFromVers(ownVers, borrowedOnly),
     workAcquisitionHtml(summary, false, true),
+    workLiveCcu != null && workLiveCcu > 0 ? `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>当前在线 ${fmtNum(workLiveCcu)} 人</span>` : "",
     detail.addon_only?.length ? `<span class="badge badge-nom">仅持有${detail.addon_only.map(k => OFFER_KIND_LABELS[k] || k).join("/")} (未拥有本体)</span>` : "",
     deckOwned === "verified" ? `<span class="badge badge-deck">Steam Deck 验证</span>` : deckOwned === "playable" ? `<span class="badge badge-subtle">Steam Deck 可玩</span>` : "",
     effMc ? `<span class="badge badge-subtle">Metacritic ${effMc}</span>` : "",
@@ -3796,7 +4312,33 @@ async function renderReleaseDetail(rawReleaseId) {
   await Promise.all([ensureReleasesLoaded(), ensureAwardsLoaded()]);
   let normId = releaseId;
   if (/^steam:\d+$/.test(normId)) normId = `steam:app:${normId.slice(6)}`;
-  const rel = RELEASE_BY_ID.get(normId);
+  let rel = RELEASE_BY_ID.get(normId) || null;
+  let relSteamAid = null;
+
+  if (normId.startsWith("steam:app:")) {
+    const parsedAid = Number(normId.slice(10));
+    if (Number.isInteger(parsedAid) && parsedAid > 0) {
+      relSteamAid = parsedAid;
+      const [shRel, liveBatch] = await Promise.all([
+        rel ? Promise.resolve(rel) : lookupSteamShardRelease(parsedAid),
+        fetchEdgeLiveItems([parsedAid], true, false),
+      ]);
+      const liveRec = liveBatch?.[parsedAid] || EDGE_DELTA_APPS.get(parsedAid) || null;
+      if (!rel) {
+        rel = shRel || buildReleaseFromEdgeObj(parsedAid, liveRec);
+      }
+      if (rel && liveRec) {
+        if (liveRec.zh && rel.isShardedSteam) {
+          rel.name = liveRec.zh;
+          if (liveRec.nm && liveRec.nm !== liveRec.zh) rel.secName = liveRec.nm;
+        }
+        if (!rel.year && liveRec.yr) rel.year = liveRec.yr;
+        if (liveRec.hd && (!rel.cov || rel.cov === `st:${parsedAid}`)) {
+          rel.cov = `st:${parsedAid}/${liveRec.hd}`;
+        }
+      }
+    }
+  }
 
   if (!rel) {
     container.innerHTML = `<div class="detail-back-bar"><a href="#releases">← 返回发行版本列表</a></div><div class="empty-state">未找到编号为 ${esc(releaseId)} 的发行版本记录。</div>`;
@@ -3959,6 +4501,7 @@ async function renderReleaseDetail(rawReleaseId) {
         <div class="detail-badges">
           ${ownBadge}
           ${stPill}
+          ${relSteamAid && LIVE_CCU_BY_AID.has(relSteamAid) && LIVE_CCU_BY_AID.get(relSteamAid) > 0 ? `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>当前在线 ${fmtNum(LIVE_CCU_BY_AID.get(relSteamAid))} 人</span>` : ""}
           ${rel.deck === "verified" ? `<span class="badge badge-deck">Steam Deck 验证</span>` : rel.deck === "playable" ? `<span class="badge badge-subtle">Steam Deck 可玩</span>` : ""}
           ${rel.spct != null ? `<span class="badge badge-subtle">Steam 好评 ${rel.spct}% (${fmtNum(rel.scnt)})</span>` : ""}
           ${rel.url ? `<a class="badge badge-steam-link" href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">打开官方商店页 ↗</a>` : ""}
@@ -3985,15 +4528,23 @@ async function renderReleaseDetail(rawReleaseId) {
 
 /* ==================== ROUTER & INTERACTIVE WIRING ==================== */
 
+let ROUTE_SEQ = 0;
+
 function navigate(view, params = new URLSearchParams(), replace = false) {
   const qs = params.toString();
   const nextHash = `#${view}${qs ? `?${qs}` : ""}`;
-  if (replace) history.replaceState(null, "", nextHash);
-  else location.hash = nextHash;
-  void route(replace);
+  if (replace) {
+    history.replaceState(null, "", nextHash);
+    void route(true);
+  } else if (location.hash === nextHash) {
+    void route(false);
+  } else {
+    location.hash = nextHash;
+  }
 }
 
 async function route(keepScroll = false) {
+  const seq = ++ROUTE_SEQ;
   const raw = location.hash.slice(1) || "works";
   const [rawViewName, queryStr = ""] = raw.split("?");
   const params = new URLSearchParams(queryStr);
@@ -4025,22 +4576,26 @@ async function route(keepScroll = false) {
   });
 
   if (isBrowserView) {
-    await renderUnifiedBrowser(view, params);
+    await renderUnifiedBrowser(view, params, seq);
   } else if (view === "awards") {
     await ensureAwardsLoaded();
+    if (seq !== ROUTE_SEQ) return;
     if (params.get("mode") === "pools" || params.get("pool")) {
       await ensurePoolsLoaded();
+      if (seq !== ROUTE_SEQ) return;
     }
     renderAwardsView(params);
   } else if (view === "collection") {
     await ensureCollectionLoaded();
+    if (seq !== ROUTE_SEQ) return;
     renderCollectionView(params);
   } else if (view === "work") {
-    await renderWorkDetail(params.get("id") || "");
+    await renderWorkDetail(params.get("id") || "", seq);
   } else if (view === "release") {
     await renderReleaseDetail(params.get("id") || "");
   }
 
+  if (seq !== ROUTE_SEQ) return;
   if (!keepScroll) window.scrollTo({ top: 0, behavior: "instant" });
 }
 
@@ -4054,8 +4609,14 @@ async function boot() {
     LIVE = liveData;
     MAINSTREAM_WORKS = CATALOG.works.map(r => applyLiveToWork(hydrateWork(r, false)));
     ALL_WORKS = MAINSTREAM_WORKS;
-    for (const w of MAINSTREAM_WORKS) WORK_BY_ID.set(w.id, w);
+    for (const w of MAINSTREAM_WORKS) {
+      WORK_BY_ID.set(w.id, w);
+      for (const s of w.stAll) {
+        if (s[0]) WORK_BY_STEAM_AID.set(Number(s[0]), w);
+      }
+    }
     initCatalogFilters();
+    $("#btn-live-sync")?.addEventListener("click", () => void triggerManualLiveSync());
 
     // Region switcher (CN / HK / JP / US)
     $("#region-switch").addEventListener("click", e => {
@@ -4205,6 +4766,7 @@ async function boot() {
 
     window.addEventListener("hashchange", () => void route(false));
     await route(false);
+    void initEdgeBootstrap();
   } catch (err) {
     $("#cat-results").innerHTML = `<div class="empty-state">加载数据库索引失败：${esc(err.message)}</div>`;
   }

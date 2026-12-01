@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "generated_at": "2026-12-01T03:08:34Z",
+  "applist_watermark_ts": 1796094320,
+  "total_steam_apps": 285078,
+  "core_releases_apps": 75867,
+  "sharded_longtail_apps": 209211,
+  "delisted_apps": 7078,
+  "cn_locked_apps": 12546,
+  "delisted_searchable_items": 209091,
+  "max_appid": 3245439260
+}

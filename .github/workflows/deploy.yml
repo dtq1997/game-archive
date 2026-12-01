@@ -72,6 +72,31 @@ jobs:
           fi
           python3 scripts/refresh_live_overlay.py --state-file .cache/live_state.json --out data/live.json $EXTRA_ARGS
 
+      - name: Clean temporary cache before privacy scan & Pages bundle
+        run: rm -rf .cache
+
+      - name: Verify zero private identifiers across all public files BEFORE any push or deploy
+        run: |
+          python3 -c '
+          import os, pathlib, re, sys
+          raw_extra = [x.strip() for x in os.environ.get("EXTRA_PRIVATE_TOKENS", "").split(",") if len(x.strip()) >= 5]
+          pats = [
+              ("steamid64", re.compile(r"\b7656119\d{10}\b")),
+              ("github_oauth", re.compile(r"gh[opsu]_[A-Za-z0-9_]{20,}")),
+              ("local_home_path", re.compile(r"/Users/[A-Za-z0-9._-]+")),
+              ("private_email", re.compile(r"[A-Za-z0-9._%+-]+@gmail\.com")),
+          ] + [(f"secret_token_{i}", re.compile(re.escape(tok))) for i, tok in enumerate(raw_extra)]
+          exts = {".json", ".js", ".css", ".html", ".yml", ".yaml"}
+          for f in pathlib.Path(".").rglob("*"):
+              if not f.is_file() or ".git" in f.parts or f.suffix not in exts:
+                  continue
+              txt = f.read_text(encoding="utf-8", errors="ignore")
+              for name, pat in pats:
+                  if pat.search(txt):
+                      sys.exit(f"Privacy guard blocked {f} (rule={name})")
+          print("Privacy check passed across all static, script, workflow & live files.")
+          '
+
       - name: Persist squashed live state to orphan branch live-data (zero main history bloat)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
@@ -79,9 +104,6 @@ jobs:
           AUTH_HEADER=$(git config --get http.https://github.com/.extraheader || true)
           WORK_TMP=$(mktemp -d)
           cp data/live.json "$WORK_TMP/live.json"
-          if [ -f .cache/live_state.json ]; then
-            cp .cache/live_state.json "$WORK_TMP/live_state.json"
-          fi
           cd "$WORK_TMP"
           git init -b live-data
           git config user.name "github-actions[bot]"
@@ -89,25 +111,9 @@ jobs:
           if [ -n "$AUTH_HEADER" ]; then
             git config http.https://github.com/.extraheader "$AUTH_HEADER"
           fi
-          git add live.json live_state.json 2>/dev/null || git add live.json
+          git add live.json
           git commit -m "Update live dynamic overlay ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
           git push --force "$REMOTE_URL" HEAD:refs/heads/live-data
-
-      - name: Clean temporary cache before Pages bundle
-        run: rm -rf .cache
-
-      - name: Verify no private identifiers in static or live JSON data
-        run: |
-          python3 -c '
-          import pathlib, re, sys
-          bad = [re.compile(p) for p in (r"7656119\d{10}", r"\b130107741\b", r"576ab9d8ac03b034", r"gho_[A-Za-z0-9_]+", r"/Users/[A-Za-z0-9._-]+")]
-          for f in pathlib.Path("data").rglob("*.json"):
-              txt = f.read_text(encoding="utf-8")
-              for pat in bad:
-                  if pat.search(txt):
-                      sys.exit(f"Forbidden identifier in {f}")
-          print("Privacy check passed across all static + live JSON shards.")
-          '
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
