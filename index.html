@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f172a">
-  <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、全球 40 个定价区实时价格与锁区对照及跨平台个人收藏。">
+  <meta name="description" content="游戏作品与商店版本双层数据库：全球综合、独立、展会与专门奖项历届名单、同项长处共识、全球 41 个官方定价档实时价格与锁区对照及跨平台个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261201-7">
-  <script type="module" src="./assets/app.js?v=20261201-7"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261201-8">
+  <script type="module" src="./assets/app.js?v=20261201-9"></script>
 </head>
 <body>
   <header class="topbar">
@@ -27,9 +27,9 @@
       </div>
       <div class="topbar-right">
         <div class="region-picker" id="region-picker">
-          <button type="button" id="btn-region-trigger" class="region-trigger" aria-haspopup="dialog" aria-expanded="false" title="切换全局价格与在售判定区域（支持全球 40 个官方定价区）">
+          <button type="button" id="btn-region-trigger" class="region-trigger" aria-haspopup="dialog" aria-expanded="false" title="切换全局价格与在售判定区域（覆盖全部 41 个 Steam 官方定价档：37 种货币 + 4 个美元区域组）">
             <span class="region-trigger-dot" aria-hidden="true"></span>
-            <span id="region-trigger-label">国区 ¥</span>
+            <span id="region-trigger-label">国区 ¥ · 41区</span>
             <span class="region-trigger-caret" aria-hidden="true">▾</span>
           </button>
           <div id="region-popover" class="region-popover" role="dialog" aria-label="选择全局定价区域" hidden>
@@ -39,7 +39,7 @@
             </div>
             <div class="region-pop-sec region-pop-all">
               <div class="region-pop-head">
-                <span class="region-pop-title">全部 40 个官方定价区</span>
+                <span class="region-pop-title" id="region-pop-all-title">全部 41 个官方定价区</span>
                 <input id="region-filter-q" type="search" placeholder="搜地区或货币…" autocomplete="off">
               </div>
               <div id="region-all-list" class="region-all-list"></div>

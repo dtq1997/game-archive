@@ -51,11 +51,12 @@ STEAM_UA = "Mozilla/5.0 (compatible; GameArchiveLiveSync/1.0)"
 
 FORBIDDEN_PATTERNS = [
     re.compile(r"7656119\d{10}"),
-    re.compile(r"\b130107741\b"),
-    re.compile(r"\b1626623696\b"),
-    re.compile(r"576ab9d8ac03b034"),
-    re.compile(r"gho_[A-Za-z0-9_]+"),
+    re.compile(r"gh[opsu]_[A-Za-z0-9_]{20,}"),
     re.compile(r"/Users/[A-Za-z0-9._-]+"),
+] + [
+    re.compile(re.escape(tok.strip()))
+    for tok in os.environ.get("EXTRA_PRIVATE_TOKENS", "").split(",")
+    if len(tok.strip()) >= 5
 ]
 
 SCORE_100_RE = re.compile(r"^(\d{1,3})\s*/\s*100$")

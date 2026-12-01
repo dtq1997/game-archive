@@ -1,15 +1,15 @@
 {
   "v": 2,
-  "generated_at": "2026-12-01T08:46:54Z",
+  "generated_at": "2026-12-01T14:46:30Z",
   "applist_watermark_ts": 1796108597,
-  "total_steam_apps": 307030,
-  "core_releases_apps": 74209,
+  "total_steam_apps": 307033,
+  "core_releases_apps": 73339,
   "core_releases_bundles": 126,
   "longtail_bundles": 6668,
-  "sharded_longtail_apps": 232821,
+  "sharded_longtail_apps": 233694,
   "sha1_headers_cached": 53183,
   "delisted_apps": 29843,
-  "cn_locked_apps": 14525,
-  "delisted_searchable_items": 232430,
+  "cn_locked_apps": 14526,
+  "delisted_searchable_items": 233047,
   "max_appid": 3245439260
 }
