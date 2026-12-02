@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261202-8">
-  <script type="module" src="./assets/app.js?v=20261202-8"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261202-12">
+  <script type="module" src="./assets/app.js?v=20261202-12"></script>
 </head>
 <body>
   <header class="topbar">
@@ -33,6 +33,15 @@
             <span class="region-trigger-caret" aria-hidden="true">▾</span>
           </button>
           <div id="region-popover" class="region-popover" role="dialog" aria-label="选择商店地区" hidden>
+            <div class="region-pop-sec">
+              <div class="region-store-tabs" id="region-store-tabs" role="tablist" aria-label="按平台查看支持地区">
+                <button type="button" data-reg-store="" class="active">全部 (45)</button>
+                <button type="button" data-reg-store="steam">Steam (41)</button>
+                <button type="button" data-reg-store="switch">Switch (25)</button>
+                <button type="button" data-reg-store="gog">GOG (45)</button>
+              </div>
+              <div id="region-store-note" class="region-store-note"></div>
+            </div>
             <div class="region-pop-sec">
               <div class="region-pop-title">常用地区</div>
               <div id="region-quick-grid" class="region-quick-grid"></div>
@@ -220,6 +229,7 @@
                   <button type="button" data-val="epic" class="fpill">Epic</button>
                   <button type="button" data-val="web_free" class="fpill">网页版或免费下载</button>
                   <button type="button" data-val="nintendo_eshop" class="fpill">Switch</button>
+                  <button type="button" data-val="nintendo_nso" class="fpill" title="Nintendo Switch Online 及扩充包经典主机游戏库（FC、SFC、GB、GBA、N64、MD、VB、NGC）">Switch 会员库</button>
                   <button type="button" data-val="playstation_store" class="fpill">PlayStation</button>
                   <button type="button" data-val="xbox_store" class="fpill">Xbox</button>
                   <button type="button" data-val="mobile" class="fpill">iOS / Android</button>
@@ -245,8 +255,10 @@
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="live" class="fpill" id="fpill-reg-live">当前地区在售</button>
                   <button type="button" data-val="locked" class="fpill" id="fpill-reg-locked" title="其他地区有售，但顶栏当前所选地区暂不提供购买">当前地区不可购买</button>
+                  <button type="button" data-val="steam_unavail_alt" class="fpill" id="fpill-steam-alt" title="当前地区无法在 Steam 直接购买（无 Steam 版、Steam 已下架或当前地区锁区，且尚未在 Steam 拥有），但在 Switch、会员库、GOG 或其他平台可玩">Steam 当前区买不到 · 他处可玩</button>
                   <button type="button" data-val="any_live" class="fpill">任一地区在售</button>
                   <button type="button" data-val="only_here" class="fpill" id="fpill-reg-only">仅当前地区在售</button>
+                  <button type="button" data-val="retail_only" class="fpill" title="发行实体卡带、外设套装或合集同捆，数字商店无单独标价">实体版或套装</button>
                   <button type="button" data-val="upcoming" class="fpill">即将发售</button>
                   <button type="button" data-val="delisted" class="fpill" title="所有地区均已停售下架">已下架</button>
                 </div>
@@ -359,6 +371,8 @@
                   <option value="epic">Epic</option>
                   <option value="web_free">网页版或免费下载</option>
                   <option value="nintendo_eshop">Nintendo Switch</option>
+                  <option value="nintendo_nso">Switch 会员库</option>
+                  <option value="steam_unavail_alt">Steam 当前区买不到 · 他处可玩</option>
                   <option value="switch_no_steam">有 Switch 版，Steam 版目前不可获取</option>
                   <option value="playstation_store">PlayStation</option>
                   <option value="xbox_store">Xbox</option>
@@ -425,6 +439,8 @@
                 <option value="steam_delisted">已下架</option>
                 <option value="gog">GOG</option>
                 <option value="nintendo_eshop">Nintendo Switch</option>
+                <option value="nintendo_nso">Switch 会员库</option>
+                <option value="steam_unavail_alt">Steam 当前区买不到 · 他处可玩</option>
                 <option value="switch_no_steam">Switch 有售（Steam 未上架）</option>
                 <option value="itch">itch.io</option>
                 <option value="web_free">网页版或免费下载</option>
