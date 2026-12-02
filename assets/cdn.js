@@ -74,7 +74,12 @@ export function coverUrlCandidates(code, size = "card", backupCode = null) {
       return;
     }
     if (c.startsWith("gg:")) {
-      push(`https://${c.slice(3)}`);
+      const raw = c.slice(3);
+      const m = raw.match(/^(images(?:-\d+)?\.gog-statics\.com\/[0-9a-f]{64})\.png$/i);
+      if (m) {
+        push(`https://${m[1]}_${sz === "hero" ? "product_tile_398_2x" : "product_tile_256_2x"}.webp`);
+      }
+      push(`https://${raw}`);
       return;
     }
     if (c.startsWith("th:")) {
