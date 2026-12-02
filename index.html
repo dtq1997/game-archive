@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261202-2">
-  <script type="module" src="./assets/app.js?v=20261202-2"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261202-6">
+  <script type="module" src="./assets/app.js?v=20261202-6"></script>
 </head>
 <body>
   <header class="topbar">
@@ -40,7 +40,7 @@
             <div class="region-pop-sec region-pop-all">
               <div class="region-pop-head">
                 <span class="region-pop-title" id="region-pop-all-title">所有地区</span>
-                <input id="region-filter-q" type="search" placeholder="搜索地区或货币…" autocomplete="off">
+                <input id="region-filter-q" type="search" aria-label="搜索地区或货币" placeholder="搜索地区或货币…" autocomplete="off">
               </div>
               <div id="region-all-list" class="region-all-list"></div>
             </div>
@@ -57,7 +57,7 @@
     <section id="view-catalog" class="view-section">
       <div class="query-shell">
         <div class="control-bar">
-          <input id="cat-q" type="search" placeholder="搜索游戏名称、开发团队或发行版本…" autocomplete="off">
+          <input id="cat-q" type="search" aria-label="搜索作品或商品" placeholder="搜索游戏名称、开发团队或发行版本…" autocomplete="off">
           <button type="button" id="btn-toggle-facets" class="btn-facets" aria-expanded="false">
             <span>筛选条件</span>
             <span id="facet-badge-count" class="facet-count" hidden>0</span>
@@ -94,6 +94,7 @@
             <div class="facet-card">
               <div class="facet-card-head">
                 <strong>作品</strong>
+                <small>点击标签筛选，再点一次切换为排除</small>
               </div>
 
               <div class="facet-row">
@@ -192,6 +193,7 @@
             <div class="facet-card">
               <div class="facet-card-head">
                 <strong>版本与商品</strong>
+                <small>支持多选组合与排除（如选 Switch 并排除 Steam）</small>
               </div>
 
               <div class="facet-row" id="f-rkind-row" hidden>
@@ -199,11 +201,12 @@
                 <div class="facet-pills" id="f-rkind-pills">
                   <button type="button" data-rkind="" class="fpill active">不限</button>
                   <button type="button" data-rkind="game" class="fpill">游戏本体</button>
-                  <button type="button" data-rkind="dlc_substantive" class="fpill">玩法扩展与剧情 DLC</button>
+                  <button type="button" data-rkind="dlc_substantive" class="fpill">DLC 与玩法扩展</button>
                   <button type="button" data-rkind="soundtrack" class="fpill">游戏原声带</button>
                   <button type="button" data-rkind="bundle" class="fpill">合集与捆绑包</button>
                   <button type="button" data-rkind="dlc_minor" class="fpill">外观与附加道具</button>
                   <button type="button" data-rkind="demo" class="fpill">试玩版</button>
+                  <button type="button" data-rkind="other" class="fpill">工具与其他商品</button>
                 </div>
               </div>
 
@@ -221,7 +224,6 @@
                   <button type="button" data-val="xbox_store" class="fpill">Xbox</button>
                   <button type="button" data-val="mobile" class="fpill">iOS / Android</button>
                   <button type="button" data-val="vn_store" class="fpill">DLsite 等商店</button>
-                  <button type="button" data-val="no_steam" class="fpill">无 Steam 版</button>
                   <button type="button" data-val="steam_lineage" class="fpill" title="原作未在 Steam 发行，但重制版或续作已在 Steam 上架">重制或续作在 Steam</button>
                   <button type="button" data-val="retro_archival" class="fpill" title="老主机版、已停服游戏、现场装置或暂无现售数字版">老主机与历史作品</button>
                 </div>
@@ -332,6 +334,7 @@
                 <option value="win_only">获奖或入选</option>
                 <option value="top3">获奖、入选或前三名</option>
                 <option value="finalist">提名或入围</option>
+                <option value="ranked">赛事榜单名次</option>
                 <option value="mention">荣誉提及或评审推荐</option>
               </select>
             </label>
@@ -356,6 +359,7 @@
                   <option value="epic">Epic</option>
                   <option value="web_free">网页版或免费下载</option>
                   <option value="nintendo_eshop">Nintendo Switch</option>
+                  <option value="switch_no_steam">有 Switch 版，Steam 版目前不可获取</option>
                   <option value="playstation_store">PlayStation</option>
                   <option value="xbox_store">Xbox</option>
                   <option value="mobile">iOS / Android</option>
@@ -371,7 +375,7 @@
                 <option value="">不限</option>
                 <option value="owned">已拥有</option>
                 <option value="unowned">未拥有</option>
-                <option value="shareable">★ 支持共享或无 DRM</option>
+                <option value="shareable">支持家庭共享或无 DRM</option>
                 <option value="owned_mac">已拥有 macOS 版本</option>
                 <option value="unowned_mac">未拥有（支持 macOS）</option>
               </select>
@@ -388,7 +392,7 @@
       <div id="awards-pools" hidden>
         <form id="pool-form" class="filter-panel" role="search">
           <div class="control-bar">
-            <input id="pl-q" name="q" type="search" placeholder="搜索作品名称、参赛原名、开发者或学校…" autocomplete="off">
+            <input id="pl-q" name="q" type="search" aria-label="搜索参赛或参展记录" placeholder="搜索作品名称、参赛原名、开发者或学校…" autocomplete="off">
             <div class="control-bar-right">
               <span id="pl-count" class="result-count"></span>
               <button type="reset" id="pl-reset" class="btn-ghost" hidden>重置</button>
@@ -404,10 +408,10 @@
             <label><span>收录与获奖情况</span>
               <select name="outcome" id="pl-outcome">
                 <option value="">全部记录</option>
-                <option value="snubbed_linked">有作品页 · 未获该奖入围</option>
-                <option value="placed">已有正式奖项记录</option>
-                <option value="linked_any">已有作品页</option>
-                <option value="prototype_only">仅保留参赛记录（无作品页）</option>
+                <option value="snubbed_linked">已有作品页 · 无该项获奖或入围记录</option>
+                <option value="placed">已有正式奖项或入围记录</option>
+                <option value="linked_any">已有独立作品页</option>
+                <option value="prototype_only">归档记录（暂未建作品页）</option>
               </select>
             </label>
             <label><span>商店与在售状态</span>
@@ -420,6 +424,8 @@
                 <option value="steam_upcoming">即将发售</option>
                 <option value="steam_delisted">已下架</option>
                 <option value="gog">GOG</option>
+                <option value="nintendo_eshop">Nintendo Switch</option>
+                <option value="switch_no_steam">Switch 有售（Steam 未上架）</option>
                 <option value="itch">itch.io</option>
                 <option value="web_free">网页版或免费下载</option>
                 <option value="mobile">iOS / Android</option>
@@ -432,7 +438,7 @@
                 <option value="">不限</option>
                 <option value="owned">已拥有</option>
                 <option value="unowned">未拥有</option>
-                <option value="shareable">★ 支持共享或无 DRM</option>
+                <option value="shareable">支持家庭共享或无 DRM</option>
               </select>
             </label>
           </div>

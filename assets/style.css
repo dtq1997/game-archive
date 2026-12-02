@@ -347,18 +347,41 @@ a:hover { text-decoration: underline; }
 .active-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
+  gap: 0;
+  padding: 0;
   border-radius: 999px;
   background: var(--accent-soft);
   border: 1px solid #bfdbfe;
   color: #1e40af;
   font-weight: 550;
-  cursor: pointer;
-  appearance: none;
   font-size: 0.77rem;
+  overflow: hidden;
 }
-.active-chip:hover { background: #dbeafe; }
+.active-chip.is-exc {
+  background: #fff1f2;
+  border-color: #fda4af;
+  color: #be123c;
+}
+.active-chip-flip, .active-chip-del {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  line-height: 1.35;
+}
+.active-chip-flip {
+  padding: 2px 7px 2px 9px;
+}
+.active-chip-flip:hover { background: rgba(59, 130, 246, 0.12); }
+.active-chip.is-exc .active-chip-flip:hover { background: rgba(244, 63, 94, 0.12); }
+.active-chip-del {
+  padding: 2px 7px 2px 5px;
+  border-left: 1px solid rgba(148, 163, 184, 0.35);
+  opacity: 0.8;
+}
+.active-chip-del:hover { opacity: 1; background: rgba(15, 23, 42, 0.07); }
 .active-chip-clear {
   appearance: none;
   border: 0;
@@ -437,6 +460,16 @@ a:hover { text-decoration: underline; }
   border-color: #1d4ed8;
   color: #fff;
   font-weight: 600;
+}
+.fpill.is-exc {
+  background: #fff1f2;
+  border-color: #fb7185;
+  color: #be123c;
+  font-weight: 600;
+}
+.fpill.is-exc::before {
+  content: "排除 · ";
+  font-weight: 700;
 }
 .facet-inline-selects {
   display: flex;
@@ -613,6 +646,11 @@ a:hover { text-decoration: underline; }
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
   border-color: #93c5fd;
+}
+.card-cover-link {
+  position: relative;
+  display: block;
+  text-decoration: none;
 }
 .card-cover {
   position: relative;
@@ -1215,25 +1253,17 @@ a:hover { text-decoration: underline; }
 .minor-addons-fold[open] summary { border-bottom: 1px solid var(--border); }
 
 /* Dual Work <-> Release Lineage & Region Cards */
-.card-lineage-box {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 7px;
-  border-radius: var(--radius-sm);
-  background: #f5f3ff;
-  border-left: 3px solid #8b5cf6;
-  font-size: 0.73rem;
-  color: #4c1d95;
-  line-height: 1.35;
-  text-decoration: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.rel-subsec + .rel-subsec {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
-.card-lineage-box:hover {
-  background: #ede9fe;
-  text-decoration: none;
+.rel-subsec-title {
+  margin: 0 0 10px;
+  font-size: 0.88rem;
+  font-weight: 650;
+  color: var(--ink-secondary);
+  letter-spacing: 0.01em;
 }
 .rel-works-grid {
   display: grid;
@@ -1243,15 +1273,15 @@ a:hover { text-decoration: underline; }
 .rel-work-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 12px 13px;
-  background: #fcfdff;
+  padding: 12px 14px;
+  background: #ffffff;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 .rel-work-card.is-awarded {
-  border-color: #fde68a;
-  background: #fffdf7;
+  border-color: #e2e8f0;
+  background: #fcfdff;
 }
 .rel-work-head {
   display: flex;

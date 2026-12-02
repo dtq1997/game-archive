@@ -48,8 +48,17 @@ export function coverUrlCandidates(code, size = "card", backupCode = null) {
     }
     if (c.startsWith("ns:")) {
       const hash = c.slice(3);
-      const px = sz === "hero" ? "512" : "256";
-      push(`https://atum-img-lp1.cdn.nintendo.net/i/c/${hash}_${px}`);
+      if (hash.length >= 60) {
+        push(`https://img-eshop.cdn.nintendo.net/i/${hash}.jpg`);
+      } else {
+        const px = sz === "hero" ? "512" : "256";
+        push(`https://atum-img-lp1.cdn.nintendo.net/i/c/${hash}_${px}`);
+      }
+      return;
+    }
+    if (c.startsWith("nsb:") || c.startsWith("nsi:")) {
+      const hash = c.slice(4);
+      push(`https://img-eshop.cdn.nintendo.net/i/${hash}.jpg`);
       return;
     }
     if (c.startsWith("vn:")) {
@@ -146,16 +155,15 @@ export function fallbackCoverUrl(code, size = "card", backupCode = null) {
 
 export function isPortraitHint(code) {
   if (!code) return false;
-  return code.startsWith("ig:") || code.startsWith("vn:") || code.startsWith("ns:") || code.startsWith("if:");
+  return code.startsWith("ig:") || code.startsWith("vn:") || code.startsWith("ns:") || code.startsWith("nsi:") || code.startsWith("if:");
 }
 
 export function coverMediaRole(code) {
   if (!code || code === "nsfw") return null;
-  if (code.startsWith("igs:") || code.startsWith("vs:") || code.startsWith("th:")) return "游戏截图";
-  if (code.startsWith("igf:") || code.startsWith("igfm:") || code.startsWith("js:") || code.startsWith("wd:") || code.startsWith("fr:") || code.startsWith("ld:")) {
-    return "参赛作品图片";
+  if (code.startsWith("igs:") || code.startsWith("vs:") || code.startsWith("th:")) return "作品截图";
+  if (code.startsWith("igf:") || code.startsWith("igfm:") || code.startsWith("js:") || code.startsWith("wd:") || code.startsWith("fr:") || code.startsWith("ld:") || code.startsWith("yt:")) {
+    return "归档配图";
   }
-  if (code.startsWith("yt:")) return "演示视频截图";
   return null;
 }
 
