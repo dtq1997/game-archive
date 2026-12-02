@@ -1,4 +1,4 @@
-import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261202-6";
+import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261202-7";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -301,10 +301,14 @@ let ALL_WORKS = [];
 let MAINSTREAM_WORKS = [];
 let WORK_BY_ID = new Map();
 let WORK_BY_STEAM_AID = new Map();
+let WORKS_BY_STEAM_AID = new Map();
+let WORKS_BY_MS_KEY = new Map();
 let WORK_BY_NORM_TITLE = new Map();
+let AMBIGUOUS_NORM_TITLES = new Set();
 let SWITCH_EXT_BY_NSUID = new Map();
 let RELEASE_BY_ID = new Map();
 let SERIES_SHORT_MAP = new Map();
+const OPEN_ALLREG_KEYS = new Set();
 const SHARD_CACHE = new Map();
 const STEAM_URL_AID_RE = /store\.steampowered\.com\/app\/(\d+)/;
 const STEAM_URL_BUNDLE_RE = /store\.steampowered\.com\/bundle\/(\d+)/;
@@ -334,6 +338,8 @@ const FRESH_MS_TS = new Map();          // `${store}:${extId}:${reg}` -> unix ms
 const EDGE_API = "https://game-archive-live.dtq-game-archive.workers.dev";
 const LIVE_OWNED_MAP = new Map();       // aid -> { acqAt, shareable }
 const LIVE_APPLIED_OWNED = new Set();   // aids dynamically added to in-memory works/stats
+const LIVE_MS_OWNED_MAP = new Map();    // `${store}:${extId}` -> { store, extId, acqAt, shareable, title }
+const LIVE_APPLIED_MS_OWNED = new Set();// `${store}:${extId}` dynamically added to in-memory works/stats
 const EDGE_DELTA_APPS = new Map();      // aid -> formatted delta item from D1/live
 const LIVE_CCU_BY_AID = new Map();      // aid -> current concurrent players
 const LIVE_HDR_BY_AID = new Map();      // aid -> SHA1 header subpath
@@ -737,69 +743,127 @@ async function fetchEdgeMultiStoreItems(store, rawIds, forceNoCache = false) {
     if (!forceNoCache && now - (FRESH_MS_TS.get(`${store}:${extK}:${reg}`) || 0) <= 60000) continue;
 
     let qId = extK;
-    if (store === "nintendo_eshop" && !/^\d{10,16}$/.test(extK)) {
+    if (store === "nintendo_eshop") {
       const sp = MULTISTORE_PRICES?.switch?.[extK];
-      const ns = reg === "jp"
-        ? (sp?.[11] || sp?.[10] || sp?.[12])
-        : ["us", "ca", "mx", "br", "cl", "co", "pe"].includes(reg)
-          ? (sp?.[12] || sp?.[10] || sp?.[11])
-          : (sp?.[10] || sp?.[12] || sp?.[11]);
-      if (!ns) {
+      const knownNs = reg === "hk"
+        ? sp?.[10]
+        : reg === "jp"
+          ? sp?.[11]
+          : ["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(reg)
+            ? sp?.[12]
+            : (reg === "cn" ? sp?.[10] : null);
+      if (knownNs && /^700\d{11}$/.test(String(knownNs))) {
+        qId = String(knownNs);
+      } else if (/^0[14]00[0-9a-f]{12}$/i.test(extK)) {
+        // Check 16-hex Switch/Switch 2 title_id BEFORE digit test so all-digit title_ids (e.g. 0100000000010000 Super Mario Odyssey) resolve regional NSUIDs!
+        qId = extK.toLowerCase();
+      } else if (/^700\d{11}$/.test(extK) || /^\d{10,15}$/.test(extK)) {
+        qId = extK;
+      } else {
         FRESH_MS_TS.set(`${store}:${extK}:${reg}`, now);
         continue;
       }
-      qId = String(ns);
     }
     if (!queryToExtKeys.has(qId)) {
       queryToExtKeys.set(qId, []);
       queryIds.push(qId);
     }
     queryToExtKeys.get(qId).push(extK);
-    if (queryIds.length >= 40) break;
+    if (queryIds.length >= 24) break;
   }
   if (!queryIds.length) return {};
-  try {
-    const qs = new URLSearchParams({ store, ids: queryIds.join(","), cc: reg });
-    if (forceNoCache) qs.set("nocache", "1");
-    const resp = await fetch(`${EDGE_API}/v1/multistore-items?${qs.toString()}`, {
-      signal: AbortSignal.timeout(5500),
-    });
-    if (!resp.ok) return {};
-    const data = await resp.json();
-    const items = data?.items || {};
-    const respMarket = data?.market || reg;
-    const respIsRef = Boolean(data?.is_ref_market);
-    let gotUpdate = false;
-    for (const qId of queryIds) {
-      const extList = queryToExtKeys.get(qId) || [qId];
-      const rec = items[qId];
-      for (const extK of extList) {
-        FRESH_MS_TS.set(`${store}:${extK}:${reg}`, now);
-        if (rec && typeof rec === "object") {
-          const effPriceReg = rec.priceReg || rec.market || respMarket || reg;
-          const isRef = Boolean(rec.isRefMarket ?? respIsRef ?? (effPriceReg !== reg));
-          LIVE_MS_CACHE.set(`${store}:${extK}:${reg}`, {
-            ...rec,
-            priceReg: effPriceReg,
-            isRefMarket: isRef,
-            localSt: rec.localSt ?? (isRef ? -1 : rec.st),
-          });
-          gotUpdate = true;
+  const mergedOut = {};
+  let gotUpdate = false;
+  for (let i = 0; i < queryIds.length; i += 12) {
+    const batchIds = queryIds.slice(i, i + 12);
+    try {
+      const qs = new URLSearchParams({ store, ids: batchIds.join(","), cc: reg });
+      if (forceNoCache) qs.set("nocache", "1");
+      const resp = await fetch(`${EDGE_API}/v1/multistore-items?${qs.toString()}`, {
+        signal: AbortSignal.timeout(5500),
+      });
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      const items = data?.items || {};
+      const respMarket = data?.market || reg;
+      const respIsRef = Boolean(data?.is_ref_market);
+      Object.assign(mergedOut, items);
+      for (const qId of batchIds) {
+        const extList = queryToExtKeys.get(qId) || [qId];
+        const rec = items[qId];
+        for (const extK of extList) {
+          if (rec && typeof rec === "object" && rec.st !== -1) {
+            FRESH_MS_TS.set(`${store}:${extK}:${reg}`, now);
+            const effPriceReg = rec.priceReg || rec.market || respMarket || reg;
+            const isRef = Boolean(rec.isRefMarket ?? respIsRef ?? (effPriceReg !== reg));
+            LIVE_MS_CACHE.set(`${store}:${extK}:${reg}`, {
+              ...rec,
+              priceReg: effPriceReg,
+              isRefMarket: isRef,
+              localSt: rec.localSt ?? (isRef ? -1 : rec.st),
+              _ts: now,
+            });
+            gotUpdate = true;
+          }
         }
       }
+    } catch {
+      // ignore transient batch error
     }
-    if (gotUpdate && !$("#view-catalog").hidden) {
-      clearTimeout(offCorePaintTimer);
-      offCorePaintTimer = setTimeout(() => { void route(true); }, 90);
-    }
-    return items;
-  } catch {
-    return {};
   }
+  if (gotUpdate && !$("#view-catalog").hidden) {
+    clearTimeout(offCorePaintTimer);
+    offCorePaintTimer = setTimeout(() => { void route(true); }, 90);
+  }
+  return mergedOut;
 }
 
 function compactAlnumKey(s) {
   return String(s || "").toLowerCase().replace(/[^0-9a-z\u4e00-\u9fff\u3040-\u30ff]+/g, "");
+}
+
+function addWorkToListMap(map, key, w) {
+  if (!key || !w) return;
+  let arr = map.get(key);
+  if (!arr) {
+    arr = [];
+    map.set(key, arr);
+  }
+  if (!arr.includes(w)) arr.push(w);
+}
+
+function indexWorkIntoLookupMaps(w) {
+  if (!w) return;
+  WORK_BY_ID.set(w.id, w);
+  for (const rawT of [w.title, w.subtitle]) {
+    const tk = compactAlnumKey(rawT);
+    if (!tk) continue;
+    const prev = WORK_BY_NORM_TITLE.get(tk);
+    if (prev && prev.id !== w.id) {
+      AMBIGUOUS_NORM_TITLES.add(tk);
+    } else if (!prev) {
+      WORK_BY_NORM_TITLE.set(tk, w);
+    }
+  }
+  for (const s of (w.stAll || [])) {
+    if (s[0]) {
+      const aid = Number(s[0]);
+      WORK_BY_STEAM_AID.set(aid, w);
+      addWorkToListMap(WORKS_BY_STEAM_AID, aid, w);
+    }
+  }
+  for (const m of (w.msAll || [])) {
+    if (m[0] && m[1]) addWorkToListMap(WORKS_BY_MS_KEY, `${m[0]}:${m[1]}`, w);
+  }
+  for (const v of (w.vers || [])) {
+    if (v[0] && v[0] !== "steam" && v[10]) addWorkToListMap(WORKS_BY_MS_KEY, `${v[0]}:${v[10]}`, w);
+  }
+}
+
+function lookupUniqueWorkByTitle(rawTitle) {
+  const tk = compactAlnumKey(rawTitle);
+  if (!tk || AMBIGUOUS_NORM_TITLES.has(tk)) return null;
+  return WORK_BY_NORM_TITLE.get(tk) || null;
 }
 
 function registerMultiStoreSearchOrDeltaObj(ms) {
@@ -830,10 +894,15 @@ function registerMultiStoreSearchOrDeltaObj(ms) {
     ? (ms.systems || ms.sys)
     : (st === "nintendo_eshop" ? ["Nintendo Switch"] : ["Windows"]);
   const strippedBase = String(rawTitle || "").replace(/\s*(?:[-–—:：]?\s*)?(?:nintendo\s+switch\s*2?\s+edition|for\s+nintendo\s+switch|switch\s+edition|deluxe\s+edition|complete\s+edition)\s*$/i, "").trim();
-  const matchedWork = WORK_BY_NORM_TITLE.get(compactAlnumKey(rawTitle))
-    || (rawOrig ? WORK_BY_NORM_TITLE.get(compactAlnumKey(rawOrig)) : null)
-    || (strippedBase ? WORK_BY_NORM_TITLE.get(compactAlnumKey(strippedBase)) : null)
+  const knownWorks = WORKS_BY_MS_KEY.get(`${st}:${extId}`) || [];
+  const matchedWork = knownWorks[0]
+    || (normKind === "game" ? (
+      lookupUniqueWorkByTitle(rawTitle)
+      || (rawOrig ? lookupUniqueWorkByTitle(rawOrig) : null)
+      || (strippedBase ? lookupUniqueWorkByTitle(strippedBase) : null)
+    ) : null)
     || null;
+  const allMatched = knownWorks.length ? knownWorks : (matchedWork ? [matchedWork] : []);
   return {
     id: rid,
     store: st,
@@ -845,14 +914,14 @@ function registerMultiStoreSearchOrDeltaObj(ms) {
     year: ms.yr || matchedWork?.year || null,
     saleCode: ms.st ?? 1,
     ownSt: null,
-    shareMode: st === "gog" ? "gog_drm_free" : "none",
+    shareMode: st === "gog" && normKind === "game" ? "gog_drm_free" : "none",
     acqAt: null,
     acqOrd: null,
     acqPrec: "unknown",
     systems: sys,
-    workIds: matchedWork ? [matchedWork.id] : [],
+    workIds: allMatched.map(w => w.id),
     primaryWork: matchedWork,
-    allWorks: matchedWork ? [matchedWork] : [],
+    allWorks: allMatched,
     deck: null,
     spct: null,
     scnt: null,
@@ -925,9 +994,66 @@ async function searchFullSteamUniverse(rawQuery) {
   return [...outById.values()];
 }
 
-function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = []) {
+function syncLiveIntoCollectionOffers() {
+  if (!COLLECTION?.offers) return false;
+  let collChanged = false;
+  const existingRids = new Set(COLLECTION.offers.map(o => o[16]).filter(Boolean));
+
+  for (const [aid, info] of LIVE_OWNED_MAP.entries()) {
+    const rid = `steam:app:${aid}`;
+    if (existingRids.has(rid)) continue;
+    const rel = RELEASE_BY_ID.get(rid);
+    const w = (WORKS_BY_STEAM_AID.get(aid) || [])[0] || WORK_BY_STEAM_AID.get(aid) || null;
+    const rec = EDGE_DELTA_APPS.get(aid);
+    const title = rel?.name || rec?.zh || rec?.nm || w?.title || `Steam AppID ${aid}`;
+    const kind = rel?.kind || "game";
+    const row = [
+      "steam", kind, title, rel?.secName || null, rel?.year || w?.year || null,
+      rel?.systems || ["Windows"], rel?.deck || w?.deck || null,
+      "owned", info.shareable ? "steam_family" : "none",
+      `https://store.steampowered.com/app/${aid}/`, rel?.cov || w?.cov || null, w?.id || null,
+      info.acqAt || null, null, info.acqAt ? "observed_sync" : "unknown", `Steam (AppID ${aid})`, rid,
+    ];
+    row._edgeAdded = true;
+    COLLECTION.offers.unshift(row);
+    existingRids.add(rid);
+    collChanged = true;
+  }
+
+  for (const [, info] of LIVE_MS_OWNED_MAP.entries()) {
+    const rid = makeReleaseId(info.store, info.extId);
+    if (existingRids.has(rid)) continue;
+    const rel = RELEASE_BY_ID.get(rid) || EDGE_DELTA_MS.get(rid);
+    const w = (WORKS_BY_MS_KEY.get(`${info.store}:${info.extId}`) || [])[0] || null;
+    const defaultSys = info.store === "nintendo_eshop"
+      ? (info.extId.startsWith("0400") ? ["Nintendo Switch 2"] : ["Nintendo Switch"])
+      : info.store === "playstation_store"
+        ? ["PlayStation 5"]
+        : info.store === "xbox_store"
+          ? ["Xbox One"]
+          : ["Windows"];
+    const row = [
+      info.store, info.kind || rel?.kind || "game", info.title || rel?.name || w?.title || info.extId,
+      rel?.secName || null, rel?.year || w?.year || null, rel?.systems || defaultSys, null,
+      "owned", info.shareMode || "none", rel?.url || defaultMultiStoreUrl(info.store, info.extId),
+      rel?.cov || w?.cov || null, w?.id || null,
+      info.acqAt || null, null, info.acqAt ? "observed_sync" : "unknown",
+      `${CATALOG?.stores?.[info.store] || info.store} 版`, rid,
+    ];
+    row._edgeAdded = true;
+    COLLECTION.offers.unshift(row);
+    existingRids.add(rid);
+    collChanged = true;
+  }
+
+  if (collChanged) initCollectionUI();
+  return collChanged;
+}
+
+function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelta = [], msOwnedRevoked = []) {
   let changed = false;
   const revSet = new Set((ownedRevoked || []).map(Number));
+  const msRevSet = new Set((msOwnedRevoked || []).map(x => String(x || "").trim()).filter(Boolean));
 
   for (const revAid of revSet) {
     if (LIVE_OWNED_MAP.has(revAid)) {
@@ -936,8 +1062,8 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = []) {
     }
     if (LIVE_APPLIED_OWNED.has(revAid)) {
       LIVE_APPLIED_OWNED.delete(revAid);
-      const w = WORK_BY_STEAM_AID.get(revAid);
-      if (w) {
+      const worksForAid = WORKS_BY_STEAM_AID.get(revAid) || (WORK_BY_STEAM_AID.get(revAid) ? [WORK_BY_STEAM_AID.get(revAid)] : []);
+      for (const w of worksForAid) {
         const hadAnyOwned = w.ownVers.length > 0;
         const hadSteamOwned = w.ownVers.some(v => v[0] === "steam");
         w.vers = w.vers.filter(v => !(
@@ -956,11 +1082,17 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = []) {
           }
         }
       }
-      const rel = RELEASE_BY_ID.get(`steam:app:${revAid}`);
+      const rid = `steam:app:${revAid}`;
+      const rel = RELEASE_BY_ID.get(rid);
       if (rel && rel._edgeOwned) {
         rel.ownSt = null;
         rel.shareMode = "none";
         rel._edgeOwned = false;
+      }
+      if (COLLECTION?.offers) {
+        const prevLen = COLLECTION.offers.length;
+        COLLECTION.offers = COLLECTION.offers.filter(o => !(o._edgeAdded && o[16] === rid));
+        if (COLLECTION.offers.length !== prevLen) initCollectionUI();
       }
       changed = true;
     }
@@ -973,26 +1105,31 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = []) {
     LIVE_OWNED_MAP.set(aid, { acqAt, shareable });
 
     if (!LIVE_APPLIED_OWNED.has(aid)) {
-      const w = WORK_BY_STEAM_AID.get(aid);
-      if (w) {
-        const alreadyOwnsAny = w.ownVers.length > 0;
-        const alreadyOwnsSteam = w.ownVers.some(v => v[0] === "steam");
-        if (!alreadyOwnsSteam) {
-          const newVer = ["steam", ["Windows"], shareable ? "steam_family" : "none", w.deck, acqAt, null, "exact_date", `Steam (AppID ${aid})`, "owned", "game", String(aid)];
-          newVer._edgeAdded = true;
-          newVer._edgeAid = aid;
-          w.vers.unshift(newVer);
-          w.ownVers = w.vers.filter(v => v[8] === "owned");
-          for (const s of w.stAll) { if (Number(s[0]) === aid) s[6] = 1; }
-          if (CATALOG?.stats) {
-            if (!alreadyOwnsAny) CATALOG.stats.owned_works += 1;
-            if (w.noms > 0) {
-              CATALOG.stats.awarded_steam_owned += 1;
-              CATALOG.stats.awarded_steam_unowned = Math.max(0, CATALOG.stats.awarded_steam_unowned - 1);
+      const existingRel = RELEASE_BY_ID.get(`steam:app:${aid}`);
+      const isAddonOrDemo = existingRel && ["demo", "soundtrack", "dlc", "dlc_minor", "dlc_substantive", "other"].includes(existingRel.kind);
+      const worksForAid = WORKS_BY_STEAM_AID.get(aid) || (WORK_BY_STEAM_AID.get(aid) ? [WORK_BY_STEAM_AID.get(aid)] : []);
+      if (!isAddonOrDemo) {
+        for (const w of worksForAid) {
+          const alreadyOwnsAny = w.ownVers.length > 0;
+          const alreadyOwnsThisAid = w.ownVers.some(v => v[0] === "steam" && (!v[10] || String(v[10]) === String(aid)));
+          const hadSteamOwned = w.ownVers.some(v => v[0] === "steam");
+          if (!alreadyOwnsThisAid) {
+            const newVer = ["steam", ["Windows"], shareable ? "steam_family" : "none", w.deck, acqAt, null, "exact_date", `Steam (AppID ${aid})`, "owned", "game", String(aid)];
+            newVer._edgeAdded = true;
+            newVer._edgeAid = aid;
+            newVer._edgeRid = `steam:app:${aid}`;
+            w.vers.unshift(newVer);
+            w.ownVers = w.vers.filter(v => v[8] === "owned");
+            for (const s of w.stAll) { if (Number(s[0]) === aid) s[6] = 1; }
+            if (CATALOG?.stats) {
+              if (!alreadyOwnsAny) CATALOG.stats.owned_works += 1;
+              if (w.noms > 0 && !hadSteamOwned) {
+                CATALOG.stats.awarded_steam_owned += 1;
+                CATALOG.stats.awarded_steam_unowned = Math.max(0, CATALOG.stats.awarded_steam_unowned - 1);
+              }
             }
+            changed = true;
           }
-          LIVE_APPLIED_OWNED.add(aid);
-          changed = true;
         }
       }
       if (RELEASES) {
@@ -1003,7 +1140,6 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = []) {
           rel.acqPrec = "day";
           rel.shareMode = shareable ? "steam_family" : "none";
           rel._edgeOwned = true;
-          LIVE_APPLIED_OWNED.add(aid);
           changed = true;
         } else if (!rel && EDGE_DELTA_APPS.has(aid)) {
           rel = buildReleaseFromEdgeObj(aid, EDGE_DELTA_APPS.get(aid));
@@ -1011,13 +1147,145 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = []) {
             rel._edgeOwned = true;
             RELEASES.unshift(rel);
             RELEASE_BY_ID.set(rel.id, rel);
-            LIVE_APPLIED_OWNED.add(aid);
             changed = true;
           }
         }
       }
+      LIVE_APPLIED_OWNED.add(aid);
     }
   }
+
+  // Multi-store live ownership sync (GOG, Switch / Switch 2, PSN, Epic, EA, Xbox)
+  for (const revKey of msRevSet) {
+    if (LIVE_MS_OWNED_MAP.has(revKey)) {
+      LIVE_MS_OWNED_MAP.delete(revKey);
+      changed = true;
+    }
+    if (LIVE_APPLIED_MS_OWNED.has(revKey)) {
+      LIVE_APPLIED_MS_OWNED.delete(revKey);
+      const [st, ...rest] = revKey.split(":");
+      const extId = rest.join(":");
+      const rid = makeReleaseId(st, extId);
+      const targetWorks = WORKS_BY_MS_KEY.get(revKey) || [];
+      for (const w of targetWorks) {
+        const hadAnyOwned = w.ownVers.length > 0;
+        w.vers = w.vers.filter(v => !(v._edgeAdded && v._edgeMsKey === revKey));
+        w.ownVers = w.vers.filter(v => v[8] === "owned");
+        for (const m of w.msAll) { if (m[0] === st && String(m[1]) === extId) m[3] = 0; }
+        if (CATALOG?.stats && hadAnyOwned && !w.ownVers.length) {
+          CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
+        }
+      }
+      const rel = RELEASE_BY_ID.get(rid);
+      if (rel && rel._edgeOwned) {
+        rel.ownSt = null;
+        rel.shareMode = "none";
+        rel._edgeOwned = false;
+      }
+      if (COLLECTION?.offers) {
+        const prevLen = COLLECTION.offers.length;
+        COLLECTION.offers = COLLECTION.offers.filter(o => !(o._edgeAdded && o[16] === rid));
+        if (COLLECTION.offers.length !== prevLen) initCollectionUI();
+      }
+      changed = true;
+    }
+  }
+
+  for (const row of (msOwnedDelta || [])) {
+    if (!Array.isArray(row) || row.length < 2) continue;
+    const [rawStore, rawExtId, acqAt, shareFlag, rawTitle = "", rawItemKind = "game"] = row;
+    const st = String(rawStore || "").trim();
+    const extId = String(rawExtId || "").trim();
+    if (!st || !extId) continue;
+    const msKey = `${st}:${extId}`;
+    if (msRevSet.has(msKey)) continue;
+    const rid = makeReleaseId(st, extId);
+    const existingRel = RELEASE_BY_ID.get(rid) || EDGE_DELTA_MS.get(rid);
+    const itemKind = String(rawItemKind || existingRel?.kind || "game").trim().toLowerCase();
+    const isNonBaseKind = ["demo", "soundtrack", "dlc", "dlc_minor", "dlc_substantive", "other"].includes(itemKind)
+      || Boolean(existingRel && ["demo", "soundtrack", "dlc", "dlc_minor", "dlc_substantive", "other"].includes(existingRel.kind));
+    const shareable = Boolean(shareFlag) && !isNonBaseKind;
+    const shareMode = st === "gog" && shareable
+      ? "gog_drm_free"
+      : st === "nintendo_eshop" && shareable
+        ? "switch_virtual_card"
+        : "none";
+    LIVE_MS_OWNED_MAP.set(msKey, { store: st, extId, acqAt, shareable, shareMode, title: rawTitle, kind: isNonBaseKind ? itemKind : "game" });
+
+    if (!LIVE_APPLIED_MS_OWNED.has(msKey)) {
+      const stripped = String(rawTitle || "").replace(/\s*(?:[-–—:：]?\s*)?(?:nintendo\s+switch\s*2?\s+edition|for\s+nintendo\s+switch|switch\s+edition|deluxe\s+edition|complete\s+edition|gold\s+edition)\s*$/i, "").trim();
+      let targetWorks = WORKS_BY_MS_KEY.get(msKey) || [];
+      if (!targetWorks.length && !isNonBaseKind) {
+        const uWork = (rawTitle ? lookupUniqueWorkByTitle(rawTitle) : null) || (stripped ? lookupUniqueWorkByTitle(stripped) : null);
+        if (uWork) {
+          addWorkToListMap(WORKS_BY_MS_KEY, msKey, uWork);
+          targetWorks = WORKS_BY_MS_KEY.get(msKey) || [uWork];
+        }
+      }
+      if (!isNonBaseKind && targetWorks.length) {
+        const defaultSys = st === "nintendo_eshop"
+          ? (extId.startsWith("0400") ? ["Nintendo Switch 2"] : ["Nintendo Switch"])
+          : st === "playstation_store"
+            ? ["PlayStation 5"]
+            : st === "xbox_store"
+              ? ["Xbox One"]
+              : ["Windows"];
+        const verLbl = st === "nintendo_eshop"
+          ? (extId.startsWith("0400") ? "Nintendo Switch 2 版" : "Nintendo Switch 版")
+          : `${CATALOG?.stores?.[st] || st} 版`;
+        for (const w of targetWorks) {
+          const alreadyOwnsAny = w.ownVers.length > 0;
+          const alreadyOwnsThisStoreExt = w.ownVers.some(v => v[0] === st && (!v[10] || String(v[10]) === extId));
+          if (!alreadyOwnsThisStoreExt) {
+            const newVer = [st, existingRel?.systems || defaultSys, shareMode, null, acqAt || null, null, acqAt ? "observed_sync" : "snapshot_baseline", verLbl, "owned", "game", extId];
+            newVer._edgeAdded = true;
+            newVer._edgeMsKey = msKey;
+            newVer._edgeRid = rid;
+            w.vers.unshift(newVer);
+            w.ownVers = w.vers.filter(v => v[8] === "owned");
+            let hasMsEntry = false;
+            for (const m of w.msAll) {
+              if (m[0] === st && String(m[1]) === extId) {
+                m[3] = 1;
+                hasMsEntry = true;
+              }
+            }
+            if (!hasMsEntry) {
+              const smask = (existingRel?.systems || defaultSys).reduce((acc, sn) => acc | (MS_SYS_BITS[sn] || 0), 0);
+              w.msAll.unshift([st, extId, 1, 1, smask, 0]);
+            }
+            if (CATALOG?.stats && !alreadyOwnsAny) CATALOG.stats.owned_works += 1;
+            changed = true;
+          }
+        }
+      }
+      if (RELEASES) {
+        let rel = RELEASE_BY_ID.get(rid);
+        if (rel && rel.ownSt !== "owned") {
+          rel.ownSt = "owned";
+          rel.acqAt = rel.acqAt || acqAt || null;
+          rel.acqPrec = acqAt ? "day" : rel.acqPrec;
+          rel.shareMode = shareMode;
+          rel._edgeOwned = true;
+          changed = true;
+        } else if (!rel && (EDGE_DELTA_MS.has(rid) || rawTitle)) {
+          rel = EDGE_DELTA_MS.get(rid) || registerMultiStoreSearchOrDeltaObj({ store: st, ext_id: extId, title: rawTitle || extId, kind: itemKind });
+          if (rel) {
+            rel.ownSt = "owned";
+            rel.acqAt = acqAt || null;
+            rel.acqPrec = acqAt ? "day" : "unknown";
+            rel.shareMode = shareMode;
+            rel._edgeOwned = true;
+            RELEASES.unshift(rel);
+            RELEASE_BY_ID.set(rel.id, rel);
+            changed = true;
+          }
+        }
+      }
+      LIVE_APPLIED_MS_OWNED.add(msKey);
+    }
+  }
+  if (syncLiveIntoCollectionOffers()) changed = true;
   return changed;
 }
 
@@ -1027,6 +1295,8 @@ async function initEdgeBootstrap() {
     let cursorAid = 0;
     let totalOwnedDelta = [];
     let totalRevoked = [];
+    let totalMsOwnedDelta = [];
+    let totalMsRevoked = [];
     let msChanged = false;
     for (let page = 0; page < 8; page++) {
       const resp = await fetch(`${EDGE_API}/v1/bootstrap?after_ts=${cursorTs}&after_appid=${cursorAid}`, {
@@ -1037,6 +1307,8 @@ async function initEdgeBootstrap() {
       if (page === 0) {
         totalOwnedDelta = data.owned_delta || [];
         totalRevoked = data.owned_revoked || [];
+        totalMsOwnedDelta = data.multistore_owned_delta || [];
+        totalMsRevoked = data.multistore_owned_revoked || [];
         if (data.synced_at) EDGE_SYNC_STAMP = data.synced_at.slice(0, 16).replace("T", " ");
         for (const msRec of (data.multistore_delta || [])) {
           const msRel = registerMultiStoreSearchOrDeltaObj(msRec);
@@ -1059,7 +1331,7 @@ async function initEdgeBootstrap() {
       cursorTs = nextTs;
       cursorAid = nextAid;
     }
-    const ownChanged = applyEdgeOwnershipDelta(totalOwnedDelta, totalRevoked);
+    const ownChanged = applyEdgeOwnershipDelta(totalOwnedDelta, totalRevoked, totalMsOwnedDelta, totalMsRevoked);
     updateRegionUI();
     if (ownChanged || msChanged) {
       void route(true);
@@ -1077,18 +1349,24 @@ async function triggerManualLiveSync() {
   btn.textContent = "正在同步…";
   try {
     FRESH_ITEM_TS.clear();
+    FRESH_MS_TS.clear();
     const resp = await fetch(`${EDGE_API}/v1/sync-owned`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(15000),
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     if (data?.ok === false) throw new Error("sync incomplete");
     const addedCnt = (data.newly_added || []).length;
     if (data.synced_at) EDGE_SYNC_STAMP = data.synced_at.slice(0, 16).replace("T", " ");
-    applyEdgeOwnershipDelta(data.owned_delta || [], data.owned_revoked || []);
+    applyEdgeOwnershipDelta(
+      data.owned_delta || [],
+      data.owned_revoked || [],
+      data.multistore_owned_delta || [],
+      data.multistore_owned_revoked || [],
+    );
     updateRegionUI();
     await route(true);
     btn.classList.add("is-synced");
@@ -1099,6 +1377,9 @@ async function triggerManualLiveSync() {
     }, 2800);
   } catch {
     btn.textContent = "暂时无法同步";
+    setTimeout(() => {
+      btn.classList.remove("is-synced");
+    }, 0);
     setTimeout(() => {
       btn.textContent = "↻ 同步收藏";
     }, 2800);
@@ -1189,15 +1470,17 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
           return { reg, status: coreAnyLive ? "locked" : coreAnyUpcoming ? "upcoming" : "delisted", onlyHere: false, anyLive: coreAnyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
         }
         if (exSt === 1 || exSt === "live") {
+          const exCur = String(extraRaw.cur || REGION_META[reg]?.cur || "USD").toUpperCase();
+          const exWhole = extraRaw.cur ? ["JPY", "KRW", "TWD", "CLP", "COP", "IDR", "VND", "ARS", "UAH", "RUB", "KZT"].includes(exCur) : Boolean(REGION_META[reg]?.whole);
           if (extraRaw.pk === "free" || extraRaw.free) {
-            return { reg, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+            return { reg, curCode: exCur, whole: exWhole, cnyOverride: 0, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
           }
           if ((extraRaw.pk === "sale" || extraRaw.pk === "regular") && extraRaw.f > 0) {
             let fv = extraRaw.f, ov = extraRaw.o > 0 ? extraRaw.o : null, dv = extraRaw.d ?? 0, ev = extraRaw.e ?? 0;
             if (dv > 0 && ev > 0 && ev <= Math.floor(Date.now() / 1000)) { fv = ov > 0 ? ov : fv; ov = null; dv = 0; ev = 0; }
-            return { reg, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: dv > 0 ? "sale" : "regular", finalVal: fv, origVal: ov, discPct: dv, endTs: ev, lowFlag: 0, spct, scnt, deck };
+            return { reg, curCode: exCur, whole: exWhole, cnyOverride: dv > 0 ? (extraRaw.cny ?? null) : null, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: dv > 0 ? "sale" : "regular", finalVal: fv, origVal: ov, discPct: dv, endTs: ev, lowFlag: 0, spct, scnt, deck };
           }
-          return { reg, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: extraRaw.pk === "noprice" ? "noprice" : "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+          return { reg, curCode: exCur, whole: exWhole, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: extraRaw.pk === "noprice" ? "noprice" : "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
         }
       }
       if (extraRaw === 0) {
@@ -1208,7 +1491,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
         return { reg, status: "upcoming", onlyHere: false, anyLive: coreAnyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
       }
       if (extraRaw === 1) {
-        return { reg, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+        return { reg, curCode: REGION_META[reg]?.cur || "USD", whole: Boolean(REGION_META[reg]?.whole), status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
       }
       if (extraRaw === 2) {
         return { reg, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: "noprice", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
@@ -1216,7 +1499,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
       if (Array.isArray(extraRaw) && extraRaw[0]) {
         const d = extraRaw[2] ?? 0;
         const ov = extraRaw[1] > 0 ? extraRaw[1] : null;
-        return { reg, status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: d > 0 ? "sale" : "regular", finalVal: extraRaw[0], origVal: ov, discPct: d, endTs: extraRaw[3] ?? 0, lowFlag: 0, spct, scnt, deck };
+        return { reg, curCode: REGION_META[reg]?.cur || "USD", whole: Boolean(REGION_META[reg]?.whole), status: "live", onlyHere: confirmedOnlyHere, anyLive: true, priceKind: d > 0 ? "sale" : "regular", finalVal: extraRaw[0], origVal: ov, discPct: d, endTs: extraRaw[3] ?? 0, lowFlag: 0, spct, scnt, deck };
       }
     }
     const baseSt = !coreAnyLive && !coreAnyUpcoming ? "delisted" : (!coreAnyLive && coreAnyUpcoming ? "upcoming" : "live");
@@ -1339,19 +1622,35 @@ function regComparableVal(info) {
   return null;
 }
 
-const APPROX_CNY_MULT = {
-  cn: 0.01, hk: 0.0093, jp: 0.048, us: 0.0725, eu: 0.077, gb: 0.091,
-  au: 0.047, ca: 0.052, kr: 0.00052, tw: 0.225, sg: 0.054, mx: 0.0036,
-  br: 0.0125, pl: 0.018, ch: 0.082, no: 0.0066, nz: 0.043, za: 0.004,
+const WHOLE_UNIT_CURS = new Set(["JPY", "KRW", "TWD", "CLP", "COP", "IDR", "VND", "ARS", "UAH", "RUB", "KZT"]);
+const APPROX_CNY_BY_CUR = {
+  CNY: 1, USD: 7.24, HKD: 0.93, JPY: 0.048, EUR: 7.65, GBP: 9.18, PLN: 1.78, TRY: 0.21,
+  UAH: 0.174, ARS: 0.0071, RUB: 0.072, KZT: 0.0145, KRW: 0.0052, TWD: 0.225, SGD: 5.4,
+  CAD: 5.2, AUD: 4.72, NZD: 4.28, MXN: 0.36, BRL: 1.25, CLP: 0.0075, COP: 0.00165,
+  PEN: 1.93, CHF: 8.18, NOK: 0.655, ZAR: 0.40, ILS: 1.98, INR: 0.086, IDR: 0.00046,
+  MYR: 1.62, PHP: 0.125, THB: 0.21, VND: 0.00029, SAR: 1.93, AED: 1.97, QAR: 1.99,
+  KWD: 23.6, UYU: 0.17,
 };
 
+function resolvePriceUnitMeta(info) {
+  const pReg = info?.priceReg || info?.reg || activeRegion;
+  const regMeta = REGION_META[pReg] || REGION_META[activeRegion] || REGION_META.cn;
+  const curCode = String(info?.curCode || regMeta?.cur || "CNY").toUpperCase();
+  const whole = info?.whole != null ? Boolean(info.whole) : (info?.curCode ? WHOLE_UNIT_CURS.has(curCode) : Boolean(regMeta?.whole));
+  return { curCode, whole };
+}
+
 function approxCnyComparable(info) {
+  if (info?.status === "live" && info.cnyOverride != null && Number.isFinite(Number(info.cnyOverride))) {
+    return Math.round(Number(info.cnyOverride) * 100);
+  }
   const raw = regComparableVal(info);
   if (raw === null) return null;
   if (raw === 0) return 0;
-  const pReg = info.priceReg || info.reg || activeRegion;
-  const mult = APPROX_CNY_MULT[pReg] ?? 0.01;
-  return Math.round(raw * mult * 100);
+  const { curCode, whole } = resolvePriceUnitMeta(info);
+  const mainAmt = whole ? raw : raw / 100;
+  const rate = APPROX_CNY_BY_CUR[curCode] ?? 7.24;
+  return Math.round(mainAmt * rate * 100);
 }
 
 /**
@@ -1363,7 +1662,7 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
   if (!store || !k) return null;
 
   const liveRec = LIVE_MS_CACHE.get(`${store}:${k}:${reg}`);
-  if (liveRec) {
+  if (liveRec && liveRec.st !== -1) {
     const st = liveRec.st === 1 || liveRec.st === "live"
       ? "live"
       : liveRec.st === 3 || liveRec.st === "upcoming"
@@ -1377,10 +1676,14 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
       ? (liveRec.localSt === 0 ? "locked" : "unknown")
       : st;
     const pk = liveRec.pk || (liveRec.free ? "free" : liveRec.d > 0 ? "sale" : liveRec.f > 0 ? "regular" : "unknown");
+    const recCur = String(liveRec.cur || REGION_META[pReg]?.cur || "USD").toUpperCase();
+    const recWhole = liveRec.cur ? WHOLE_UNIT_CURS.has(recCur) : Boolean(REGION_META[pReg]?.whole);
     return {
       store,
       reg,
       priceReg: pReg,
+      curCode: recCur,
+      whole: recWhole,
       isRefMarket: isRef,
       localStatus,
       mktNote: liveRec.mktNote || "",
@@ -1394,6 +1697,8 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
       endTs: liveRec.e ?? 0,
       fmtOverride: liveRec.fmt || "",
       fmtOrigOverride: liveRec.fmtOrig || "",
+      cnyOverride: liveRec.cny ?? null,
+      nsuids: liveRec.nsuid ? { [pReg]: liveRec.nsuid } : undefined,
     };
   }
 
@@ -2495,8 +2800,17 @@ function defaultMultiStoreUrl(store, extId, inf = null) {
     if (activeRegion === "jp" && ns.jp) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
     if (ns.hk) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
     if (ns.jp) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
-    if (k.length === 16 && /^[0-9a-f]+$/i.test(k)) return `https://ec.nintendo.com/apps/${k}/HK`;
+    if (k.length === 16 && /^[0-9a-f]+$/i.test(k)) {
+      const cc = activeRegion === "jp" ? "JP"
+        : ["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(activeRegion) ? "US"
+        : ["eu", "gb", "au", "nz", "pl", "no", "ch", "za", "il"].includes(activeRegion) ? "GB"
+        : "HK";
+      return `https://ec.nintendo.com/apps/${k.toLowerCase()}/${cc}`;
+    }
     return null;
+  }
+  if (store === "gog") {
+    return "https://www.gog.com/";
   }
   return null;
 }
@@ -2864,7 +3178,7 @@ async function ensureVnLoaded() {
   const chunks = await Promise.all(CATALOG.vn_chunks.map(p => loadJson(`./${p}`)));
   const vnItems = chunks.flat().map(r => applyLiveToWork(hydrateWork(r, true)));
   ALL_WORKS = [...MAINSTREAM_WORKS, ...vnItems];
-  for (const w of vnItems) WORK_BY_ID.set(w.id, w);
+  for (const w of vnItems) indexWorkIntoLookupMaps(w);
   VN_LOADED = true;
 }
 
@@ -2895,6 +3209,30 @@ async function ensureReleasesLoaded() {
         }
       }
     }
+    if (LIVE_MS_OWNED_MAP.size > 0) {
+      for (const [, info] of LIVE_MS_OWNED_MAP.entries()) {
+        const rid = makeReleaseId(info.store, info.extId);
+        let rel = RELEASE_BY_ID.get(rid);
+        if (rel && rel.ownSt !== "owned") {
+          rel.ownSt = "owned";
+          rel.acqAt = rel.acqAt || info.acqAt || null;
+          rel.acqPrec = info.acqAt ? "day" : rel.acqPrec;
+          rel.shareMode = info.shareMode || "none";
+          rel._edgeOwned = true;
+        } else if (!rel && (EDGE_DELTA_MS.has(rid) || info.title)) {
+          rel = EDGE_DELTA_MS.get(rid) || registerMultiStoreSearchOrDeltaObj({ store: info.store, ext_id: info.extId, title: info.title || info.extId });
+          if (rel) {
+            rel.ownSt = "owned";
+            rel.acqAt = info.acqAt || null;
+            rel.acqPrec = info.acqAt ? "day" : "unknown";
+            rel.shareMode = info.shareMode || "none";
+            rel._edgeOwned = true;
+            RELEASES.unshift(rel);
+            RELEASE_BY_ID.set(rel.id, rel);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -2915,7 +3253,11 @@ async function ensurePoolsLoaded() {
 async function ensureCollectionLoaded() {
   if (!COLLECTION) {
     COLLECTION = await loadJson("./data/collection.json");
-    initCollectionUI();
+    if (!syncLiveIntoCollectionOffers()) {
+      initCollectionUI();
+    }
+  } else {
+    syncLiveIntoCollectionOffers();
   }
 }
 
@@ -3458,8 +3800,15 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
   } else if (mode === "price_asc" || mode === "price_desc") {
     const dir = mode === "price_asc" ? 1 : -1;
     const infos = new Map(copy.map(w => [w.id, bestWorkPriceInfo(w, getSteamOff, getMsOff)]));
-    const pRegs = new Set([...infos.values()].filter(i => regComparableVal(i) !== null).map(i => i.priceReg || i.reg || activeRegion));
-    const useHomogeneous = pRegs.size <= 1;
+    const curScales = new Set(
+      [...infos.values()]
+        .filter(i => regComparableVal(i) !== null && i?.priceKind !== "free")
+        .map(i => {
+          const u = resolvePriceUnitMeta(i);
+          return `${u.curCode}:${u.whole ? 1 : 0}`;
+        })
+    );
+    const useHomogeneous = curScales.size <= 1;
     copy.sort((a, b) => {
       const ia = infos.get(a.id);
       const ib = infos.get(b.id);
@@ -3525,8 +3874,15 @@ function sortReleases(list, mode) {
   } else if (mode === "price_asc" || mode === "price_desc") {
     const dir = mode === "price_asc" ? 1 : -1;
     const infos = new Map(copy.map(r => [r.id, releasePriceInfo(r)]));
-    const pRegs = new Set([...infos.values()].filter(i => regComparableVal(i) !== null).map(i => i.priceReg || i.reg || activeRegion));
-    const useHomogeneous = pRegs.size <= 1;
+    const curScales = new Set(
+      [...infos.values()]
+        .filter(i => regComparableVal(i) !== null && i?.priceKind !== "free")
+        .map(i => {
+          const u = resolvePriceUnitMeta(i);
+          return `${u.curCode}:${u.whole ? 1 : 0}`;
+        })
+    );
+    const useHomogeneous = curScales.size <= 1;
     copy.sort((a, b) => {
       const ia = infos.get(a.id);
       const ib = infos.get(b.id);
@@ -3953,25 +4309,48 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
         next.set("page", String(nextP));
         navigate("releases", next, false);
       });
+      const hasPriceOrAvailFilter = Boolean(f.deals.size || f.xdeals.size || f.avails.size || f.xavails.size || f.sort === "price_asc" || f.sort === "price_desc" || f.sort === "disc_desc");
       const visSteamIds = pg.slice.filter(r => r.store === "steam" && r.extId).map(r => String(r.extId));
-      const needsOffCorePrefetch = (!REGION_KEYS.includes(activeRegion) || f.rkinds.has("bundle")) && (f.deals.size || f.avails.size || f.sort === "price_asc" || f.sort === "price_desc" || f.sort === "disc_desc");
-      if (needsOffCorePrefetch && visSteamIds.length < 36) {
-        const preCands = RELEASES.filter(r => {
-          if (r.store !== "steam" || !r.extId) return false;
-          if (f.rkinds.size > 0 && !f.rkinds.has(r.kind)) return false;
-          const k = String(r.extId).toLowerCase();
-          return !REGION_KEYS.includes(activeRegion) ? !LIVE_EXTRA_REGIONS.has(`${k}:${activeRegion}`) : !LIVE?.steam?.[k];
-        }).slice(0, 60).map(r => String(r.extId));
-        for (const pid of preCands) {
-          if (visSteamIds.length < 60 && !visSteamIds.includes(pid)) visSteamIds.push(pid);
+      const visSwitchIds = pg.slice.filter(r => r.store === "nintendo_eshop" && r.extId).slice(0, 12).map(r => String(r.extId));
+      const visGogIds = pg.slice.filter(r => r.store === "gog" && r.extId).slice(0, 12).map(r => String(r.extId));
+      if (hasPriceOrAvailFilter) {
+        const savedDeals = f.deals, savedXDeals = f.xdeals, savedAvails = f.avails, savedXAvails = f.xavails;
+        f.deals = new Set(); f.xdeals = new Set(); f.avails = new Set(); f.xavails = new Set();
+        try {
+          const needSteamCold = (!REGION_KEYS.includes(activeRegion) || f.rkinds.has("bundle")) && !f.xstores.has("steam") && visSteamIds.length < 36;
+          const needSwitchCold = !f.xstores.has("nintendo_eshop") && !["hk", "jp", "us"].includes(activeRegion) && visSwitchIds.length < 12;
+          const needGogCold = !f.xstores.has("gog") && !["cn", "us"].includes(activeRegion) && visGogIds.length < 12;
+          if (needSteamCold || needSwitchCold || needGogCold) {
+            for (const r of RELEASES) {
+              if (!r.extId) continue;
+              if (r.store === "steam" && needSteamCold && visSteamIds.length < 60) {
+                const k = String(r.extId).toLowerCase();
+                const uncached = !REGION_KEYS.includes(activeRegion) ? !LIVE_EXTRA_REGIONS.has(`${k}:${activeRegion}`) : !LIVE?.steam?.[k];
+                if (uncached && !visSteamIds.includes(String(r.extId)) && matchesReleaseAgainstFacets(r, tokens, true)) {
+                  visSteamIds.push(String(r.extId));
+                }
+              } else if (r.store === "nintendo_eshop" && needSwitchCold && visSwitchIds.length < 12) {
+                const extK = String(r.extId);
+                if (!LIVE_MS_CACHE.has(`nintendo_eshop:${extK}:${activeRegion}`) && !visSwitchIds.includes(extK) && matchesReleaseAgainstFacets(r, tokens, true)) {
+                  visSwitchIds.push(extK);
+                }
+              } else if (r.store === "gog" && needGogCold && visGogIds.length < 12) {
+                const extK = String(r.extId);
+                if (!LIVE_MS_CACHE.has(`gog:${extK}:${activeRegion}`) && !visGogIds.includes(extK) && matchesReleaseAgainstFacets(r, tokens, true)) {
+                  visGogIds.push(extK);
+                }
+              }
+              if ((!needSteamCold || visSteamIds.length >= 60) && (!needSwitchCold || visSwitchIds.length >= 12) && (!needGogCold || visGogIds.length >= 12)) break;
+            }
+          }
+        } finally {
+          f.deals = savedDeals; f.xdeals = savedXDeals; f.avails = savedAvails; f.xavails = savedXAvails;
         }
       }
       if (visSteamIds.length) {
         void fetchEdgeLiveItems(visSteamIds, false, false);
       }
-      const visSwitchIds = pg.slice.filter(r => r.store === "nintendo_eshop" && r.extId).slice(0, 24).map(r => String(r.extId));
       if (visSwitchIds.length) void fetchEdgeMultiStoreItems("nintendo_eshop", visSwitchIds, false);
-      const visGogIds = pg.slice.filter(r => r.store === "gog" && r.extId).slice(0, 12).map(r => String(r.extId));
       if (visGogIds.length) void fetchEdgeMultiStoreItems("gog", visGogIds, false);
     };
 
@@ -4052,27 +4431,49 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const visWorkSteamIds = !f.xstores.has("steam")
     ? pg.slice.map(w => getSteamOff(w)?.[0]).filter(Boolean).map(String)
     : [];
-  if (!f.xstores.has("steam") && !REGION_KEYS.includes(activeRegion) && (f.deals.size || f.avails.size || f.sort === "price_asc" || f.sort === "price_desc" || f.sort === "disc_desc") && visWorkSteamIds.length < 36) {
-    const looseF = { ...f, deals: new Set(), avails: new Set() };
-    for (const w of pool) {
-      if (visWorkSteamIds.length >= 60) break;
-      if (!w.stAll.length || !matchesSingleWorkPreds(w, looseF)) continue;
-      if (tokens.length && !tokens.every(t => w.search.includes(t))) continue;
-      const relLoose = matchWorkReleases(w, looseF, activeRegion);
-      if (!relLoose.ok) continue;
-      const sOff = relLoose.steamOff || w.stAll[0];
-      const sKey = String(sOff?.[0] || "");
-      if (sKey && !LIVE_EXTRA_REGIONS.has(`${sKey}:${activeRegion}`) && !visWorkSteamIds.includes(sKey)) {
-        visWorkSteamIds.push(sKey);
+  const visSwIds = pg.slice.map(w => getMsOff(w)).filter(m => m?.[0] === "nintendo_eshop").slice(0, 12).map(m => String(m[1]));
+  const visGgIds = pg.slice.map(w => getMsOff(w)).filter(m => m?.[0] === "gog").slice(0, 12).map(m => String(m[1]));
+  const hasWorkPricePred = Boolean(f.deals.size || f.xdeals.size || f.avails.size || f.xavails.size || f.sort === "price_asc" || f.sort === "price_desc" || f.sort === "disc_desc");
+  if (hasWorkPricePred) {
+    const needSteamColdW = !f.xstores.has("steam") && !REGION_KEYS.includes(activeRegion) && visWorkSteamIds.length < 36;
+    const needSwColdW = !f.xstores.has("nintendo_eshop") && !["hk", "jp", "us"].includes(activeRegion) && visSwIds.length < 12;
+    const needGgColdW = !f.xstores.has("gog") && !["cn", "us"].includes(activeRegion) && visGgIds.length < 12;
+    if (needSteamColdW || needSwColdW || needGgColdW) {
+      const looseF = { ...f, deals: new Set(), xdeals: new Set(), avails: new Set(), xavails: new Set() };
+      for (const w of pool) {
+        if (!matchesSingleWorkPreds(w, looseF)) continue;
+        if (tokens.length && !tokens.every(t => w.search.includes(t))) continue;
+        const relLoose = matchWorkReleases(w, looseF, activeRegion);
+        if (!relLoose.ok) continue;
+        if (needSteamColdW && w.stAll.length && visWorkSteamIds.length < 60) {
+          const sOff = relLoose.steamOff || w.stAll[0];
+          const sKey = String(sOff?.[0] || "");
+          if (sKey && !LIVE_EXTRA_REGIONS.has(`${sKey}:${activeRegion}`) && !visWorkSteamIds.includes(sKey)) {
+            visWorkSteamIds.push(sKey);
+          }
+        }
+        if (needSwColdW && w.msAll.length && visSwIds.length < 12) {
+          const swOff = (relLoose.msOff?.[0] === "nintendo_eshop" ? relLoose.msOff : null) || w.msAll.find(m => m[0] === "nintendo_eshop");
+          const swKey = String(swOff?.[1] || "");
+          if (swKey && !LIVE_MS_CACHE.has(`nintendo_eshop:${swKey}:${activeRegion}`) && !visSwIds.includes(swKey)) {
+            visSwIds.push(swKey);
+          }
+        }
+        if (needGgColdW && w.msAll.length && visGgIds.length < 12) {
+          const ggOff = (relLoose.msOff?.[0] === "gog" ? relLoose.msOff : null) || w.msAll.find(m => m[0] === "gog");
+          const ggKey = String(ggOff?.[1] || "");
+          if (ggKey && !LIVE_MS_CACHE.has(`gog:${ggKey}:${activeRegion}`) && !visGgIds.includes(ggKey)) {
+            visGgIds.push(ggKey);
+          }
+        }
+        if ((!needSteamColdW || visWorkSteamIds.length >= 60) && (!needSwColdW || visSwIds.length >= 12) && (!needGgColdW || visGgIds.length >= 12)) break;
       }
     }
   }
   if (visWorkSteamIds.length) {
     void fetchEdgeLiveItems(visWorkSteamIds, false, false);
   }
-  const visSwIds = pg.slice.map(w => getMsOff(w)).filter(m => m?.[0] === "nintendo_eshop").slice(0, 24).map(m => m[1]);
   if (visSwIds.length) void fetchEdgeMultiStoreItems("nintendo_eshop", visSwIds, false);
-  const visGgIds = pg.slice.map(w => getMsOff(w)).filter(m => m?.[0] === "gog").slice(0, 12).map(m => m[1]);
   if (visGgIds.length) void fetchEdgeMultiStoreItems("gog", visGgIds, false);
 
   const hasStrictWorkOnlyPred = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.genres.size);
@@ -5165,7 +5566,36 @@ function renderAwardGroupsHtml(rawRecs, edNameById = new Map()) {
 }
 
 function renderVersionsComparisonTable(detail, currentRid = "") {
-  const offers = detail?.offers ?? [];
+  const staticOffers = detail?.offers ?? [];
+  const offers = [...staticOffers];
+  const wMem = detail?.id ? WORK_BY_ID.get(detail.id) : null;
+  if (wMem?.vers?.length) {
+    const knownRids = new Set(staticOffers.map(o => o.rid).filter(Boolean));
+    for (const v of wMem.vers) {
+      if (!v?._edgeAdded || !v[10]) continue;
+      const synRid = v._edgeRid || makeReleaseId(v[0], v[10]);
+      if (knownRids.has(synRid)) continue;
+      knownRids.add(synRid);
+      offers.unshift({
+        rid: synRid,
+        store: v[0],
+        name: detail.t || wMem.title,
+        edition: v[7],
+        year: detail.yr || wMem.year || null,
+        sale: "live",
+        systems: v[1] || [],
+        status: v[8] || "owned",
+        share: v[2] || "none",
+        kind: v[9] || "game",
+        prod_kind: "game",
+        role: "base_game",
+        acq: v[4] || null,
+        ord: v[5] ?? null,
+        prec: v[6] || null,
+        url: v[0] === "steam" ? `https://store.steampowered.com/app/${v[10]}/` : defaultMultiStoreUrl(v[0], v[10]),
+      });
+    }
+  }
   const rawEditions = detail?.editions ?? [];
   const offerEdIds = new Set(offers.map(o => o.ed_id).filter(Boolean));
   const extraEditions = rawEditions.filter(ed => {
@@ -5180,7 +5610,15 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
     const oAid = o.store === "steam" ? extractSteamAid(o.url) : null;
     const oBid = o.store === "steam" && !oAid ? extractSteamBundleId(o.url) : null;
     const oRefId = oAid || (oBid ? `b:${oBid}` : null);
-    const msExtId = (o.store === "nintendo_eshop" || o.store === "gog") && rid.includes(":") ? rid.split(":").slice(1).join(":") : null;
+    const msExtId = (o.store === "nintendo_eshop" || o.store === "gog") && rid.includes(":") ? rid.split(":").pop() : null;
+    const dynSteamOwn = oAid ? LIVE_OWNED_MAP.get(Number(oAid)) : null;
+    const dynMsOwn = msExtId ? LIVE_MS_OWNED_MAP.get(`${o.store}:${msExtId}`) : (rid.includes(":") ? LIVE_MS_OWNED_MAP.get(`${o.store}:${rid.split(":").pop()}`) : null);
+    const effStatus = (o.status === "unowned" && (dynSteamOwn || dynMsOwn)) ? "owned" : o.status;
+    const effShare = effStatus === "owned" && (!o.share || o.share === "none")
+      ? (dynSteamOwn?.shareable ? "steam_family" : (dynMsOwn?.shareMode || o.share))
+      : o.share;
+    const effAcq = o.acq || dynSteamOwn?.acqAt || dynMsOwn?.acqAt || null;
+    const effPrec = o.prec || (effAcq ? "observed_sync" : null);
     const baseCode = { live: 1, delisted: 2, upcoming: 3, cn_locked: 4 }[o.sale] ?? (o.delisted ? 2 : 1);
     const stPill = oRefId
       ? renderSteamOfferPill(oRefId, baseCode, {
@@ -5202,13 +5640,13 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
     const regMatrix = oAid ? renderFourRegionMatrixHtml(oAid, baseCode) : "";
 
     let ownBadge = "";
-    if (o.status === "unowned") {
+    if (effStatus === "unowned") {
       ownBadge = `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
-    } else if (o.share && o.share !== "none") {
-      ownBadge = `<span class="badge badge-share">${esc(SHARE_LABELS[o.share] || o.share)}</span>`;
-    } else if (o.status === "borrowed_family") {
+    } else if (effShare && effShare !== "none") {
+      ownBadge = `<span class="badge badge-share">${esc(SHARE_LABELS[effShare] || effShare)}</span>`;
+    } else if (effStatus === "borrowed_family") {
       ownBadge = `<span class="badge badge-subtle">家庭共享借入</span>`;
-    } else if (o.status === "historical") {
+    } else if (effStatus === "historical") {
       ownBadge = `<span class="badge badge-subtle">历史记录</span>`;
     } else if (o.kind === "demo") {
       ownBadge = `<span class="badge badge-nom">仅有试玩版</span>`;
@@ -5216,7 +5654,7 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
       ownBadge = `<span class="badge badge-owned">已拥有</span>`;
     }
 
-    const acqCell = o.status === "unowned" ? "—" : formatAcqLabel(o.acq, o.ord, o.prec, false);
+    const acqCell = effStatus === "unowned" ? "—" : formatAcqLabel(effAcq, o.ord, effPrec, false);
     const prodLabel = o.role === "included_work"
       ? (o.prod_kind === "dlc" ? "收录于合集 (DLC)" : "收录于合集")
       : o.prod_kind === "dlc"
@@ -5437,9 +5875,19 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
 
     const needsAwards = summary.noms > 0 || Boolean(detail.awards?.length) || Boolean(detail.rel_works?.some(rw => rw.aws?.length));
     const workSteamAids = [...new Set((summary.stAll ?? []).map(s => Number(s[0])).filter(Boolean))];
+    const workSwitchIds = [...new Set([
+      ...(summary.msAll ?? []).filter(m => m[0] === "nintendo_eshop").map(m => String(m[1])),
+      ...(detail.offers ?? []).filter(o => o.store === "nintendo_eshop" && o.rid?.includes(":")).map(o => o.rid.split(":").pop()),
+    ].filter(Boolean))];
+    const workGogIds = [...new Set([
+      ...(summary.msAll ?? []).filter(m => m[0] === "gog").map(m => String(m[1])),
+      ...(detail.offers ?? []).filter(o => o.store === "gog" && o.rid?.includes(":")).map(o => o.rid.split(":").pop()),
+    ].filter(Boolean))];
     await Promise.all([
       needsAwards ? ensureAwardsLoaded() : Promise.resolve(),
       workSteamAids.length ? fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false) : Promise.resolve(),
+      workSwitchIds.length ? fetchEdgeMultiStoreItems("nintendo_eshop", workSwitchIds.slice(0, 6), false) : Promise.resolve(),
+      workGogIds.length ? fetchEdgeMultiStoreItems("gog", workGogIds.slice(0, 6), false) : Promise.resolve(),
     ]);
   } catch (err) {
     if (seq !== ROUTE_SEQ) return;
@@ -5538,18 +5986,23 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     const primarySteamOffer = (detail.offers ?? []).find(o => primaryWorkAid && String(extractSteamAid(o.url) || o.ext_id || "") === String(primaryWorkAid));
     const primaryBundleOffer = !primaryWorkAid ? (detail.offers ?? []).find(o => extractSteamBundleId(o.url)) : null;
     const primaryBundleId = primaryBundleOffer ? extractSteamBundleId(primaryBundleOffer.url) : null;
-    const primaryMsOffer = !primaryWorkAid && !primaryBundleId
-      ? (detail.offers ?? []).find(o => o.store === "nintendo_eshop" || o.store === "gog")
-      : null;
-    const primaryMsExt = primaryMsOffer?.rid?.includes(":") ? primaryMsOffer.rid.split(":").slice(1).join(":") : null;
-    const compareTargetName = primarySteamOffer?.name || primaryBundleOffer?.name || primaryMsOffer?.name || detail.t;
-    const allRegFoldHtml = primaryWorkAid
-      ? renderAllRegionsFoldHtml({ appid: primaryWorkAid, label: compareTargetName })
-      : primaryBundleId
-        ? renderAllRegionsFoldHtml({ bundleid: primaryBundleId, label: compareTargetName })
-        : (primaryMsOffer && primaryMsExt
-          ? renderAllRegionsFoldHtml({ store: primaryMsOffer.store, msid: primaryMsExt, label: compareTargetName })
-          : "");
+    const primarySwitchOffer = (detail.offers ?? []).find(o => o.store === "nintendo_eshop" && o.rid?.includes(":"));
+    const primarySwitchExt = primarySwitchOffer ? primarySwitchOffer.rid.split(":").pop() : ((summary.msAll ?? []).find(m => m[0] === "nintendo_eshop")?.[1] || null);
+    const primaryGogOffer = (detail.offers ?? []).find(o => o.store === "gog" && o.rid?.includes(":"));
+    const primaryGogExt = primaryGogOffer ? primaryGogOffer.rid.split(":").pop() : ((summary.msAll ?? []).find(m => m[0] === "gog")?.[1] || null);
+    const foldBlocks = [];
+    if (primaryWorkAid) {
+      foldBlocks.push(renderAllRegionsFoldHtml({ appid: primaryWorkAid, label: primarySteamOffer?.name || detail.t }));
+    } else if (primaryBundleId) {
+      foldBlocks.push(renderAllRegionsFoldHtml({ bundleid: primaryBundleId, label: primaryBundleOffer?.name || detail.t }));
+    }
+    if (primarySwitchExt) {
+      foldBlocks.push(renderAllRegionsFoldHtml({ store: "nintendo_eshop", msid: primarySwitchExt, label: primarySwitchOffer?.name || detail.t }));
+    }
+    if (primaryGogExt) {
+      foldBlocks.push(renderAllRegionsFoldHtml({ store: "gog", msid: primaryGogExt, label: primaryGogOffer?.name || detail.t }));
+    }
+    const allRegFoldHtml = foldBlocks.join("");
     offersHtml = `<section class="panel-box">
       <h2>发行版本与获取渠道</h2>
       ${steamRelBanner}
@@ -5710,7 +6163,9 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
 function renderAllRegionsFoldHtml({ appid = null, bundleid = null, store = "steam", msid = null, label = "" } = {}) {
   if (!appid && !bundleid && !msid) return "";
   const storeLbl = store === "nintendo_eshop" ? "Nintendo eShop " : store === "gog" ? "GOG " : "";
-  return `<details class="all-regions-fold" data-allreg-store="${esc(store)}" data-allreg-msid="${esc(msid || "")}" data-allreg-appid="${appid || ""}" data-allreg-bundleid="${bundleid || ""}">
+  const cacheKey = msid ? `${store}:${msid}` : (appid ? `app:${appid}` : `bundle:${bundleid}`);
+  const isOpen = OPEN_ALLREG_KEYS.has(cacheKey);
+  return `<details class="all-regions-fold"${isOpen ? " open" : ""} data-allreg-key="${esc(cacheKey)}" data-allreg-store="${esc(store)}" data-allreg-msid="${esc(msid || "")}" data-allreg-appid="${appid || ""}" data-allreg-bundleid="${bundleid || ""}">
     <summary>
       <span>查看${esc(storeLbl)}各地区价格${label ? ` · ${esc(label)}` : ""}</span>
       <small class="all-reg-inline-stat" style="color:#475569;font-weight:500">正在查询各地区价格… ▾</small>
@@ -5732,13 +6187,18 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
   if (forceRefresh) ALL_REGIONS_CACHE.delete(cacheKey);
   foldEl.dataset.loaded = "1";
   try {
+    const nowMs = Date.now();
     let data = ALL_REGIONS_CACHE.get(cacheKey);
+    if (data && nowMs - (data._cachedAt || 0) > 300000) {
+      ALL_REGIONS_CACHE.delete(cacheKey);
+      data = null;
+    }
     if (!data) {
       let baseQs = "";
       if (msid && foldStore === "nintendo_eshop") {
         const sp = MULTISTORE_PRICES?.switch?.[msid];
         const qp = new URLSearchParams({ store: "nintendo_eshop" });
-        if (/^[0-9a-f]{16}$/i.test(msid)) qp.set("tid", msid);
+        if (/^0[14]00[0-9a-f]{12}$/i.test(msid)) qp.set("tid", msid.toLowerCase());
         else qp.set("nsuid", msid);
         if (sp?.[10]) qp.set("hk", String(sp[10]));
         if (sp?.[11]) qp.set("jp", String(sp[11]));
@@ -5753,10 +6213,12 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       const resp = await fetch(`${EDGE_API}/v1/all-regions?${qs}`, { signal: AbortSignal.timeout(12000) });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       data = await resp.json();
+      if (data && typeof data === "object") data._cachedAt = Date.now();
       if (data?.ok && (data.allOk || ((data.totalRegions ?? 0) > 0 && (data.okCount ?? 0) === data.totalRegions))) {
         ALL_REGIONS_CACHE.set(cacheKey, data);
       }
     }
+    const snapTs = data?._cachedAt || nowMs;
     const regs = data?.regions || {};
     if (foldStore === "steam" && !msid) {
       const sLiveKey = bundleid ? `b:${bundleid}` : String(appid);
@@ -5764,7 +6226,10 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       for (const [rk, rv] of Object.entries(regs)) {
         if (!rv || rv.st === -1) continue;
         if (!REGION_KEYS.includes(rk) && REGION_META[rk]) {
-          LIVE_EXTRA_REGIONS.set(`${sLiveKey}:${rk}`, rv);
+          const prevEx = LIVE_EXTRA_REGIONS.get(`${sLiveKey}:${rk}`);
+          if (!prevEx || typeof prevEx !== "object" || snapTs >= (prevEx._ts || 0)) {
+            LIVE_EXTRA_REGIONS.set(`${sLiveKey}:${rk}`, { ...rv, _ts: snapTs });
+          }
         }
       }
       const toCompactP = rv => {
@@ -5787,7 +6252,37 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       }
     } else if (msid) {
       for (const [rk, rv] of Object.entries(regs)) {
-        if (rv && rv.st !== -1) LIVE_MS_CACHE.set(`${foldStore}:${msid}:${rk}`, rv);
+        if (rv && rv.st !== -1) {
+          const prevMs = LIVE_MS_CACHE.get(`${foldStore}:${msid}:${rk}`);
+          if (!prevMs || snapTs >= (prevMs._ts || 0)) {
+            LIVE_MS_CACHE.set(`${foldStore}:${msid}:${rk}`, { ...rv, _ts: snapTs });
+          }
+        }
+      }
+      if (foldStore === "nintendo_eshop") {
+        const prevCn = LIVE_MS_CACHE.get(`nintendo_eshop:${msid}:cn`);
+        if (!prevCn || snapTs >= (prevCn._ts || 0)) {
+          const refSlot = regs.hk?.st === 1 ? ["hk", "港服"] : regs.jp?.st === 1 ? ["jp", "日服"] : regs.us?.st === 1 ? ["us", "美服"] : null;
+          if (refSlot) {
+            LIVE_MS_CACHE.set(`nintendo_eshop:${msid}:cn`, {
+              ...regs[refSlot[0]],
+              priceReg: refSlot[0],
+              isRefMarket: true,
+              localSt: -1,
+              mktNote: refSlot[1],
+              _ts: snapTs,
+            });
+          }
+        }
+      }
+      const parentPanel = foldEl.closest(".panel-box");
+      const msGridEl = parentPanel ? $(".ms-reg-price-grid", parentPanel) : null;
+      if (msGridEl && msGridEl.dataset.msid) {
+        msGridEl.innerHTML = renderMultiStoreFourRegionCardsInnerHtml(
+          msGridEl.dataset.store,
+          msGridEl.dataset.msid,
+          Number(msGridEl.dataset.baseSt || 1)
+        );
       }
     }
     const regionPool = foldStore === "steam"
@@ -5876,7 +6371,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         }
       }
       return `<div class="all-reg-item${isCur ? " is-cur" : ""}${isLow ? " is-low" : ""}${isLock ? " is-lock" : ""}">
-        <div class="all-reg-name">${esc(rm.name)}<small>${esc(rm.cur)}</small>${isCur ? ` <span class="badge badge-subtle" style="padding:0 4px;font-size:0.66rem">当前</span>` : ""}</div>
+        <div class="all-reg-name">${esc(rm.name)}<small>${esc(cell.cur || rm.cur)}</small>${isCur ? ` <span class="badge badge-subtle" style="padding:0 4px;font-size:0.66rem">当前</span>` : ""}</div>
         <div class="all-reg-price">${rightHtml}</div>
       </div>`;
     }).join("");
@@ -5956,6 +6451,62 @@ function renderReleaseFourRegionCards(aid, baseStCode) {
   return `<section class="panel-box">
     <h2>Steam 各地区价格</h2>
     <div class="reg-price-grid" data-aid="${esc(sAid)}" data-base-st="${esc(String(baseStCode ?? 1))}">${cards}</div>
+    ${foldHtml}
+  </section>`;
+}
+
+function renderMultiStoreFourRegionCardsInnerHtml(store, extId, baseStCode) {
+  const coreKeys = store === "nintendo_eshop" ? ["hk", "jp", "us", "eu"] : ["cn", "us", "eu", "pl"];
+  const showKeys = coreKeys.includes(activeRegion) ? coreKeys : [activeRegion, ...coreKeys.slice(0, 3)];
+  return showKeys.map(rk => {
+    const m = REGION_META[rk] || REGION_META.cn;
+    const inf = getMultiStoreOfferInfo(store, extId, rk, baseStCode);
+    const liveRec = LIVE_MS_CACHE.get(`${store}:${extId}:${rk}`);
+    const effCur = liveRec?.cur || (inf?.isRefMarket && REGION_META[inf.priceReg]?.cur) || m.cur;
+    const isAct = rk === activeRegion;
+    let stateLine = inf?.mktNote ? `${inf.mktNote}参考` : "在售";
+    let priceLine = "—";
+    let subLine = "";
+    let isSale = false;
+    if (!inf || inf.status === "delisted") {
+      stateLine = "已下架";
+    } else if (inf.status === "upcoming") {
+      stateLine = "即将发售";
+    } else if (inf.status === "locked") {
+      stateLine = `${m.name}未上架`;
+    } else if (inf.priceKind === "free") {
+      priceLine = "免费";
+    } else if (inf.priceKind === "sale") {
+      isSale = true;
+      stateLine = `${inf.mktNote ? `${inf.mktNote} · ` : ""}特卖 -${inf.discPct}%`;
+      priceLine = inf.fmtOverride || fmtRegPrice(inf.priceReg || rk, inf.finalVal);
+      const origS = inf.fmtOrigOverride || fmtRegPrice(inf.priceReg || rk, inf.origVal, false);
+      const endS = fmtSaleEnd(inf.endTs);
+      subLine = [origS ? `原价 ${origS}` : "", endS ? `截止 ${endS}` : ""].filter(Boolean).join(" · ");
+    } else if (inf.priceKind === "regular") {
+      priceLine = inf.fmtOverride || fmtRegPrice(inf.priceReg || rk, inf.finalVal);
+    } else {
+      priceLine = "正在查询…";
+      stateLine = "展开下方查看各地区价格";
+    }
+    return `<div class="reg-price-card${isAct ? " is-active" : ""}${isSale ? " is-sale" : ""}">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>${esc(m.name)} (${esc(effCur)})</strong>
+        ${isAct ? `<span class="badge badge-subtle">当前地区</span>` : ""}
+      </div>
+      <div style="font-size:1.1rem;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums">${esc(priceLine)}</div>
+      <div style="font-size:0.78rem;color:var(--ink-secondary)">${esc(stateLine)}</div>
+      ${subLine ? `<div style="font-size:0.73rem;color:var(--ink-muted)">${esc(subLine)}</div>` : ""}
+    </div>`;
+  }).join("");
+}
+
+function renderMultiStoreReleaseRegionCards(store, storeName, extId, baseStCode, label = "") {
+  const cards = renderMultiStoreFourRegionCardsInnerHtml(store, extId, baseStCode);
+  const foldHtml = renderAllRegionsFoldHtml({ store, msid: extId, label });
+  return `<section class="panel-box">
+    <h2>${esc(storeName)} 各地区价格</h2>
+    <div class="reg-price-grid ms-reg-price-grid" data-store="${esc(store)}" data-msid="${esc(String(extId))}" data-base-st="${esc(String(baseStCode ?? 1))}">${cards}</div>
     ${foldHtml}
   </section>`;
 }
@@ -6138,6 +6689,9 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
         }
       }
     }
+  } else if (rel && (rel.store === "nintendo_eshop" || rel.store === "gog") && rel.extId) {
+    await fetchEdgeMultiStoreItems(rel.store, [rel.extId], false);
+    if (seq !== ROUTE_SEQ) return;
   }
 
   if (!rel) {
@@ -6195,7 +6749,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   const regionCardsHtml = rel.store === "steam" && rel.extId
     ? renderReleaseFourRegionCards(rel.extId, rel.saleCode)
     : ((rel.store === "nintendo_eshop" || rel.store === "gog") && rel.extId
-      ? `<section class="panel-box"><h2>${esc(storeName)} 各地区价格</h2>${renderAllRegionsFoldHtml({ store: rel.store, msid: rel.extId, label: rel.name })}</section>`
+      ? renderMultiStoreReleaseRegionCards(rel.store, storeName, rel.extId, rel.saleCode, rel.name)
       : "");
 
   // Contained / Parent Works Section
@@ -6419,14 +6973,12 @@ async function route(keepScroll = false) {
   } else if (view === "work") {
     await renderWorkDetail(params.get("id") || "", seq);
     if (seq === ROUTE_SEQ) {
-      const wf = $("#work-detail-container .all-regions-fold");
-      if (wf) void loadAllRegionsIntoFold(wf);
+      $$("#work-detail-container .all-regions-fold").forEach(wf => { void loadAllRegionsIntoFold(wf); });
     }
   } else if (view === "release") {
     await renderReleaseDetail(params.get("id") || "", seq);
     if (seq === ROUTE_SEQ) {
-      const rf = $("#release-detail-container .all-regions-fold");
-      if (rf) void loadAllRegionsIntoFold(rf);
+      $$("#release-detail-container .all-regions-fold").forEach(rf => { void loadAllRegionsIntoFold(rf); });
     }
   }
 
@@ -6452,14 +7004,7 @@ async function boot() {
     MAINSTREAM_WORKS = CATALOG.works.map(r => applyLiveToWork(hydrateWork(r, false)));
     ALL_WORKS = MAINSTREAM_WORKS;
     for (const w of MAINSTREAM_WORKS) {
-      WORK_BY_ID.set(w.id, w);
-      const tk1 = compactAlnumKey(w.title);
-      if (tk1 && !WORK_BY_NORM_TITLE.has(tk1)) WORK_BY_NORM_TITLE.set(tk1, w);
-      const tk2 = compactAlnumKey(w.subtitle);
-      if (tk2 && !WORK_BY_NORM_TITLE.has(tk2)) WORK_BY_NORM_TITLE.set(tk2, w);
-      for (const s of w.stAll) {
-        if (s[0]) WORK_BY_STEAM_AID.set(Number(s[0]), w);
-      }
+      indexWorkIntoLookupMaps(w);
     }
     initCatalogFilters();
     $("#btn-live-sync")?.addEventListener("click", () => void triggerManualLiveSync());
@@ -6519,8 +7064,13 @@ async function boot() {
     });
     document.addEventListener("toggle", e => {
       const el = e.target;
-      if (el instanceof HTMLDetailsElement && el.classList.contains("all-regions-fold") && el.open) {
-        void loadAllRegionsIntoFold(el);
+      if (el instanceof HTMLDetailsElement && el.classList.contains("all-regions-fold")) {
+        const k = el.dataset.allregKey || "";
+        if (k) {
+          if (el.open) OPEN_ALLREG_KEYS.add(k);
+          else OPEN_ALLREG_KEYS.delete(k);
+        }
+        if (el.open) void loadAllRegionsIntoFold(el);
       }
     }, true);
 
