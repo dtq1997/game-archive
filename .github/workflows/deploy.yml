@@ -183,6 +183,20 @@ jobs:
         with:
           path: '_site'
 
+      - name: Ensure Pages artifact metadata is indexed before deployment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for i in $(seq 1 15); do
+            CNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length' 2>/dev/null || echo 0)
+            if [ "${CNT:-0}" -ge 1 ]; then
+              echo "Artifact github-pages indexed (attempt $i)."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Proceeding to deploy-pages after polling timeout."
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
