@@ -478,9 +478,12 @@ a:hover { text-decoration: underline; }
 
 .facet-row {
   display: grid;
-  grid-template-columns: 62px 1fr;
+  grid-template-columns: 62px minmax(0, 1fr);
   align-items: start;
   gap: 8px;
+}
+.facet-row > * {
+  min-width: 0;
 }
 .facet-label {
   font-size: 0.76rem;
@@ -528,6 +531,8 @@ a:hover { text-decoration: underline; }
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 .facet-inline-selects select {
   height: 29px;
@@ -537,6 +542,7 @@ a:hover { text-decoration: underline; }
   background: #fff;
   font-size: 0.79rem;
   color: var(--ink);
+  min-width: 0;
   max-width: 100%;
 }
 
@@ -1776,6 +1782,38 @@ a:hover { text-decoration: underline; }
   font-variant-numeric: tabular-nums;
 }
 .all-reg-locked-list { margin: 6px 0 8px; font-size: 0.8rem; color: #9a3412; }
+.badge-revoked {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  text-decoration: line-through;
+}
+.badge-res {
+  background: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+.res-group-block + .res-group-block {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.res-subhead {
+  margin: 0 0 8px;
+  font-size: 0.86rem;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+.price-low-note {
+  margin: 8px 0 6px;
+  font-size: 0.8rem;
+  color: #047857;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  font-variant-numeric: tabular-nums;
+}
 
 @media (max-width: 760px) {
   .topbar-stats { display: none; }
@@ -1783,7 +1821,7 @@ a:hover { text-decoration: underline; }
   .seg-tab { padding: 5px 8px; font-size: 0.79rem; }
   .edition-banner { flex-direction: column; align-items: flex-start; }
   .facet-columns { grid-template-columns: 1fr; }
-  .facet-row { grid-template-columns: 56px 1fr; }
+  .facet-row { grid-template-columns: 56px minmax(0, 1fr); }
   .detail-hero { grid-template-columns: 1fr; }
   .detail-cover-box { max-width: 200px; margin: 0 auto; }
   .sector-grid, .ballot-grid, .rel-works-grid { grid-template-columns: 1fr; }

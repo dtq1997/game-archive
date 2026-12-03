@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261203-1">
-  <script type="module" src="./assets/app.js?v=20261203-1"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261203-2">
+  <script type="module" src="./assets/app.js?v=20261203-2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -189,6 +189,24 @@
               </div>
 
               <div class="facet-row">
+                <span class="facet-label">研究与引荐</span>
+                <div>
+                  <div class="facet-pills" data-facet="res">
+                    <button type="button" data-val="" class="fpill active">不限</button>
+                    <button type="button" data-val="grp:study" class="fpill" title="GDC 开发报告、GMTK 等机制视频拆解或 Boss Fight Books 专著">深度报告或拆解</button>
+                    <button type="button" data-val="grp:dev_talk" class="fpill">GDC 等开发报告</button>
+                    <button type="button" data-val="grp:design_essay" class="fpill">GMTK 等视频拆解</button>
+                    <button type="button" data-val="grp:monograph_canon" class="fpill">专著与正典书单</button>
+                    <button type="button" data-val="grp:som" class="fpill">谜之声</button>
+                    <button type="button" data-val="grp:connoisseur_pick" class="fpill">名家鉴赏引荐</button>
+                  </div>
+                  <div class="facet-inline-selects" style="margin-top:6px">
+                    <select id="f-resource" aria-label="专题研究、书单与鉴赏来源"><option value="">全部专题、书单与鉴赏来源</option></select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="facet-row">
                 <span class="facet-label">类型与年份</span>
                 <div class="facet-inline-selects">
                   <select id="f-genre" aria-label="游戏类型"><option value="">全部游戏类型</option></select>
@@ -309,6 +327,7 @@
           <button type="button" class="seg-tab active" data-award-mode="overview">按奖项浏览</button>
           <button type="button" class="seg-tab" data-award-mode="explorer">搜索历届名单</button>
           <button type="button" class="seg-tab" data-award-mode="pools">参赛、参展与推荐</button>
+          <button type="button" class="seg-tab" data-award-mode="resources">专题解析与书单</button>
         </div>
         <div id="awards-inline-stats" class="inline-stats"></div>
       </div>
@@ -463,6 +482,67 @@
         <div id="pl-banner" class="edition-banner" hidden></div>
         <div id="pl-results"></div>
         <div id="pl-pagination" class="pagination"></div>
+      </div>
+
+      <div id="awards-resources" hidden>
+        <form id="res-form" class="filter-panel" role="search">
+          <div class="control-bar">
+            <input id="res-q" name="q" type="search" aria-label="搜索专题解析、书单或鉴赏记录" placeholder="搜索游戏名、报告标题、频道、主讲人或备注…" autocomplete="off">
+            <div class="control-bar-right">
+              <span id="res-count" class="result-count"></span>
+              <button type="reset" id="res-reset" class="btn-ghost" hidden>重置</button>
+            </div>
+          </div>
+          <div class="select-grid select-grid-5">
+            <label><span>资源分组</span>
+              <select name="group" id="res-group">
+                <option value="">全部分组</option>
+                <option value="dev_talk">开发者复盘与行业报告</option>
+                <option value="design_essay">深度机制与文化视频拆解</option>
+                <option value="monograph_canon">专著、正典书单与满分殿堂</option>
+                <option value="connoisseur_pick">独立鉴赏与播主引荐</option>
+                <option value="showcase_direct">官方独立直面会</option>
+              </select>
+            </label>
+            <label><span>具体频道或书单</span>
+              <select name="rseries" id="res-series"><option value="">全部来源</option></select>
+            </label>
+            <label><span>收录形式</span>
+              <select name="role" id="res-role">
+                <option value="">全部形式</option>
+                <option value="0">专篇主讲</option>
+                <option value="1">重点案例</option>
+                <option value="2">正典收录</option>
+                <option value="3">实况或鉴赏引荐</option>
+                <option value="4">片段提及</option>
+              </select>
+            </label>
+            <label><span>商店与在售状态</span>
+              <select name="store" id="res-store">
+                <option value="">全部商店与状态</option>
+                <option value="steam_sale">当前地区打折中</option>
+                <option value="steam_cn">当前地区在售</option>
+                <option value="steam_cn_locked">当前地区不可购买（其他地区有售）</option>
+                <option value="steam_live">任一地区在售</option>
+                <option value="gog">GOG</option>
+                <option value="nintendo_eshop">Nintendo Switch</option>
+                <option value="nintendo_nso">Switch 会员库</option>
+                <option value="no_steam">无 Steam 版</option>
+              </select>
+            </label>
+            <label><span>收藏状态</span>
+              <select name="own_state" id="res-own-state">
+                <option value="">不限</option>
+                <option value="owned">已拥有</option>
+                <option value="unowned">未拥有</option>
+                <option value="shareable">支持家庭共享或无 DRM</option>
+              </select>
+            </label>
+          </div>
+        </form>
+        <div id="res-banner" class="edition-banner" hidden></div>
+        <div id="res-results"></div>
+        <div id="res-pagination" class="pagination"></div>
       </div>
     </section>
 

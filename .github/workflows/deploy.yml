@@ -50,6 +50,13 @@ jobs:
             if git cat-file -e FETCH_HEAD:live.json 2>/dev/null; then
               git show FETCH_HEAD:live.json > data/live.json
             fi
+            if git cat-file -e FETCH_HEAD:price_lows.json 2>/dev/null; then
+              git show FETCH_HEAD:price_lows.json > data/price_lows.json
+            fi
+            mkdir -p .cache/history
+            for hf in $(git ls-tree --name-only FETCH_HEAD history/ 2>/dev/null || true); do
+              git show "FETCH_HEAD:${hf}" > ".cache/${hf}"
+            done
           elif [ "$LS_RC" -ne 2 ]; then
             echo "Failed to query origin/live-data (exit $LS_RC); aborting to protect state history." >&2
             exit "$LS_RC"
@@ -87,6 +94,12 @@ jobs:
           AUTH_HEADER=$(git config --get http.https://github.com/.extraheader || true)
           WORK_TMP=$(mktemp -d)
           cp data/live.json "$WORK_TMP/live.json"
+          if [ -f data/price_lows.json ]; then
+            cp data/price_lows.json "$WORK_TMP/price_lows.json"
+          fi
+          if [ -d .cache/history ]; then
+            cp -R .cache/history "$WORK_TMP/history"
+          fi
           if [ -f .cache/live_state.json ]; then
             cp .cache/live_state.json "$WORK_TMP/live_state.json"
           fi
@@ -128,6 +141,9 @@ jobs:
           set -e
           if [ "$LS_RC" -eq 0 ]; then
             git fetch --depth=1 origin live-data
+            if git cat-file -e FETCH_HEAD:price_lows.json 2>/dev/null; then
+              git show FETCH_HEAD:price_lows.json > data/price_lows.json
+            fi
             if git cat-file -e FETCH_HEAD:live.json 2>/dev/null; then
               git show FETCH_HEAD:live.json > .cache/branch_live.json
               python3 -c '

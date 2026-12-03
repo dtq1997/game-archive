@@ -344,13 +344,43 @@ const FACET_CHIP_LABELS = {
     gog_drm_free: "GOG 无 DRM",
     borrowed: "家庭共享借入",
   },
+  res: {
+    "grp:study": "深度报告或拆解",
+    "grp:dev_talk": "GDC 等开发报告",
+    "grp:design_essay": "GMTK 等视频拆解",
+    "grp:monograph_canon": "专著与正典书单",
+    "grp:som": "谜之声",
+    "grp:connoisseur_pick": "名家鉴赏引荐",
+    "grp:showcase_direct": "官方独立直面会",
+    "grp:any": "任一专题、书单或鉴赏收录",
+  },
 };
+
+const RES_GROUP_LABELS = {
+  dev_talk: "开发者复盘与行业报告",
+  design_essay: "深度机制与文化视频拆解",
+  monograph_canon: "专著、正典书单与满分殿堂",
+  connoisseur_pick: "独立鉴赏与播主引荐",
+  showcase_direct: "官方独立直面会",
+};
+const RES_GROUP_BITS = {
+  dev_talk: 1,
+  design_essay: 2,
+  monograph_canon: 4,
+  connoisseur_pick: 8,
+  showcase_direct: 16,
+  som: 32,
+  study: 64,
+};
+const RES_ROLE_LABELS = ["专篇主讲", "重点案例", "正典收录", "实况或鉴赏引荐", "片段提及"];
 
 let CATALOG = null;
 let LIVE = null;
 let MULTISTORE_PRICES = { gog: {}, switch: {} };
 let AWARDS = null;
 let POOLS = null;
+let RESOURCES = null;
+let PRICE_LOWS = null;
 let COLLECTION = null;
 let RELEASES = null;
 let VN_LOADED = false;
@@ -369,10 +399,14 @@ let RELEASES_BY_STORE = new Map();
 let RELEASES_PROMISE = null;
 let AWARDS_PROMISE = null;
 let POOLS_PROMISE = null;
+let RESOURCES_PROMISE = null;
+let PRICE_LOWS_PROMISE = null;
 let COLLECTION_PROMISE = null;
 let LIVE_SALE_VER = 0;
 let UNOWNED_SALE_CNT_CACHE = { key: "", val: null };
 let SERIES_SHORT_MAP = new Map();
+let RES_SERIES_LIST = [];
+let RES_SERIES_BY_ID = new Map();
 
 function indexReleaseByStore(rel, unshift = false) {
   if (!rel || !rel.store) return;
@@ -2040,13 +2074,14 @@ function hydrateWork(row, isVnSpecialist = false) {
       deck: null, spct: null, scnt: null, mc: null, oc: null, vndb: vndb ?? null, vndb_v: null, thinky: 0,
       shard, st: null, stAll: [], msAll: [], nso: [], awMask: 0, seriesIds: [], domCounts: null, maxDomOrgs: 0, hl: [],
       specMask: 0, specHl: null, poolMask: 0, poolTags: [],
+      resSeriesIds: [], resGroupMask: 0,
       acq: acq ?? null, acqMask: acqMask ?? 0,
       tier: "specialist_vn",
       _search: null,
       _searchParts: [title, subtitle, dev, acq?.[1]],
     };
   }
-  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw] = row;
+  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic] = row;
   const vList = vers ?? [];
   const ownVers = vList.filter(v => v[8] === "owned");
   const borrowedVers = vList.filter(v => v[8] === "borrowed_family");
@@ -2081,12 +2116,29 @@ function hydrateWork(row, isVnSpecialist = false) {
   }
   const acqSearchBits = acq && acq[0] !== "abandon" ? [acq[1]] : [];
   const nsoSearchBits = nso.length ? ["nso", "switch online", "会员库", ...nso.map(n => n[1])] : [];
+  const resSeriesIds = [];
+  let resGroupMask = 0;
+  if (Array.isArray(resRaw) && resRaw.length) {
+    for (const enc of resRaw) {
+      const ridx = enc >> 3;
+      const rbits = enc & 7;
+      const rSer = RES_SERIES_LIST[ridx];
+      if (!rSer) continue;
+      resSeriesIds.push(rSer.id);
+      const gBit = RES_GROUP_BITS[rSer.group] || 0;
+      resGroupMask |= gBit;
+      if (rSer.id === "som-video" || rSer.id === "som-curator") resGroupMask |= RES_GROUP_BITS.som;
+      if (rSer.group === "dev_talk" || rSer.group === "design_essay" || (rSer.group === "monograph_canon" && (rbits & 1))) {
+        resGroupMask |= RES_GROUP_BITS.study;
+      }
+    }
+  }
   return {
     id, title, subtitle, year, cov, icon,
     genres: genres ?? [], plats: plats ?? [], dev,
     wins: wins ?? 0, noms: noms ?? 0,
     vers: vList, ownVers, borrowedVers,
-    deck, spct, scnt: scnt ?? null, mc, oc: null,
+    deck, spct, scnt: scnt ?? null, mc, oc: ocStatic ?? null,
     vndb: vndb ?? null, vndb_v: null, thinky: thinky ? 1 : 0,
     shard, st: st ?? null, stAll, msAll, nso,
     awMask: awMask ?? 0,
@@ -2100,6 +2152,8 @@ function hydrateWork(row, isVnSpecialist = false) {
     specHl: specHl ?? null,
     poolMask: poolMask ?? 0,
     poolTags: pTags,
+    resSeriesIds,
+    resGroupMask,
     acq: acq ?? null,
     acqMask: acqMask ?? 0,
     tier: "mainstream",
@@ -2231,6 +2285,16 @@ function matchesQualVal(w, q) {
   return true;
 }
 
+function matchesResVal(w, rv) {
+  if (!rv) return true;
+  if (rv === "grp:any") return (w.resGroupMask ?? 0) !== 0;
+  if (rv.startsWith("grp:")) {
+    const bit = RES_GROUP_BITS[rv.slice(4)] || 0;
+    return bit !== 0 && ((w.resGroupMask ?? 0) & bit) !== 0;
+  }
+  return Boolean(w.resSeriesIds?.includes(rv));
+}
+
 function matchesSingleWorkPreds(w, f, skipYear = false) {
   if (!w) return false;
   const serSet = f.seriesSet instanceof Set ? f.seriesSet : (f.series ? new Set([f.series]) : new Set());
@@ -2241,6 +2305,8 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
   const xdomSet = f.xdoms instanceof Set ? f.xdoms : new Set();
   const qualSet = f.quals instanceof Set ? f.quals : new Set();
   const xqualSet = f.xquals instanceof Set ? f.xquals : new Set();
+  const resSet = f.resSet instanceof Set ? f.resSet : (f.res ? new Set([f.res]) : new Set());
+  const xresSet = f.xres instanceof Set ? f.xres : new Set();
   const genSet = f.genres instanceof Set ? f.genres : (f.genre ? new Set([f.genre]) : new Set());
   const xgenSet = f.xgenres instanceof Set ? f.xgenres : new Set();
   const yrSet = skipYear ? new Set() : (f.years instanceof Set ? f.years : (f.year ? new Set([f.year]) : new Set()));
@@ -2278,6 +2344,12 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
     if (matchesQualVal(w, xq)) return false;
   }
 
+  // 3b. Verified in-depth studies, canons & connoisseur picks (positive = OR; negative = AND NOT)
+  if (resSet.size > 0 && ![...resSet].some(rv => matchesResVal(w, rv))) return false;
+  for (const xrv of xresSet) {
+    if (matchesResVal(w, xrv)) return false;
+  }
+
   // 4. Genre & Year
   if (genSet.size > 0 && ![...genSet].some(g => w.genres.includes(g))) return false;
   for (const xg of xgenSet) {
@@ -2293,7 +2365,7 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
 function hasAnyNegWorkFilter(f) {
   return Boolean(
     f.xawards?.size || f.xseries?.size || f.xdoms?.size
-    || f.xquals?.size || f.xgenres?.size
+    || f.xquals?.size || f.xres?.size || f.xgenres?.size
   );
 }
 
@@ -2304,6 +2376,7 @@ function matchesNegWorkVeto(w, f) {
   for (const xav of (f.xawards || [])) if (matchesAwardVal(w, xav, serScope)) return true;
   for (const xdv of (f.xdoms || [])) if (matchesDomVal(w, xdv)) return true;
   for (const xq of (f.xquals || [])) if (matchesQualVal(w, xq)) return true;
+  for (const xrv of (f.xres || [])) if (matchesResVal(w, xrv)) return true;
   for (const xg of (f.xgenres || [])) if (w.genres.includes(xg)) return true;
   return false;
 }
@@ -2968,6 +3041,8 @@ function parseFacetsFromParams(viewName, params) {
     xdoms: splitCsvSet(params.get("xdom")),
     quals: splitCsvSet(params.get("qual")),
     xquals: splitCsvSet(params.get("xqual")),
+    resSet: splitCsvSet(params.get("res")),
+    xres: splitCsvSet(params.get("xres")),
     genres: splitCsvSet(params.get("genre")),
     xgenres: splitCsvSet(params.get("xgenre")),
     years: splitCsvSet(rawYr),
@@ -3054,7 +3129,7 @@ function parseFacetsFromParams(viewName, params) {
   // Ensure disjoint positive vs negative within each facet (negative wins if both supplied)
   for (const [pos, neg] of [
     [f.rkinds, f.xrkinds], [f.awards, f.xawards], [f.seriesSet, f.xseries], [f.doms, f.xdoms],
-    [f.quals, f.xquals], [f.genres, f.xgenres], [f.years, f.xyears], [f.stores, f.xstores],
+    [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.stores, f.xstores],
     [f.prods, f.xprods], [f.avails, f.xavails], [f.deals, f.xdeals], [f.owns, f.xowns], [f.systems, f.xsystems],
   ]) {
     for (const x of neg) pos.delete(x);
@@ -3069,6 +3144,7 @@ function syncSingleFacetMirrors(f) {
   f.award = firstSetVal(f.awards);
   f.series = firstSetVal(f.seriesSet);
   f.dom = firstSetVal(f.doms);
+  f.res = firstSetVal(f.resSet);
   f.genre = firstSetVal(f.genres);
   f.year = firstSetVal(f.years);
   f.store = firstSetVal(f.stores);
@@ -3097,6 +3173,7 @@ function facetsToParams(f, mode) {
   emitPair("series", "xseries", f.seriesSet, f.xseries);
   emitPair("dom", "xdom", f.doms, f.xdoms);
   emitPair("qual", "xqual", f.quals, f.xquals);
+  emitPair("res", "xres", f.resSet, f.xres);
   emitPair("genre", "xgenre", f.genres, f.xgenres);
   emitPair("year", "xyear", f.years, f.xyears);
   if (mode === "works" && f.incVn) p.set("vn", "1");
@@ -3723,6 +3800,47 @@ async function ensurePoolsLoaded(preloadedRawPromise = null) {
   return POOLS_PROMISE;
 }
 
+async function ensureResourcesLoaded(preloadedRawPromise = null) {
+  if (RESOURCES) return;
+  if (!RESOURCES_PROMISE) {
+    RESOURCES_PROMISE = (async () => {
+      RESOURCES = (preloadedRawPromise ? await preloadedRawPromise : null) || await loadJson("./data/resources.json");
+      initResourcesUI();
+    })().catch(err => {
+      RESOURCES_PROMISE = null;
+      throw err;
+    });
+  }
+  return RESOURCES_PROMISE;
+}
+
+async function ensurePriceLowsLoaded() {
+  if (PRICE_LOWS) return PRICE_LOWS;
+  if (!PRICE_LOWS_PROMISE) {
+    PRICE_LOWS_PROMISE = loadJson("./data/price_lows.json")
+      .then(data => { PRICE_LOWS = data; return data; })
+      .catch(() => { PRICE_LOWS_PROMISE = null; return null; });
+  }
+  return PRICE_LOWS_PROMISE;
+}
+
+function formatSteamPriceLowNote(aid, reg = activeRegion) {
+  if (!PRICE_LOWS?.steam || !aid) return "";
+  const rec = PRICE_LOWS.steam[String(aid)];
+  if (!rec) return "";
+  const targetReg = rec[reg] ? reg : (rec.cn ? "cn" : (rec.us ? "us" : Object.keys(rec)[0]));
+  const lowArr = targetReg ? rec[targetReg] : null;
+  if (!Array.isArray(lowArr) || lowArr[0] == null) return "";
+  const [lowVal, maxPct, lowDt] = lowArr;
+  const priceTxt = fmtRegPrice(targetReg, lowVal, false);
+  if (!priceTxt) return "";
+  const sinceTxt = String(PRICE_LOWS.since || lowDt || "").slice(0, 7);
+  const regLabel = targetReg === activeRegion ? "" : `${REGION_META[targetReg]?.name || targetReg.toUpperCase()} `;
+  const pctTxt = maxPct > 0 ? `（最高 -${maxPct}%）` : "";
+  const dtTxt = lowDt ? `，记录于 ${lowDt}` : "";
+  return `自 ${sinceTxt || "2026-11"} 起${regLabel}本站记录最低价：${priceTxt}${pctTxt}${dtTxt}`;
+}
+
 async function ensureCollectionLoaded(preloadedRawPromise = null) {
   if (!COLLECTION) {
     if (!COLLECTION_PROMISE) {
@@ -3960,9 +4078,33 @@ function matchingPoolTagForDom(w, dom) {
   return null;
 }
 
+function formatWorkResHighlight(w) {
+  const ids = w?.resSeriesIds;
+  if (!ids?.length) return "";
+  const prio = id => {
+    const s = RES_SERIES_BY_ID.get(id);
+    if (!s) return 9;
+    if (ACTIVE_FACETS?.resSet?.has(id)) return -1;
+    if (ACTIVE_FACETS?.resSet?.has("grp:som") && (id === "som-video" || id === "som-curator")) return -1;
+    if (s.group === "dev_talk") return 0;
+    if (s.group === "design_essay") return 1;
+    if (s.group === "monograph_canon") return 2;
+    if (s.group === "connoisseur_pick") return 3;
+    return 4;
+  };
+  const sorted = [...ids].sort((a, b) => prio(a) - prio(b));
+  const labels = sorted.slice(0, 2).map(id => RES_SERIES_BY_ID.get(id)?.short || id);
+  const extra = sorted.length > 2 ? ` 等 ${sorted.length} 项` : "";
+  return `专题与引荐：${labels.join(" · ")}${extra}`;
+}
+
 function effectiveWorkAwardLines(w) {
   const base = w?.hl ?? [];
   const activeDom = ACTIVE_FACETS?.dom || "";
+  if (ACTIVE_FACETS?.resSet?.size > 0 && w?.resSeriesIds?.length) {
+    const rLine = formatWorkResHighlight(w);
+    if (rLine) return [rLine, base[0]].filter(Boolean);
+  }
   if (activeDom.startsWith("tag:")) {
     const ti = SPEC_TAG_INDEX[activeDom.slice(4)];
     const specLine = ti != null ? w?.specHl?.[String(ti)] : null;
@@ -3977,6 +4119,10 @@ function effectiveWorkAwardLines(w) {
   }
   if (!base.length && w?.poolTags?.length) {
     return w.poolTags.slice(0, 2);
+  }
+  if (!base.length && w?.resSeriesIds?.length) {
+    const rLine = formatWorkResHighlight(w);
+    if (rLine) return [rLine];
   }
   return base;
 }
@@ -4566,6 +4712,19 @@ function initCatalogFilters() {
   $("#f-award-series").innerHTML = `<option value="">全部 ${srList.length} 个奖项系列</option>` +
     srList.map(sr => `<option value="${esc(sr.id)}">${esc(sr.name)}</option>`).join("");
 
+  const resSel = $("#f-resource");
+  if (resSel && RES_SERIES_LIST.length) {
+    const grpOrder = ["dev_talk", "design_essay", "monograph_canon", "connoisseur_pick", "showcase_direct"];
+    resSel.innerHTML = `<option value="">全部 ${RES_SERIES_LIST.length} 个专题、书单与鉴赏来源</option>` +
+      grpOrder.map(gk => {
+        const list = RES_SERIES_LIST.filter(s => s.group === gk && s.linked > 0);
+        if (!list.length) return "";
+        return `<optgroup label="${esc(RES_GROUP_LABELS[gk] || gk)}">` +
+          list.map(s => `<option value="${esc(s.id)}">${esc(s.name)} (${fmtNum(s.linked)})</option>`).join("") +
+          `</optgroup>`;
+      }).join("");
+  }
+
   const platCounts = new Map();
   const genreCounts = new Map();
   const years = new Set();
@@ -4630,6 +4789,7 @@ function syncFacetControlsUI(f, mode) {
 
   const facetSetPairs = {
     award: [f.awards, f.xawards],
+    res: [f.resSet, f.xres],
     store: [f.stores, f.xstores],
     prod: [f.prods, f.xprods],
     avail: [f.avails, f.xavails],
@@ -4649,6 +4809,11 @@ function syncFacetControlsUI(f, mode) {
   });
   $("#f-award-series").value = f.seriesSet.size === 1 ? firstSetVal(f.seriesSet) : "";
   $("#f-domain").value = f.doms.size === 1 ? firstSetVal(f.doms) : "";
+  const fResEl = $("#f-resource");
+  if (fResEl) {
+    const onlyRes = f.resSet.size === 1 ? firstSetVal(f.resSet) : "";
+    fResEl.value = onlyRes && !onlyRes.startsWith("grp:") ? onlyRes : "";
+  }
   $("#f-genre").value = f.genres.size === 1 ? firstSetVal(f.genres) : "";
   $("#f-year").value = f.years.size === 1 ? firstSetVal(f.years) : "";
   $("#f-system").value = f.systems.size === 1 ? firstSetVal(f.systems) : "";
@@ -4698,6 +4863,7 @@ function syncFacetControlsUI(f, mode) {
   pushSetChips(f.seriesSet, f.xseries, v => `奖项系列：${SERIES_SHORT_MAP.get(v)?.short || v}`);
   pushSetChips(f.doms, f.xdoms, v => FACET_CHIP_LABELS.dom[v] || v);
   pushSetChips(f.quals, f.xquals, v => FACET_CHIP_LABELS.qual[v] || v);
+  pushSetChips(f.resSet, f.xres, v => FACET_CHIP_LABELS.res[v] || `专题与引荐：${RES_SERIES_BY_ID.get(v)?.short || v}`);
   pushSetChips(f.genres, f.xgenres, v => `类型：${v}`);
   pushSetChips(f.years, f.xyears, v => `年份：${fmtYearDisp(v)}`);
   if (mode === "works" && f.incVn) {
@@ -4815,9 +4981,9 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const xsystemsArr = f.xsystems.size > 0 ? [...f.xsystems] : null;
   const yearsArr = f.years.size > 0 ? [...f.years] : null;
   const xyearsArr = f.xyears.size > 0 ? [...f.xyears] : null;
-  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.genres.size);
+  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.resSet.size || f.genres.size);
   const posWorkOnly = hasPosWorkFilter
-    ? { ...f, xawards: new Set(), xseries: new Set(), xdoms: new Set(), xquals: new Set(), xgenres: new Set() }
+    ? { ...f, xawards: new Set(), xseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set() }
     : null;
   const hasNegWork = hasAnyNegWorkFilter(f);
   const allowRefSwitchRel = !SWITCH_NATIVE_REGS.has(activeRegion) && f.stores.size === 1 && f.stores.has("nintendo_eshop");
@@ -5207,17 +5373,24 @@ function initAwardsUI() {
 }
 
 function renderAwardsView(params) {
-  const isPools = params.get("mode") === "pools" || Boolean(params.get("pool"));
+  const isRes = params.get("mode") === "resources" || Boolean(params.get("rseries"));
+  const isPools = !isRes && (params.get("mode") === "pools" || Boolean(params.get("pool")));
   const hasQuery = ["series", "edition", "year", "domain", "sector", "q", "result", "store", "own_state", "mac"].some(k => params.get(k));
-  awardMode = isPools ? "pools" : (params.get("mode") === "explorer" || hasQuery ? "explorer" : "overview");
+  awardMode = isRes ? "resources" : isPools ? "pools" : (params.get("mode") === "explorer" || hasQuery ? "explorer" : "overview");
   $$("[data-award-mode]").forEach(b => b.classList.toggle("active", b.dataset.awardMode === awardMode));
   $("#awards-overview").hidden = awardMode !== "overview";
   $("#awards-explorer").hidden = awardMode !== "explorer";
   $("#awards-pools").hidden = awardMode !== "pools";
+  const resViewEl = $("#awards-resources");
+  if (resViewEl) resViewEl.hidden = awardMode !== "resources";
   lastListHash = location.hash || "#awards";
   if (awardMode === "overview") return;
   if (awardMode === "pools") {
     renderPoolsView(params);
+    return;
+  }
+  if (awardMode === "resources") {
+    renderResourcesView(params);
     return;
   }
 
@@ -5465,8 +5638,9 @@ function renderCeremonyBallot(records, activeSeries = "", editionUrl = "") {
   const buildCardHtml = (catZh, { orig, dom, items }) => {
     const allWinsShowcase = items.length >= 6 && items.every(r => r[8] === "winner" || r[8] === "inductee" || r[8] === "jury_selection");
     const lis = items.map(r => {
-      const [, , , , tkind, wid, disp, roleNote, res, place, tied, score, curl] = r;
-      const isWin = res === "winner" || res === "inductee";
+      const [, , , , tkind, wid, disp, roleNote, res, place, tied, score, curl, , , isRev] = r;
+      const isRevoked = Boolean(isRev);
+      const isWin = !isRevoked && (res === "winner" || res === "inductee");
       const w = wid ? WORK_BY_ID.get(wid) : null;
       const isGameWork = Boolean(w);
       const thumbUrl = w?.cov ? coverUrl(w.cov, "card") : null;
@@ -5503,7 +5677,7 @@ function renderCeremonyBallot(records, activeSeries = "", editionUrl = "") {
           </div>
         </div>
         <div style="text-align:right;flex-shrink:0">
-          <span class="badge ${badgeCls}">${esc(rankText)}</span>
+          ${isRevoked ? `<span class="badge badge-revoked" title="官方后续取消或撤销此项奖项">已撤销</span> ` : ""}<span class="badge ${isRevoked ? "badge-subtle" : badgeCls}">${esc(rankText)}</span>
           ${scoreStr ? `<div class="nominee-score">${esc(scoreStr)}</div>` : ""}
           ${showItemSource ? `<div style="margin-top:2px;font-size:0.72rem"><a href="${esc(curl)}" target="_blank" rel="noopener noreferrer">来源 ↗</a></div>` : ""}
         </div>
@@ -5548,7 +5722,8 @@ function renderCeremonyBallot(records, activeSeries = "", editionUrl = "") {
 
 function renderAwardsTable(records) {
   const rows = records.map(r => {
-    const [edIdx, catZh, catOrig, dom, , wid, disp, roleNote, res, place, tied, score, curl] = r;
+    const [edIdx, catZh, catOrig, dom, , wid, disp, roleNote, res, place, tied, score, curl, , , isRev] = r;
+    const isRevoked = Boolean(isRev);
     const [eid, sid, yr, edLbl] = AWARDS.editions[edIdx];
     const sr = SERIES_BY_ID.get(sid);
     const w = wid ? WORK_BY_ID.get(wid) : null;
@@ -5572,7 +5747,7 @@ function renderAwardsTable(records) {
         <small style="color:#64748b">${esc(AWARDS.domains[dom] || "")}${catOrig && catOrig !== "未注明类别" ? ` · ${esc(catOrig)}` : ""}</small>
       </td>
       <td>
-        <span class="badge ${resultBadgeClass(res, place)}">${esc(rankText)}</span>
+        ${isRevoked ? `<span class="badge badge-revoked" title="官方后续取消或撤销此项奖项">已撤销</span> ` : ""}<span class="badge ${isRevoked ? "badge-subtle" : resultBadgeClass(res, place)}">${esc(rankText)}</span>
         ${scoreStr ? `<div class="nominee-score">${esc(scoreStr)}</div>` : ""}
       </td>
       <td>
@@ -5854,6 +6029,216 @@ function syncPoolsFromForm(changedName) {
   next.set("mode", "pools");
   for (const k of ["pool", "year", "outcome", "store", "own_state"]) {
     if (changedName === "pool" && k === "year") continue;
+    if (form.elements[k].value) next.set(k, form.elements[k].value);
+  }
+  const q = form.elements.q.value.trim();
+  if (q) next.set("q", q);
+  navigate("awards", next, true);
+}
+
+let RESOURCES_SERIES_BY_ID = new Map();
+
+function initResourcesUI() {
+  if (!RESOURCES) return;
+  RESOURCES_SERIES_BY_ID = new Map(RESOURCES.series.map((rs, idx) => [rs.id, { ...rs, idx }]));
+  const grpOrder = ["dev_talk", "design_essay", "monograph_canon", "connoisseur_pick", "showcase_direct"];
+  const serSel = $("#res-series");
+  if (serSel) {
+    serSel.innerHTML = `<option value="">全部 ${RESOURCES.series.length} 个来源 (${fmtNum(RESOURCES.items.length)} 条)</option>` +
+      grpOrder.map(gk => {
+        const list = RESOURCES.series.filter(rs => rs.group === gk && rs.count > 0);
+        if (!list.length) return "";
+        return `<optgroup label="${esc(RES_GROUP_LABELS[gk] || gk)}">` +
+          list.map(rs => `<option value="${esc(rs.id)}">${esc(rs.name)} (${fmtNum(rs.count)})</option>`).join("") +
+          `</optgroup>`;
+      }).join("");
+  }
+}
+
+function formatTsLinkText(tsSec) {
+  if (!tsSec || tsSec <= 0) return "查看来源 ↗";
+  const m = Math.floor(tsSec / 60);
+  const s = tsSec % 60;
+  return `空降 ${m}:${String(s).padStart(2, "0")} ↗`;
+}
+
+function renderResourcesView(params) {
+  if (!RESOURCES) return;
+  const form = $("#res-form");
+  if (!form) return;
+  const groupF = params.get("group") ?? "";
+  const rseriesF = params.get("rseries") ?? "";
+  const roleF = params.get("role") ?? "";
+  const storeF = params.get("store") ?? "";
+  const ownRaw = params.get("own_state") ?? "";
+  const q = params.get("q") ?? "";
+
+  form.elements.group.value = groupF;
+  const grpOrder = ["dev_talk", "design_essay", "monograph_canon", "connoisseur_pick", "showcase_direct"];
+  const availSeries = RESOURCES.series.filter(rs => rs.count > 0 && (!groupF || rs.group === groupF));
+  $("#res-series").innerHTML = `<option value="">全部来源 (${availSeries.length})</option>` +
+    grpOrder.filter(gk => !groupF || gk === groupF).map(gk => {
+      const list = availSeries.filter(rs => rs.group === gk);
+      if (!list.length) return "";
+      return `<optgroup label="${esc(RES_GROUP_LABELS[gk] || gk)}">` +
+        list.map(rs => `<option value="${esc(rs.id)}">${esc(rs.name)} (${fmtNum(rs.count)})</option>`).join("") +
+        `</optgroup>`;
+    }).join("");
+  form.elements.rseries.value = availSeries.some(rs => rs.id === rseriesF) ? rseriesF : "";
+  const activeSerId = form.elements.rseries.value;
+  const activeSerMeta = activeSerId ? RESOURCES_SERIES_BY_ID.get(activeSerId) : null;
+  form.elements.role.value = roleF;
+  form.elements.store.value = storeF;
+  form.elements.own_state.value = ownRaw;
+  form.elements.q.value = q;
+
+  const bannerEl = $("#res-banner");
+  if (activeSerMeta) {
+    bannerEl.hidden = false;
+    bannerEl.innerHTML = `<div>
+      <h2>${esc(activeSerMeta.name)}</h2>
+      <p>${esc(activeSerMeta.creator)} · ${esc(activeSerMeta.desc || "")}</p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;flex-wrap:wrap">
+      <span class="badge badge-subtle">共 ${fmtNum(activeSerMeta.count)} 条 · 已关联作品页 ${fmtNum(activeSerMeta.linked)} 条</span>
+      <a class="btn-ghost" style="display:inline-flex;align-items:center" href="#works?res=${encodeURIComponent(activeSerMeta.id)}">在作品库筛选 →</a>
+      ${activeSerMeta.url ? `<a class="btn-ghost" style="display:inline-flex;align-items:center" href="${esc(activeSerMeta.url)}" target="_blank" rel="noopener noreferrer">频道或原页 ↗</a>` : ""}
+    </div>`;
+  } else {
+    bannerEl.hidden = true;
+  }
+
+  const hasAnyFilter = Boolean(groupF || activeSerId || roleF !== "" || storeF || ownRaw || q.trim());
+  $("#res-reset").hidden = !hasAnyFilter;
+
+  if (!hasAnyFilter) {
+    const activeCount = RESOURCES.series.filter(rs => rs.count > 0).length;
+    $("#res-count").innerHTML = `共 <strong>${activeCount}</strong> 个专题、书单与鉴赏来源 · <strong>${fmtNum(RESOURCES.items.length)}</strong> 条收录`;
+    $("#res-pagination").innerHTML = "";
+    const blocksHtml = grpOrder.map(gk => {
+      const list = RESOURCES.series.filter(rs => rs.group === gk && rs.count > 0);
+      if (!list.length) return "";
+      const cards = list.map(rs => `<article class="series-card">
+        <div class="series-card-head">
+          <div>
+            <h3><a href="#awards?mode=resources&rseries=${encodeURIComponent(rs.id)}">${esc(rs.name)}</a></h3>
+            <small>${esc(rs.creator)}</small>
+          </div>
+          <div style="text-align:right">
+            <span class="badge badge-res">${fmtNum(rs.count)} 条</span>
+            <span class="badge badge-subtle">作品页 ${fmtNum(rs.linked)}</span>
+          </div>
+        </div>
+        <p class="series-desc">${esc(rs.desc || "")}</p>
+        <div style="margin-top:8px;display:flex;gap:8px;font-size:0.78rem">
+          <a href="#awards?mode=resources&rseries=${encodeURIComponent(rs.id)}">浏览目录 →</a>
+          ${rs.linked > 0 ? `<a href="#works?res=${encodeURIComponent(rs.id)}">在作品库筛选 →</a>` : ""}
+        </div>
+      </article>`).join("");
+      return `<section class="sector-block">
+        <div class="sector-heading"><h2>${esc(RES_GROUP_LABELS[gk] || gk)}</h2><span style="font-size:0.82rem;color:#64748b">${list.length} 个来源</span></div>
+        <div class="sector-grid">${cards}</div>
+      </section>`;
+    }).join("");
+    $("#res-results").innerHTML = blocksHtml;
+    return;
+  }
+
+  const needWorkCheck = Boolean(storeF || ownRaw);
+  const subParams = new URLSearchParams();
+  if (storeF) subParams.set("store", storeF);
+  if (ownRaw === "shareable") subParams.set("own", "share_any");
+  else if (ownRaw) subParams.set("own", ownRaw);
+  const { f: resRelFacets } = parseFacetsFromParams("works", subParams);
+  const tokens = normSearch(q).split(/\s+/).filter(Boolean);
+  const roleNum = roleF !== "" ? Number(roleF) : null;
+
+  const matches = RESOURCES.items.filter(it => {
+    const [ridx, rc, aspect, title, speaker, , , , note, wid, rawGame] = it;
+    const rs = RESOURCES.series[ridx];
+    if (!rs) return false;
+    if (groupF && rs.group !== groupF) return false;
+    if (activeSerMeta && ridx !== activeSerMeta.idx) return false;
+    if (roleNum !== null && rc !== roleNum) return false;
+    const w = wid ? WORK_BY_ID.get(wid) : null;
+    if (needWorkCheck) {
+      if (storeF === "no_steam" && !w) {
+        if (ownRaw) return false;
+      } else if (!w || !matchWorkReleases(w, resRelFacets, activeRegion).ok) {
+        return false;
+      }
+    }
+    if (tokens.length) {
+      const hay = normSearch([title, speaker, aspect, note, rawGame, rs.name, rs.short, w?.title, w?.subtitle].filter(Boolean).join(" "));
+      if (!tokens.every(t => hay.includes(t))) return false;
+    }
+    return true;
+  });
+
+  const linkedWids = new Set(matches.map(it => it[9]).filter(Boolean));
+  $("#res-count").innerHTML = `<strong>${fmtNum(matches.length)}</strong> 条收录` +
+    (linkedWids.size ? `（涉及 <strong>${fmtNum(linkedWids.size)}</strong> 部作品）` : "");
+
+  const pg = paginateList(matches, params.get("page"), 50);
+  const rowsHtml = pg.slice.map(it => {
+    const [ridx, rc, aspect, title, speaker, yr, url, tsSec, note, wid, rawGame] = it;
+    const rs = RESOURCES.series[ridx];
+    const w = wid ? WORK_BY_ID.get(wid) : null;
+    const ownPill = w ? ballotOwnedPillHtml(w) : "";
+    const stLink = w ? workAcquisitionHtml(w, false, true) : "";
+    const roleLbl = RES_ROLE_LABELS[rc] || "收录";
+    const roleCls = rc === 0 ? "badge-gold" : rc === 1 ? "badge-res" : rc === 2 ? "badge-thinky" : "badge-subtle";
+    const gameLabel = w?.title || rawGame || title;
+    return `<tr>
+      <td style="white-space:nowrap">
+        <a href="#awards?mode=resources&rseries=${encodeURIComponent(rs.id)}"><strong>${esc(rs.short)}</strong></a>
+        ${yr ? `<div style="font-size:0.75rem;color:#64748b">${yr} 年</div>` : ""}
+      </td>
+      <td>
+        ${wid && w ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(gameLabel)}</strong></a>` : `<strong>${esc(gameLabel)}</strong>`}
+        ${w?.year ? `<small style="color:#64748b;margin-left:4px">(${w.year})</small>` : ""}
+        ${w?.dev ? `<div style="font-size:0.75rem;color:#64748b">${esc(w.dev)}</div>` : ""}
+      </td>
+      <td>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:2px">
+          <span class="badge ${roleCls}">${esc(roleLbl)}</span>
+          ${aspect ? `<span class="badge badge-subtle">${esc(aspect)}</span>` : ""}
+        </div>
+        <div style="font-size:0.84rem;font-weight:500">${esc(title)}</div>
+        ${speaker && speaker !== rs.creator ? `<div style="font-size:0.75rem;color:#64748b">${esc(speaker)}</div>` : ""}
+        ${note ? `<div style="font-size:0.75rem;color:#475569;margin-top:2px">${esc(note)}</div>` : ""}
+      </td>
+      <td>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+          ${ownPill}
+          ${stLink || (!w ? `<span style="color:#94a3b8;font-size:0.78rem">—</span>` : "")}
+        </div>
+      </td>
+      <td style="white-space:nowrap">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(formatTsLinkText(tsSec))}</a>` : "—"}</td>
+    </tr>`;
+  }).join("");
+
+  $("#res-results").innerHTML = pg.slice.length
+    ? `<div class="data-table-wrap"><table class="data-table">
+        <thead><tr><th>来源与年份</th><th>对应游戏</th><th>专题内容与备注</th><th>收藏与商店价格</th><th>链接</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table></div>`
+    : `<div class="empty-state">没有找到符合条件的专题解析或书单记录。</div>`;
+
+  renderPagination($("#res-pagination"), pg.page, pg.totalPages, nextP => {
+    const next = new URLSearchParams(params);
+    next.set("mode", "resources");
+    next.set("page", String(nextP));
+    navigate("awards", next, false);
+  });
+}
+
+function syncResourcesFromForm(changedName) {
+  const form = $("#res-form");
+  const next = new URLSearchParams();
+  next.set("mode", "resources");
+  for (const k of ["group", "rseries", "role", "store", "own_state"]) {
+    if (changedName === "group" && k === "rseries") continue;
     if (form.elements[k].value) next.set(k, form.elements[k].value);
   }
   const q = form.elements.q.value.trim();
@@ -6152,12 +6537,14 @@ function renderDetailAddonRows(list, currentRid = "") {
 }
 
 function renderAwardGroupsHtml(rawRecs, edNameById = new Map()) {
-  if (!rawRecs?.length || !AWARDS) return { groupsHtml: "", winCnt: 0, inductCnt: 0, nomCnt: 0, rankCnt: 0, mentionCnt: 0, seriesCount: 0 };
-  const winCnt = rawRecs.filter(r => r[8] === "winner").length;
-  const inductCnt = rawRecs.filter(r => r[8] === "inductee").length;
-  const rankCnt = rawRecs.filter(r => r[8] === "ranked").length;
-  const mentionCnt = rawRecs.filter(r => r[8] === "honorable_mention" || r[8] === "jury_selection").length;
-  const nomCnt = rawRecs.length - winCnt - inductCnt - rankCnt - mentionCnt;
+  if (!rawRecs?.length || !AWARDS) return { groupsHtml: "", winCnt: 0, inductCnt: 0, nomCnt: 0, rankCnt: 0, mentionCnt: 0, revokedCnt: 0, seriesCount: 0 };
+  const activeRecs = rawRecs.filter(r => !r[15]);
+  const revokedCnt = rawRecs.length - activeRecs.length;
+  const winCnt = activeRecs.filter(r => r[8] === "winner").length;
+  const inductCnt = activeRecs.filter(r => r[8] === "inductee").length;
+  const rankCnt = activeRecs.filter(r => r[8] === "ranked").length;
+  const mentionCnt = activeRecs.filter(r => r[8] === "honorable_mention" || r[8] === "jury_selection").length;
+  const nomCnt = activeRecs.length - winCnt - inductCnt - rankCnt - mentionCnt;
   const byEdGroup = new Map();
   const seriesSeen = new Set();
   for (const r of rawRecs) {
@@ -6175,8 +6562,9 @@ function renderAwardGroupsHtml(rawRecs, edNameById = new Map()) {
       ? `${edLbl} (${yr}) · ${sr?.name || sid}${hname?.includes("主题") ? " · " + hname.split("·").slice(1).join("·").trim() : ""}`
       : `${edLbl} ${sr?.name || sid}`;
     const itemsHtml = list.map(r => {
-      const [, catZh, catOrig, dom, , , , roleNote, res, place, tied, score, curl, , nomEdRef] = r;
-      const isWin = res === "winner" || res === "inductee";
+      const [, catZh, catOrig, dom, , , , roleNote, res, place, tied, score, curl, , nomEdRef, isRev] = r;
+      const isRevoked = Boolean(isRev);
+      const isWin = !isRevoked && (res === "winner" || res === "inductee");
       const rankText = place
         ? `第 ${place} 名${tied ? " (并列)" : ""}`
         : `${RESULT_LABELS[res] || res}`;
@@ -6190,7 +6578,7 @@ function renderAwardGroupsHtml(rawRecs, edNameById = new Map()) {
           ${roleNote ? `<div style="font-size:0.77rem;color:#475569;margin-top:2px">${esc(roleNote)}</div>` : ""}
         </div>
         <div style="text-align:right;flex-shrink:0">
-          <span class="badge ${resultBadgeClass(res, place)}">${esc(rankText)}</span>
+          ${isRevoked ? `<span class="badge badge-revoked" title="官方后续取消或撤销此项奖项">已撤销</span> ` : ""}<span class="badge ${isRevoked ? "badge-subtle" : resultBadgeClass(res, place)}">${esc(rankText)}</span>
           ${scoreStr ? `<div class="nominee-score">${esc(scoreStr)}</div>` : ""}
           ${curl ? `<div style="margin-top:2px;font-size:0.72rem"><a href="${esc(curl)}" target="_blank" rel="noopener noreferrer">来源 ↗</a></div>` : ""}
         </div>
@@ -6204,7 +6592,7 @@ function renderAwardGroupsHtml(rawRecs, edNameById = new Map()) {
       <ul class="nominee-list">${itemsHtml}</ul>
     </div>`;
   }).join("");
-  return { groupsHtml, winCnt, inductCnt, nomCnt, rankCnt, mentionCnt, seriesCount: seriesSeen.size };
+  return { groupsHtml, winCnt, inductCnt, nomCnt, rankCnt, mentionCnt, revokedCnt, seriesCount: seriesSeen.size };
 }
 
 const LANG_TOKEN_LABELS = [
@@ -6906,6 +7294,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     await Promise.all([
       needsAwards ? ensureAwardsLoaded() : Promise.resolve(),
       workSteamAids.length ? fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false) : Promise.resolve(),
+      workSteamAids.length ? ensurePriceLowsLoaded() : Promise.resolve(),
       workSwitchIds.length ? fetchEdgeMultiStoreItems("nintendo_eshop", workSwitchIds.slice(0, 6), false) : Promise.resolve(),
       workGogIds.length ? fetchEdgeMultiStoreItems("gog", workGogIds.slice(0, 6), false) : Promise.resolve(),
     ]);
@@ -6932,7 +7321,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const borrowedOnly = !ownVers.length && (summary.borrowedVers?.length > 0);
   const deckOwned = ownVers.find(v => v[3] === "verified" || v[3] === "playable")?.[3] || summary.deck;
   const effMc = summary.mc ?? detail.mc;
-  const effOc = summary.oc ?? null;
+  const effOc = summary.oc ?? detail.oc ?? null;
   const effVndb = summary.vndb ?? detail.vndb;
   const effVndbV = summary.vndb_v ?? detail.vndb_v;
   const effSpct = summary.spct ?? detail.spct;
@@ -7022,11 +7411,13 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     }
 
     const allRegFoldHtml = renderWorkAllRegionsSectionHtml(detail, summary);
+    const workPriceLowNote = primaryWorkAid ? formatSteamPriceLowNote(primaryWorkAid, activeRegion) : "";
     offersHtml = `<section class="panel-box">
       <h2>发行版本谱系与获取渠道</h2>
       ${steamRelBanner}
       ${nsoSubsBanner}
       ${verTableHtml}
+      ${workPriceLowNote ? `<div class="price-low-note">${esc(workPriceLowNote)}</div>` : ""}
       ${allRegFoldHtml}
       ${chHtml}
     </section>`;
@@ -7068,7 +7459,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   let awardsHtml = "";
   if (detail.awards?.length && AWARDS) {
     const rawRecs = detail.awards.map(idx => AWARDS.records[idx]).filter(Boolean);
-    const { groupsHtml, winCnt, inductCnt, nomCnt, rankCnt, mentionCnt, seriesCount } = renderAwardGroupsHtml(rawRecs, edNameById);
+    const { groupsHtml, winCnt, inductCnt, nomCnt, rankCnt, mentionCnt, revokedCnt, seriesCount } = renderAwardGroupsHtml(rawRecs, edNameById);
     const consSummary = formatConsensusSummary(summary, 3);
     awardsHtml = `<section class="panel-box">
       <h2>获奖与提名记录 (${rawRecs.length} 项)</h2>
@@ -7079,6 +7470,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
         ${nomCnt > 0 ? `<span class="badge badge-nom">提名 / 入围 ×${nomCnt}</span>` : ""}
         ${rankCnt > 0 ? `<span class="badge badge-nom">赛事上榜 ×${rankCnt}</span>` : ""}
         ${mentionCnt > 0 ? `<span class="badge badge-mention">荣誉提及 / 评审推荐 ×${mentionCnt}</span>` : ""}
+        ${revokedCnt > 0 ? `<span class="badge badge-revoked">已撤销 ×${revokedCnt}</span>` : ""}
         ${consSummary ? `<span class="badge badge-thinky" title="多个奖项系列在同一类目留有记录">${esc(consSummary)}</span>` : ""}
         ${(summary.awMask & 8) ? `<span class="badge badge-subtle" title="正式商业发售前已在节展、试玩奖或期待榜中获选">发售前获选</span>` : ""}
       </div>
@@ -7113,6 +7505,53 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       <h2>参赛、参展与推荐记录 (${detail.pools.length} 项)</h2>
       <ul class="nominee-list">${pItemsHtml}</ul>
     </section>`;
+  }
+
+  // 3c. In-Depth Studies, Video Essays, Developer Talks, Canon Books & Public Connoisseur Picks (PROJECT.md §12)
+  let resourcesHtml = "";
+  if (detail.resources?.length && RES_SERIES_LIST.length) {
+    const resSections = [
+      { key: "study", title: "开发者报告与深度视频拆解", groups: new Set(["dev_talk", "design_essay"]), rows: [] },
+      { key: "canon", title: "游戏专著、正典书单与满分殿堂", groups: new Set(["monograph_canon"]), rows: [] },
+      { key: "pick", title: "独立鉴赏与直面会引荐", groups: new Set(["connoisseur_pick", "showcase_direct"]), rows: [] },
+    ];
+    for (const rRow of detail.resources) {
+      const rs = RES_SERIES_LIST[rRow[0]];
+      if (!rs) continue;
+      const bucket = resSections.find(s => s.groups.has(rs.group)) || resSections[2];
+      bucket.rows.push({ rs, rRow });
+    }
+    const blocksHtml = resSections.filter(s => s.rows.length > 0).map(sec => {
+      const itemsHtml = sec.rows.map(({ rs, rRow }) => {
+        const [, rc, aspect, rTitle, speaker, rYr, rUrl, tsSec, rNote] = rRow;
+        const roleLbl = RES_ROLE_LABELS[rc] || "收录";
+        const roleCls = rc === 0 ? "badge-gold" : rc === 1 ? "badge-res" : rc === 2 ? "badge-thinky" : "badge-subtle";
+        const serHref = `#awards?mode=resources&rseries=${encodeURIComponent(rs.id)}`;
+        return `<li class="nominee-item">
+          <div>
+            <a href="${esc(serHref)}"><strong>${esc(rs.short)}</strong></a>${rYr ? ` <small style="color:#64748b">(${rYr})</small>` : ""}
+            <span class="badge ${roleCls}" style="margin-left:5px">${esc(roleLbl)}</span>
+            ${aspect ? `<span class="badge badge-subtle" style="margin-left:4px">${esc(aspect)}</span>` : ""}
+            <div style="font-size:0.86rem;margin-top:3px;color:var(--ink)">${esc(rTitle)}</div>
+            ${speaker && speaker !== rs.creator ? `<div style="font-size:0.76rem;color:#64748b">${esc(speaker)}</div>` : ""}
+            ${rNote ? `<div style="font-size:0.77rem;color:#475569;margin-top:2px;line-height:1.45">${esc(rNote)}</div>` : ""}
+          </div>
+          <div style="text-align:right;flex-shrink:0">
+            ${rUrl ? `<a class="release-detail-link" href="${esc(rUrl)}" target="_blank" rel="noopener noreferrer">${esc(formatTsLinkText(tsSec))}</a>` : ""}
+          </div>
+        </li>`;
+      }).join("");
+      return `<div class="res-group-block">
+        <h3 class="res-subhead">${esc(sec.title)} (${sec.rows.length})</h3>
+        <ul class="nominee-list">${itemsHtml}</ul>
+      </div>`;
+    }).join("");
+    if (blocksHtml) {
+      resourcesHtml = `<section class="panel-box">
+        <h2>深度解析、正典收录与名家引荐 (${detail.resources.length} 项)</h2>
+        ${blocksHtml}
+      </section>`;
+    }
   }
 
   // 5. External Catalogs Panel
@@ -7175,6 +7614,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       ${addonsHtml}
       ${awardsHtml}
       ${poolsHtml}
+      ${resourcesHtml}
       ${extHtml}
     </div>
   `;
@@ -7754,12 +8194,14 @@ function renderReleaseFourRegionCards(aid, baseStCode) {
   const isBundle = sAid.startsWith("b:");
   const bid = isBundle ? sAid.slice(2) : null;
   const cards = renderFourRegionCardsInnerHtml(aid, baseStCode);
+  const lowNote = !isBundle ? formatSteamPriceLowNote(sAid, activeRegion) : "";
   const foldHtml = isBundle
     ? renderAllRegionsFoldHtml({ bundleid: bid })
     : renderAllRegionsFoldHtml({ appid: sAid });
   return `<section class="panel-box">
     <h2>Steam 各地区价格</h2>
     <div class="reg-price-grid" data-aid="${esc(sAid)}" data-base-st="${esc(String(baseStCode ?? 1))}">${cards}</div>
+    ${lowNote ? `<div class="price-low-note">${esc(lowNote)}</div>` : ""}
     ${foldHtml}
   </section>`;
 }
@@ -7958,6 +8400,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       const [shRel, liveBatch] = await Promise.all([
         rel ? Promise.resolve(rel) : lookupSteamShardRelease(parsedAid),
         fetchEdgeLiveItems([parsedAid], true, false),
+        ensurePriceLowsLoaded(),
       ]);
       if (seq !== ROUTE_SEQ) return;
       const liveRec = liveBatch?.[parsedAid] || EDGE_DELTA_APPS.get(parsedAid) || null;
@@ -8132,7 +8575,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       if (ed[0]) edNameById.set(ed[0], ed[1]);
     }
     const rawRecs = primaryDetail.awards.map(idx => AWARDS.records[idx]).filter(Boolean);
-    const { groupsHtml, winCnt, inductCnt, nomCnt, rankCnt, mentionCnt, seriesCount } = renderAwardGroupsHtml(rawRecs, edNameById);
+    const { groupsHtml, winCnt, inductCnt, nomCnt, rankCnt, mentionCnt, revokedCnt, seriesCount } = renderAwardGroupsHtml(rawRecs, edNameById);
     relAwardsHtml = `<section class="panel-box">
       <h2>《${esc(primaryDetail.t)}》的获奖与提名记录 (${rawRecs.length} 项)</h2>
       <div class="award-summary-bar">
@@ -8142,6 +8585,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
         ${nomCnt > 0 ? `<span class="badge badge-nom">提名 / 入围 ×${nomCnt}</span>` : ""}
         ${rankCnt > 0 ? `<span class="badge badge-nom">赛事上榜 ×${rankCnt}</span>` : ""}
         ${mentionCnt > 0 ? `<span class="badge badge-mention">荣誉提及 / 评审推荐 ×${mentionCnt}</span>` : ""}
+        ${revokedCnt > 0 ? `<span class="badge badge-revoked">已撤销 ×${revokedCnt}</span>` : ""}
       </div>
       ${groupsHtml}
     </section>`;
@@ -8293,7 +8737,10 @@ async function route(keepScroll = false) {
   } else if (view === "awards") {
     await ensureAwardsLoaded();
     if (seq !== ROUTE_SEQ) return;
-    if (params.get("mode") === "pools" || params.get("pool")) {
+    if (params.get("mode") === "resources" || params.get("rseries")) {
+      await ensureResourcesLoaded();
+      if (seq !== ROUTE_SEQ) return;
+    } else if (params.get("mode") === "pools" || params.get("pool")) {
       await ensurePoolsLoaded();
       if (seq !== ROUTE_SEQ) return;
     }
@@ -8326,11 +8773,13 @@ async function boot() {
     const needInitReleases = initViewRaw === "releases" || initViewRaw === "release";
     const needInitAwards = initViewRaw === "awards" || initViewRaw === "release" || initViewRaw === "work";
     const needInitPools = initViewRaw === "awards" && (initParams.get("mode") === "pools" || Boolean(initParams.get("pool")));
+    const needInitResources = initViewRaw === "awards" && (initParams.get("mode") === "resources" || Boolean(initParams.get("rseries")));
     const needInitColl = initViewRaw === "collection";
 
     const preloadRelP = needInitReleases ? loadJson("./data/releases.json").catch(() => null) : null;
     const preloadAwP = needInitAwards ? loadJson("./data/awards.json").catch(() => null) : null;
     const preloadPlP = needInitPools ? loadJson("./data/pools.json").catch(() => null) : null;
+    const preloadResP = needInitResources ? loadJson("./data/resources.json").catch(() => null) : null;
     const preloadCollP = needInitColl ? loadJson("./data/collection.json").catch(() => null) : null;
 
     const [catData, liveData, msPricesData] = await Promise.all([
@@ -8341,6 +8790,8 @@ async function boot() {
     CATALOG = catData;
     LIVE = liveData;
     MULTISTORE_PRICES = msPricesData || { gog: {}, switch: {} };
+    RES_SERIES_LIST = Array.isArray(CATALOG.res_series) ? CATALOG.res_series : [];
+    RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
     for (const [extK, sp] of Object.entries(MULTISTORE_PRICES?.switch || {})) {
       if (sp?.[10]) SWITCH_EXT_BY_NSUID.set(String(sp[10]), extK);
       if (sp?.[11]) SWITCH_EXT_BY_NSUID.set(String(sp[11]), extK);
@@ -8354,6 +8805,7 @@ async function boot() {
     if (preloadRelP) void ensureReleasesLoaded(preloadRelP).catch(() => {});
     if (preloadAwP) void ensureAwardsLoaded(preloadAwP).catch(() => {});
     if (preloadPlP) void ensurePoolsLoaded(preloadPlP).catch(() => {});
+    if (preloadResP) void ensureResourcesLoaded(preloadResP).catch(() => {});
     if (preloadCollP) void ensureCollectionLoaded(preloadCollP).catch(() => {});
     initCatalogFilters();
     $("#btn-live-sync")?.addEventListener("click", () => void triggerManualLiveSync());
@@ -8528,6 +8980,7 @@ async function boot() {
       if (!group) return null;
       const map = {
         award: [ACTIVE_FACETS.awards, ACTIVE_FACETS.xawards],
+        res: [ACTIVE_FACETS.resSet, ACTIVE_FACETS.xres],
         store: [ACTIVE_FACETS.stores, ACTIVE_FACETS.xstores],
         prod: [ACTIVE_FACETS.prods, ACTIVE_FACETS.xprods],
         avail: [ACTIVE_FACETS.avails, ACTIVE_FACETS.xavails],
@@ -8581,6 +9034,7 @@ async function boot() {
     };
     bindSelectToSet("#f-award-series", "seriesSet", "xseries");
     bindSelectToSet("#f-domain", "doms", "xdoms");
+    if ($("#f-resource")) bindSelectToSet("#f-resource", "resSet", "xres");
     bindSelectToSet("#f-genre", "genres", "xgenres");
     bindSelectToSet("#f-year", "years", "xyears");
     bindSelectToSet("#f-system", "systems", "xsystems");
@@ -8610,7 +9064,7 @@ async function boot() {
     $$("[data-award-mode]").forEach(btn => btn.addEventListener("click", () => {
       const m = btn.dataset.awardMode;
       const next = new URLSearchParams();
-      if (m === "explorer" || m === "pools") next.set("mode", m);
+      if (m === "explorer" || m === "pools" || m === "resources") next.set("mode", m);
       navigate("awards", next, false);
     }));
     const awForm = $("#award-form");
@@ -8638,6 +9092,21 @@ async function boot() {
       e.preventDefault();
       navigate("awards", new URLSearchParams("mode=pools"), false);
     });
+
+    const resForm = $("#res-form");
+    if (resForm) {
+      resForm.elements.q.addEventListener("input", e => {
+        if (e.isComposing) return;
+        clearTimeout(qTimer);
+        qTimer = setTimeout(() => syncResourcesFromForm("q"), 160);
+      });
+      resForm.addEventListener("change", e => { if (e.target.name !== "q") syncResourcesFromForm(e.target.name); });
+      resForm.addEventListener("submit", e => e.preventDefault());
+      resForm.addEventListener("reset", e => {
+        e.preventDefault();
+        navigate("awards", new URLSearchParams("mode=resources"), false);
+      });
+    }
 
     $$("[data-coll-mode]").forEach(btn => btn.addEventListener("click", () => {
       collMode = btn.dataset.collMode;

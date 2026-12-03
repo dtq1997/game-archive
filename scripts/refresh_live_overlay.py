@@ -21,6 +21,7 @@ import argparse
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import gzip
 import http.client
 import json
 import os
@@ -417,10 +418,15 @@ def _encode_region_price(
         price_lows[aid_key] = rec
     prev_min = rec.get(cur_key)
     max_key = f"{cur_key}_max"
+    dt_key = f"{cur_key}_dt"
+    pct_key = f"{cur_key}_pct"
     prev_max = max(rec.get(max_key, 0), o_val, f_val)
     rec[max_key] = prev_max
     if prev_min is None or f_val < prev_min:
         rec[cur_key] = f_val
+        rec[dt_key] = today_str
+    if disc_pct > rec.get(pct_key, 0):
+        rec[pct_key] = disc_pct
     if disc_pct > 0 and o_val > f_val:
         if (prev_min is not None and f_val <= prev_min and prev_max > f_val) or (aid_key in cs_top_deals):
             low_flag = 1
@@ -1022,6 +1028,56 @@ def build_live_overlay(data_dir: Path, out_path: Path, state_path: Path, force_a
     privacy_audit(out_txt)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(out_txt, encoding="utf-8")
+
+    # PROJECT.md §10: Append changed Steam prices to monthly compressed history/YYYY-MM.jsonl.gz
+    # (on orphan live-data branch, < 45 MB cap per month, 0 D1 writes) and export compact data/price_lows.json
+    today_str = datetime.now(CST).strftime("%Y-%m-%d")
+    ym_str = today_str[:7]
+    hist_dir = state_path.parent / "history"
+    hist_dir.mkdir(parents=True, exist_ok=True)
+    hist_gz = hist_dir / f"{ym_str}.jsonl.gz"
+    last_snap: dict[str, list] = state.setdefault("last_hist_snap", {})
+    changed_lines: list[str] = []
+    for aid_k, row_s in live_steam.items():
+        if not isinstance(row_s, list) or len(row_s) < 8:
+            continue
+        compact_sig = [
+            row_s[i][0] if isinstance(row_s[i], list) and row_s[i] else row_s[i]
+            for i in (4, 5, 6, 7)
+        ]
+        if last_snap.get(aid_k) != compact_sig:
+            last_snap[aid_k] = compact_sig
+            for idx_i, rk in ((4, "cn"), (5, "hk"), (6, "jp"), (7, "us")):
+                pv = row_s[idx_i]
+                if isinstance(pv, list) and pv:
+                    changed_lines.append(json.dumps(
+                        [today_str, rk, int(aid_k), pv[0], pv[1] if len(pv) > 1 else pv[0], pv[2] if len(pv) > 2 else 0],
+                        separators=(",", ":"),
+                    ))
+    if changed_lines and (not hist_gz.is_file() or hist_gz.stat().st_size < 45_000_000):
+        with gzip.open(hist_gz, "at", encoding="utf-8", compresslevel=6) as gzf:
+            gzf.write("\n".join(changed_lines) + "\n")
+
+    lows_out: dict[str, dict] = {}
+    earliest_since = today_str
+    for aid_k, rec in (state.get("price_lows") or {}).items():
+        first_d = rec.get("first") or today_str
+        if first_d < earliest_since:
+            earliest_since = first_d
+        entry_l = {}
+        for rk in ("cn", "hk", "jp", "us"):
+            if rec.get(rk) is not None:
+                entry_l[rk] = [rec[rk], int(rec.get(f"{rk}_pct") or 0), rec.get(f"{rk}_dt") or first_d]
+        if entry_l:
+            lows_out[aid_k] = entry_l
+    lows_payload = {
+        "updated_at": now_iso(),
+        "since": earliest_since,
+        "steam": lows_out,
+    }
+    lows_txt = json.dumps(lows_payload, ensure_ascii=False, separators=(",", ":"))
+    privacy_audit(lows_txt)
+    (out_path.parent / "price_lows.json").write_text(lows_txt, encoding="utf-8")
 
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
