@@ -272,6 +272,7 @@ jobs:
 
   deploy:
     needs: [build_site]
+    if: always() && needs.build_site.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     environment:
