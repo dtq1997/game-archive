@@ -448,8 +448,11 @@ const FRESH_MS_TS = new Map();          // `${store}:${extId}:${reg}` -> unix ms
 const EDGE_API = "https://game-archive-live.dtq-game-archive.workers.dev";
 const LIVE_OWNED_MAP = new Map();       // aid -> { acqAt, shareable }
 const LIVE_APPLIED_OWNED = new Set();   // aids dynamically added to in-memory works/stats
-const LIVE_MS_OWNED_MAP = new Map();    // `${store}:${extId}` -> { store, extId, acqAt, shareable, title }
+const LIVE_REVOKED_SET = new Set();     // aids revoked via live edge sync
+const LIVE_MS_OWNED_MAP = new Map();    // `${store}:${extId}` -> { store, extId, acqAt, shareable, shareMode, title, kind }
 const LIVE_APPLIED_MS_OWNED = new Set();// `${store}:${extId}` dynamically added to in-memory works/stats
+const LIVE_MS_REVOKED_SET = new Set();  // `${store}:${extId}` revoked via live edge sync
+let EDGE_OWNERSHIP_SEQ = 0;
 const EDGE_DELTA_APPS = new Map();      // aid -> formatted delta item from D1/live
 const LIVE_CCU_BY_AID = new Map();      // aid -> current concurrent players
 const LIVE_HDR_BY_AID = new Map();      // aid -> SHA1 header subpath
@@ -476,6 +479,36 @@ function makeReleaseId(store, extId) {
     return `steam:app:${s}`;
   }
   return `${store}:${s}`;
+}
+
+function extractStoreExtFromRid(store, rid) {
+  const s = String(rid ?? "").trim();
+  if (!s) return null;
+  if (store === "steam") {
+    if (s.startsWith("steam:app:")) return s.slice(10) || null;
+    if (s.startsWith("steam:bundle:")) return `b:${s.slice(13)}`;
+  }
+  const pfx = `${store}:`;
+  if (store && s.startsWith(pfx)) return s.slice(pfx.length) || null;
+  const idx = s.indexOf(":");
+  return idx >= 0 ? (s.slice(idx + 1) || null) : s;
+}
+
+function defaultSystemsForStore(store, extId = "") {
+  if (store === "nintendo_eshop") {
+    return String(extId || "").toLowerCase().startsWith("0400") ? ["Nintendo Switch 2"] : ["Nintendo Switch"];
+  }
+  if (store === "playstation_store") return ["PlayStation 5"];
+  if (store === "xbox_store") return ["Xbox One"];
+  return ["Windows"];
+}
+
+function systemsFromSteamMask(pm) {
+  const out = [];
+  if (pm & 1) out.push("Windows");
+  if (pm & 2) out.push("macOS");
+  if (pm & 4) out.push("Linux");
+  return out;
 }
 
 function safeStorageGet(key) {
@@ -1070,7 +1103,7 @@ function registerMultiStoreSearchOrDeltaObj(ms) {
   const prodFlags = normKind === "bundle" ? 4 : normKind.startsWith("dlc") ? 1 : normKind === "soundtrack" ? 2 : 0;
   const sys = Array.isArray(ms.systems || ms.sys) && (ms.systems || ms.sys).length
     ? (ms.systems || ms.sys)
-    : (st === "nintendo_eshop" ? ["Nintendo Switch"] : ["Windows"]);
+    : defaultSystemsForStore(st, extId);
   const strippedBase = String(rawTitle || "").replace(/\s*(?:[-–—:：]?\s*)?(?:nintendo\s+switch\s*2?\s+edition|for\s+nintendo\s+switch|switch\s+edition|deluxe\s+edition|complete\s+edition)\s*$/i, "").trim();
   const knownWorks = WORKS_BY_MS_KEY.get(`${st}:${extId}`) || [];
   const matchedWork = knownWorks[0]
@@ -1173,55 +1206,207 @@ async function searchFullSteamUniverse(rawQuery) {
   return [...outById.values()];
 }
 
+function synthesizeEdgeWork({ id, title, subtitle = null, year = null, cov = null, plats = [], deck = null, stEntry = null, msEntry = null }) {
+  if (!id || !title) return null;
+  if (WORK_BY_ID.has(id)) return WORK_BY_ID.get(id);
+  const w = {
+    id,
+    title,
+    subtitle: subtitle && subtitle !== title ? subtitle : null,
+    year: year || null,
+    cov: cov || null,
+    icon: null,
+    genres: [],
+    plats: Array.isArray(plats) && plats.length ? [...plats] : ["Windows"],
+    dev: "",
+    wins: 0,
+    noms: 0,
+    vers: [],
+    ownVers: [],
+    borrowedVers: [],
+    deck: deck || null,
+    spct: null,
+    scnt: null,
+    mc: null,
+    oc: null,
+    vndb: null,
+    vndb_v: null,
+    thinky: 0,
+    shard: null,
+    st: stEntry || null,
+    stAll: stEntry ? [stEntry] : [],
+    msAll: msEntry ? [msEntry] : [],
+    nso: [],
+    awMask: 0,
+    awBrk: null,
+    seriesIds: [],
+    seriesMasks: {},
+    domCounts: null,
+    maxDomOrgs: 0,
+    hl: [],
+    specMask: 0,
+    specHl: null,
+    poolMask: 0,
+    poolTags: [],
+    resSeriesIds: [],
+    resGroupMask: 0,
+    acq: null,
+    acqMask: 0,
+    tier: "mainstream",
+    _edgeSynthesized: true,
+    _search: null,
+    _searchParts: [title, subtitle, stEntry?.[0] ? String(stEntry[0]) : null, msEntry?.[1] ? String(msEntry[1]) : null],
+  };
+  MAINSTREAM_WORKS.unshift(w);
+  if (ALL_WORKS !== MAINSTREAM_WORKS) ALL_WORKS.unshift(w);
+  indexWorkIntoLookupMaps(w);
+  return w;
+}
+
+function removeSynthesizedEdgeWork(w) {
+  if (!w || !w._edgeSynthesized) return;
+  const idxM = MAINSTREAM_WORKS.indexOf(w);
+  if (idxM >= 0) MAINSTREAM_WORKS.splice(idxM, 1);
+  if (ALL_WORKS !== MAINSTREAM_WORKS) {
+    const idxA = ALL_WORKS.indexOf(w);
+    if (idxA >= 0) ALL_WORKS.splice(idxA, 1);
+  }
+  WORK_BY_ID.delete(w.id);
+  for (const s of (w.stAll || [])) {
+    const aid = Number(s[0]);
+    if (WORK_BY_STEAM_AID.get(aid) === w) WORK_BY_STEAM_AID.delete(aid);
+    const arr = WORKS_BY_STEAM_AID.get(aid);
+    if (arr) {
+      const i = arr.indexOf(w);
+      if (i >= 0) arr.splice(i, 1);
+      if (!arr.length) WORKS_BY_STEAM_AID.delete(aid);
+    }
+  }
+  for (const m of (w.msAll || [])) {
+    const mk = `${m[0]}:${m[1]}`;
+    const arr = WORKS_BY_MS_KEY.get(mk);
+    if (arr) {
+      const i = arr.indexOf(w);
+      if (i >= 0) arr.splice(i, 1);
+      if (!arr.length) WORKS_BY_MS_KEY.delete(mk);
+    }
+  }
+  WORK_NORM_TITLE_BUILT = false;
+}
+
+async function prefetchUnknownEdgeSteamApps(ownedDelta = []) {
+  const unknown = [];
+  const seen = new Set();
+  for (const row of (ownedDelta || [])) {
+    const aid = Number(Array.isArray(row) ? row[0] : row);
+    if (!Number.isInteger(aid) || aid <= 0 || seen.has(aid)) continue;
+    if (WORK_BY_STEAM_AID.has(aid) || WORKS_BY_STEAM_AID.has(aid) || RELEASE_BY_ID.has(`steam:app:${aid}`) || EDGE_DELTA_APPS.has(aid)) {
+      continue;
+    }
+    seen.add(aid);
+    unknown.push(aid);
+  }
+  if (!unknown.length) return;
+  for (let i = 0; i < Math.min(unknown.length, 180); i += 60) {
+    try {
+      await fetchEdgeLiveItems(unknown.slice(i, i + 60), false, false);
+    } catch {
+      // Best-effort prefetch
+    }
+  }
+}
+
 function syncLiveIntoCollectionOffers() {
   if (!COLLECTION?.offers) return false;
   let collChanged = false;
-  const existingRids = new Set(COLLECTION.offers.map(o => o[16]).filter(Boolean));
+  const existingByRid = new Map();
+  for (const o of COLLECTION.offers) {
+    if (o[16]) existingByRid.set(o[16], o);
+  }
 
   for (const [aid, info] of LIVE_OWNED_MAP.entries()) {
     const rid = `steam:app:${aid}`;
-    if (existingRids.has(rid)) continue;
+    const shareMode = info.shareable ? "steam_family" : "none";
+    const existing = existingByRid.get(rid);
+    if (existing) {
+      if (existing[7] !== "owned") {
+        if (existing._origStatus === undefined) {
+          existing._origStatus = existing[7];
+          existing._origShare = existing[8];
+        }
+        existing[7] = "owned";
+        existing[8] = shareMode;
+        if (!existing[12] && info.acqAt) {
+          existing[12] = info.acqAt;
+          existing[14] = "observed_sync";
+        }
+        collChanged = true;
+      } else if (existing[8] !== shareMode && (existing._edgeAdded || existing._origStatus !== undefined)) {
+        existing[8] = shareMode;
+        collChanged = true;
+      }
+      continue;
+    }
     const rel = RELEASE_BY_ID.get(rid);
     const w = (WORKS_BY_STEAM_AID.get(aid) || [])[0] || WORK_BY_STEAM_AID.get(aid) || null;
     const rec = EDGE_DELTA_APPS.get(aid);
     const title = rel?.name || rec?.zh || rec?.nm || w?.title || `Steam AppID ${aid}`;
-    const kind = rel?.kind || "game";
+    const kind = rel?.kind || (rec?.t === 1 ? "dlc_minor" : rec?.t === 2 ? "soundtrack" : rec?.t === 3 ? "demo" : rec?.t === 4 ? "other" : "game");
+    const pmSys = rec?.pm ? systemsFromSteamMask(rec.pm) : [];
+    const stEntry = w ? (w.stAll || []).find(s => Number(s[0]) === aid) : null;
+    const sys = rel?.systems?.length ? rel.systems : (pmSys.length ? pmSys : (stEntry?.[4]?.length ? stEntry[4] : ["Windows"]));
+    const deck = rec?.dk === 2 ? "verified" : rec?.dk === 1 ? "playable" : (rel?.deck || null);
+    const cov = rel?.cov || (rec?.hd ? `st:${aid}/${rec.hd}` : null) || w?.cov || `st:${aid}`;
     const row = [
-      "steam", kind, title, rel?.secName || null, rel?.year || w?.year || null,
-      rel?.systems || ["Windows"], rel?.deck || w?.deck || null,
-      "owned", info.shareable ? "steam_family" : "none",
-      `https://store.steampowered.com/app/${aid}/`, rel?.cov || w?.cov || null, w?.id || null,
+      "steam", kind, title, rel?.secName || (rec?.zh && rec?.nm && rec.zh !== rec.nm ? rec.nm : null), rel?.year || rec?.yr || w?.year || null,
+      sys, deck,
+      "owned", shareMode,
+      `https://store.steampowered.com/app/${aid}/`, cov, w?.id || null,
       info.acqAt || null, null, info.acqAt ? "observed_sync" : "unknown", `Steam (AppID ${aid})`, rid,
     ];
     row._edgeAdded = true;
     COLLECTION.offers.unshift(row);
-    existingRids.add(rid);
+    existingByRid.set(rid, row);
     collChanged = true;
   }
 
   for (const [, info] of LIVE_MS_OWNED_MAP.entries()) {
     const rid = makeReleaseId(info.store, info.extId);
-    if (existingRids.has(rid)) continue;
+    const shareMode = info.shareMode || "none";
+    const existing = existingByRid.get(rid);
+    if (existing) {
+      if (existing[7] !== "owned") {
+        if (existing._origStatus === undefined) {
+          existing._origStatus = existing[7];
+          existing._origShare = existing[8];
+        }
+        existing[7] = "owned";
+        existing[8] = shareMode;
+        if (!existing[12] && info.acqAt) {
+          existing[12] = info.acqAt;
+          existing[14] = "observed_sync";
+        }
+        collChanged = true;
+      } else if (existing[8] !== shareMode && (existing._edgeAdded || existing._origStatus !== undefined)) {
+        existing[8] = shareMode;
+        collChanged = true;
+      }
+      continue;
+    }
     const rel = RELEASE_BY_ID.get(rid) || EDGE_DELTA_MS.get(rid);
     const w = (WORKS_BY_MS_KEY.get(`${info.store}:${info.extId}`) || [])[0] || null;
-    const defaultSys = info.store === "nintendo_eshop"
-      ? (info.extId.startsWith("0400") ? ["Nintendo Switch 2"] : ["Nintendo Switch"])
-      : info.store === "playstation_store"
-        ? ["PlayStation 5"]
-        : info.store === "xbox_store"
-          ? ["Xbox One"]
-          : ["Windows"];
+    const defaultSys = defaultSystemsForStore(info.store, info.extId);
     const row = [
       info.store, info.kind || rel?.kind || "game", info.title || rel?.name || w?.title || info.extId,
       rel?.secName || null, rel?.year || w?.year || null, rel?.systems || defaultSys, null,
-      "owned", info.shareMode || "none", rel?.url || defaultMultiStoreUrl(info.store, info.extId),
+      "owned", shareMode, rel?.url || defaultMultiStoreUrl(info.store, info.extId),
       rel?.cov || w?.cov || null, w?.id || null,
       info.acqAt || null, null, info.acqAt ? "observed_sync" : "unknown",
       `${CATALOG?.stores?.[info.store] || info.store} 版`, rid,
     ];
     row._edgeAdded = true;
     COLLECTION.offers.unshift(row);
-    existingRids.add(rid);
+    existingByRid.set(rid, row);
     collChanged = true;
   }
 
@@ -1231,74 +1416,167 @@ function syncLiveIntoCollectionOffers() {
 
 function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelta = [], msOwnedRevoked = []) {
   let changed = false;
-  const revSet = new Set((ownedRevoked || []).map(Number));
+  const revSet = new Set((ownedRevoked || []).map(Number).filter(n => Number.isInteger(n) && n > 0));
   const msRevSet = new Set((msOwnedRevoked || []).map(x => String(x || "").trim()).filter(Boolean));
 
   for (const revAid of revSet) {
+    const newlyRevokedMark = !LIVE_REVOKED_SET.has(revAid);
+    LIVE_REVOKED_SET.add(revAid);
     if (LIVE_OWNED_MAP.has(revAid)) {
       LIVE_OWNED_MAP.delete(revAid);
       changed = true;
     }
-    if (LIVE_APPLIED_OWNED.has(revAid)) {
-      LIVE_APPLIED_OWNED.delete(revAid);
-      const worksForAid = WORKS_BY_STEAM_AID.get(revAid) || (WORK_BY_STEAM_AID.get(revAid) ? [WORK_BY_STEAM_AID.get(revAid)] : []);
+    const wasApplied = LIVE_APPLIED_OWNED.delete(revAid);
+    const rid = `steam:app:${revAid}`;
+    const worksForAid = [...(WORKS_BY_STEAM_AID.get(revAid) || (WORK_BY_STEAM_AID.get(revAid) ? [WORK_BY_STEAM_AID.get(revAid)] : []))];
+    if (wasApplied || newlyRevokedMark || worksForAid.some(w => w.ownVers.some(v => v[0] === "steam"))) {
       for (const w of worksForAid) {
         const hadAnyOwned = w.ownVers.length > 0;
         const hadSteamOwned = w.ownVers.some(v => v[0] === "steam");
-        w.vers = w.vers.filter(v => !(
-          v[0] === "steam"
-          && v._edgeAdded
-          && (v._edgeAid === revAid || v[10] === String(revAid) || v[7] === `Steam (AppID ${revAid})` || v[7] === String(revAid))
-        ));
-        w.ownVers = w.vers.filter(v => v[8] === "owned");
-        for (const s of w.stAll) { if (Number(s[0]) === revAid) s[6] = 0; }
-        const stillOwnsSteam = w.ownVers.some(v => v[0] === "steam");
-        if (CATALOG?.stats) {
-          if (hadAnyOwned && !w.ownVers.length) CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
-          if (w.noms > 0 && hadSteamOwned && !stillOwnsSteam) {
-            CATALOG.stats.awarded_steam_owned = Math.max(0, CATALOG.stats.awarded_steam_owned - 1);
-            CATALOG.stats.awarded_steam_unowned += 1;
+        const prevLen = w.vers.length;
+        w.vers = w.vers.filter(v => {
+          if (v[0] !== "steam" || v[8] !== "owned") return true;
+          if (v._edgeAdded) {
+            return !(v._edgeAid === revAid || String(v[10] || "") === String(revAid) || v[7] === `Steam (AppID ${revAid})` || v[7] === String(revAid));
           }
+          if (v[10]) return String(v[10]) !== String(revAid);
+          return (w.stAll || []).length > 1;
+        });
+        if (w.vers.length !== prevLen) {
+          w.ownVers = w.vers.filter(v => v[8] === "owned");
+          w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
+          for (const s of w.stAll) { if (Number(s[0]) === revAid) s[6] = 0; }
+          const stillOwnsSteam = w.ownVers.some(v => v[0] === "steam");
+          if (CATALOG?.stats) {
+            if (hadAnyOwned && !w.ownVers.length) CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
+            if (w.noms > 0 && hadSteamOwned && !stillOwnsSteam) {
+              CATALOG.stats.awarded_steam_owned = Math.max(0, CATALOG.stats.awarded_steam_owned - 1);
+              CATALOG.stats.awarded_steam_unowned += 1;
+            }
+          }
+          if (w._edgeSynthesized && !w.ownVers.length && !w.borrowedVers.length) {
+            removeSynthesizedEdgeWork(w);
+          }
+          changed = true;
         }
       }
-      const rid = `steam:app:${revAid}`;
       const rel = RELEASE_BY_ID.get(rid);
-      if (rel && rel._edgeOwned) {
-        rel.ownSt = null;
-        rel.shareMode = "none";
+      if (rel && rel.ownSt === "owned") {
+        rel.ownSt = rel._origOwnSt !== undefined ? rel._origOwnSt : null;
+        rel.shareMode = rel._origShareMode !== undefined ? rel._origShareMode : "none";
         rel._edgeOwned = false;
+        changed = true;
       }
       if (COLLECTION?.offers) {
-        const prevLen = COLLECTION.offers.length;
-        COLLECTION.offers = COLLECTION.offers.filter(o => !(o._edgeAdded && o[16] === rid));
-        if (COLLECTION.offers.length !== prevLen) initCollectionUI();
+        let collMut = false;
+        const nextOffers = [];
+        for (const o of COLLECTION.offers) {
+          if (o[16] === rid) {
+            if (o._edgeAdded) {
+              collMut = true;
+              continue;
+            }
+            if (o._origStatus !== undefined) {
+              o[7] = o._origStatus;
+              o[8] = o._origShare || "none";
+              delete o._origStatus;
+              delete o._origShare;
+              collMut = true;
+            } else if (o[7] === "owned") {
+              collMut = true;
+              continue;
+            }
+          }
+          nextOffers.push(o);
+        }
+        if (collMut) {
+          COLLECTION.offers = nextOffers;
+          initCollectionUI();
+          changed = true;
+        }
       }
-      changed = true;
     }
   }
 
   for (const [rawAid, acqAt, shareFlag] of (ownedDelta || [])) {
     const aid = Number(rawAid);
     if (!aid || revSet.has(aid)) continue;
+    LIVE_REVOKED_SET.delete(aid);
     const shareable = Boolean(shareFlag);
+    const shareMode = shareable ? "steam_family" : "none";
+    const prevLive = LIVE_OWNED_MAP.get(aid);
+    const shareChanged = Boolean(prevLive && prevLive.shareable !== shareable);
     LIVE_OWNED_MAP.set(aid, { acqAt, shareable });
 
-    if (!LIVE_APPLIED_OWNED.has(aid)) {
-      const existingRel = RELEASE_BY_ID.get(`steam:app:${aid}`);
-      const isAddonOrDemo = existingRel && ["demo", "soundtrack", "dlc", "dlc_minor", "dlc_substantive", "other"].includes(existingRel.kind);
-      const worksForAid = WORKS_BY_STEAM_AID.get(aid) || (WORK_BY_STEAM_AID.get(aid) ? [WORK_BY_STEAM_AID.get(aid)] : []);
+    const rid = `steam:app:${aid}`;
+    const existingRel = RELEASE_BY_ID.get(rid);
+    const rec = EDGE_DELTA_APPS.get(aid);
+    let worksForAid = WORKS_BY_STEAM_AID.get(aid) || (WORK_BY_STEAM_AID.get(aid) ? [WORK_BY_STEAM_AID.get(aid)] : []);
+    const isNonBaseByStAll = worksForAid.length > 0 && worksForAid.every(w => {
+      const m = (w.stAll || []).find(s => Number(s[0]) === aid);
+      return Boolean(m && (m[5] === 1 || m[5] === 2));
+    });
+    const isAddonOrDemo = Boolean(
+      (existingRel && ["demo", "soundtrack", "dlc", "dlc_minor", "dlc_substantive", "other"].includes(existingRel.kind))
+      || (rec && [1, 2, 3, 4].includes(Number(rec.t)))
+      || isNonBaseByStAll
+    );
+
+    const pmSys = rec?.pm ? systemsFromSteamMask(rec.pm) : [];
+    const stEntryMatch = worksForAid.length ? (worksForAid[0].stAll || []).find(s => Number(s[0]) === aid) : null;
+    const aidSystems = existingRel?.systems?.length
+      ? [...existingRel.systems]
+      : (pmSys.length ? pmSys : (stEntryMatch?.[4]?.length ? [...stEntryMatch[4]] : ["Windows"]));
+    const aidDeck = rec?.dk === 2
+      ? "verified"
+      : rec?.dk === 1
+        ? "playable"
+        : (existingRel?.deck || (worksForAid.length === 1 && (worksForAid[0].stAll || []).length <= 1 ? worksForAid[0].deck : null));
+
+    if (!LIVE_APPLIED_OWNED.has(aid) || shareChanged || (!worksForAid.length && !isAddonOrDemo && (rec?.nm || rec?.zh || existingRel?.name))) {
+      if (!worksForAid.length && !isAddonOrDemo && (rec?.nm || rec?.zh || existingRel?.name)) {
+        const wTitle = rec?.zh || rec?.nm || existingRel?.name;
+        const wSub = rec?.zh && rec?.nm && rec.zh !== rec.nm ? rec.nm : (existingRel?.secName || null);
+        const wCov = (rec?.hd ? `st:${aid}/${rec.hd}` : null) || existingRel?.cov || `st:${aid}`;
+        const stTuple = [aid, rec?.st ?? existingRel?.saleCode ?? 1, 0, null, aidSystems, 0, 1];
+        const synthW = synthesizeEdgeWork({
+          id: `work:edge-steam-${aid}`,
+          title: wTitle,
+          subtitle: wSub,
+          year: rec?.yr || existingRel?.year || null,
+          cov: wCov,
+          plats: aidSystems,
+          deck: aidDeck,
+          stEntry: stTuple,
+        });
+        if (synthW) {
+          worksForAid = [synthW];
+          if (existingRel && !existingRel.workIds.includes(synthW.id)) {
+            existingRel.workIds.unshift(synthW.id);
+            existingRel.allWorks.unshift(synthW);
+            if (!existingRel.primaryWork) existingRel.primaryWork = synthW;
+          }
+          changed = true;
+        }
+      }
       if (!isAddonOrDemo) {
         for (const w of worksForAid) {
           const alreadyOwnsAny = w.ownVers.length > 0;
-          const alreadyOwnsThisAid = w.ownVers.some(v => v[0] === "steam" && (!v[10] || String(v[10]) === String(aid)));
+          const existingVer = w.ownVers.find(v => v[0] === "steam" && (String(v[10] || "") === String(aid) || (!v[10] && (w.stAll || []).length <= 1)));
           const hadSteamOwned = w.ownVers.some(v => v[0] === "steam");
-          if (!alreadyOwnsThisAid) {
-            const newVer = ["steam", ["Windows"], shareable ? "steam_family" : "none", w.deck, acqAt, null, "exact_date", `Steam (AppID ${aid})`, "owned", "game", String(aid)];
+          if (existingVer) {
+            if (existingVer[2] !== shareMode && (existingVer._edgeAdded || shareChanged)) {
+              existingVer[2] = shareMode;
+              changed = true;
+            }
+          } else {
+            const newVer = ["steam", aidSystems, shareMode, aidDeck, acqAt || null, null, acqAt ? "observed_sync" : "exact_date", `Steam (AppID ${aid})`, "owned", "game", String(aid)];
             newVer._edgeAdded = true;
             newVer._edgeAid = aid;
-            newVer._edgeRid = `steam:app:${aid}`;
+            newVer._edgeRid = rid;
             w.vers.unshift(newVer);
             w.ownVers = w.vers.filter(v => v[8] === "owned");
+            w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
             for (const s of w.stAll) { if (Number(s[0]) === aid) s[6] = 1; }
             if (CATALOG?.stats) {
               if (!alreadyOwnsAny) CATALOG.stats.owned_works += 1;
@@ -1312,17 +1590,30 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
         }
       }
       if (RELEASES) {
-        let rel = RELEASE_BY_ID.get(`steam:app:${aid}`);
-        if (rel && rel.ownSt !== "owned") {
-          rel.ownSt = "owned";
-          rel.acqAt = rel.acqAt || acqAt;
-          rel.acqPrec = "day";
-          rel.shareMode = shareable ? "steam_family" : "none";
-          rel._edgeOwned = true;
-          changed = true;
-        } else if (!rel && EDGE_DELTA_APPS.has(aid)) {
+        let rel = RELEASE_BY_ID.get(rid);
+        if (rel) {
+          if (rel.ownSt !== "owned") {
+            if (rel._origOwnSt === undefined) {
+              rel._origOwnSt = rel.ownSt;
+              rel._origShareMode = rel.shareMode;
+            }
+            rel.ownSt = "owned";
+            rel.acqAt = rel.acqAt || acqAt || null;
+            rel.acqPrec = acqAt ? "day" : rel.acqPrec;
+            rel.shareMode = shareMode;
+            rel._edgeOwned = true;
+            changed = true;
+          } else if (rel.shareMode !== shareMode && (rel._edgeOwned || shareChanged)) {
+            rel.shareMode = shareMode;
+            changed = true;
+          }
+        } else if (EDGE_DELTA_APPS.has(aid)) {
           rel = buildReleaseFromEdgeObj(aid, EDGE_DELTA_APPS.get(aid));
           if (rel) {
+            rel.ownSt = "owned";
+            rel.acqAt = acqAt || null;
+            rel.acqPrec = acqAt ? "day" : "unknown";
+            rel.shareMode = shareMode;
             rel._edgeOwned = true;
             RELEASES.unshift(rel);
             RELEASE_BY_ID.set(rel.id, rel);
@@ -1337,37 +1628,75 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
 
   // Multi-store live ownership sync (GOG, Switch / Switch 2, PSN, Epic, EA, Xbox)
   for (const revKey of msRevSet) {
+    const newlyRevokedMark = !LIVE_MS_REVOKED_SET.has(revKey);
+    LIVE_MS_REVOKED_SET.add(revKey);
     if (LIVE_MS_OWNED_MAP.has(revKey)) {
       LIVE_MS_OWNED_MAP.delete(revKey);
       changed = true;
     }
-    if (LIVE_APPLIED_MS_OWNED.has(revKey)) {
-      LIVE_APPLIED_MS_OWNED.delete(revKey);
-      const [st, ...rest] = revKey.split(":");
-      const extId = rest.join(":");
-      const rid = makeReleaseId(st, extId);
-      const targetWorks = WORKS_BY_MS_KEY.get(revKey) || [];
+    const wasApplied = LIVE_APPLIED_MS_OWNED.delete(revKey);
+    const [st, ...rest] = revKey.split(":");
+    const extId = rest.join(":");
+    const rid = makeReleaseId(st, extId);
+    const targetWorks = [...(WORKS_BY_MS_KEY.get(revKey) || [])];
+    if (wasApplied || newlyRevokedMark || targetWorks.some(w => w.ownVers.some(v => v[0] === st))) {
       for (const w of targetWorks) {
         const hadAnyOwned = w.ownVers.length > 0;
-        w.vers = w.vers.filter(v => !(v._edgeAdded && v._edgeMsKey === revKey));
-        w.ownVers = w.vers.filter(v => v[8] === "owned");
-        for (const m of w.msAll) { if (m[0] === st && String(m[1]) === extId) m[3] = 0; }
-        if (CATALOG?.stats && hadAnyOwned && !w.ownVers.length) {
-          CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
+        const prevLen = w.vers.length;
+        w.vers = w.vers.filter(v => {
+          if (v[0] !== st || v[8] !== "owned") return true;
+          if (v._edgeAdded) return v._edgeMsKey !== revKey;
+          if (v[10]) return String(v[10]) !== extId;
+          return true;
+        });
+        if (w.vers.length !== prevLen) {
+          w.ownVers = w.vers.filter(v => v[8] === "owned");
+          w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
+          for (const m of w.msAll) { if (m[0] === st && String(m[1]) === extId) m[3] = 0; }
+          if (CATALOG?.stats && hadAnyOwned && !w.ownVers.length) {
+            CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
+          }
+          if (w._edgeSynthesized && !w.ownVers.length && !w.borrowedVers.length) {
+            removeSynthesizedEdgeWork(w);
+          }
+          changed = true;
         }
       }
       const rel = RELEASE_BY_ID.get(rid);
-      if (rel && rel._edgeOwned) {
-        rel.ownSt = null;
-        rel.shareMode = "none";
+      if (rel && rel.ownSt === "owned") {
+        rel.ownSt = rel._origOwnSt !== undefined ? rel._origOwnSt : null;
+        rel.shareMode = rel._origShareMode !== undefined ? rel._origShareMode : "none";
         rel._edgeOwned = false;
+        changed = true;
       }
       if (COLLECTION?.offers) {
-        const prevLen = COLLECTION.offers.length;
-        COLLECTION.offers = COLLECTION.offers.filter(o => !(o._edgeAdded && o[16] === rid));
-        if (COLLECTION.offers.length !== prevLen) initCollectionUI();
+        let collMut = false;
+        const nextOffers = [];
+        for (const o of COLLECTION.offers) {
+          if (o[16] === rid) {
+            if (o._edgeAdded) {
+              collMut = true;
+              continue;
+            }
+            if (o._origStatus !== undefined) {
+              o[7] = o._origStatus;
+              o[8] = o._origShare || "none";
+              delete o._origStatus;
+              delete o._origShare;
+              collMut = true;
+            } else if (o[7] === "owned") {
+              collMut = true;
+              continue;
+            }
+          }
+          nextOffers.push(o);
+        }
+        if (collMut) {
+          COLLECTION.offers = nextOffers;
+          initCollectionUI();
+          changed = true;
+        }
       }
-      changed = true;
     }
   }
 
@@ -1379,6 +1708,7 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
     if (!st || !extId) continue;
     const msKey = `${st}:${extId}`;
     if (msRevSet.has(msKey)) continue;
+    LIVE_MS_REVOKED_SET.delete(msKey);
     const rid = makeReleaseId(st, extId);
     const existingRel = RELEASE_BY_ID.get(rid) || EDGE_DELTA_MS.get(rid);
     const itemKind = String(rawItemKind || existingRel?.kind || "game").trim().toLowerCase();
@@ -1390,9 +1720,11 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
       : st === "nintendo_eshop" && shareable
         ? "switch_virtual_card"
         : "none";
-    LIVE_MS_OWNED_MAP.set(msKey, { store: st, extId, acqAt, shareable, shareMode, title: rawTitle, kind: isNonBaseKind ? itemKind : "game" });
+    const prevMs = LIVE_MS_OWNED_MAP.get(msKey);
+    const shareChanged = Boolean(prevMs && prevMs.shareMode !== shareMode);
+    LIVE_MS_OWNED_MAP.set(msKey, { store: st, extId, acqAt, shareable, shareMode, title: rawTitle, kind: isNonBaseKind ? itemKind : (itemKind === "bundle" || itemKind === "edition_bundle" ? itemKind : "game") });
 
-    if (!LIVE_APPLIED_MS_OWNED.has(msKey)) {
+    if (!LIVE_APPLIED_MS_OWNED.has(msKey) || shareChanged) {
       const stripped = String(rawTitle || "").replace(/\s*(?:[-–—:：]?\s*)?(?:nintendo\s+switch\s*2?\s+edition|for\s+nintendo\s+switch|switch\s+edition|deluxe\s+edition|complete\s+edition|gold\s+edition)\s*$/i, "").trim();
       let targetWorks = WORKS_BY_MS_KEY.get(msKey) || [];
       if (!targetWorks.length && !isNonBaseKind) {
@@ -1402,27 +1734,49 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
           targetWorks = WORKS_BY_MS_KEY.get(msKey) || [uWork];
         }
       }
+      const defaultSys = defaultSystemsForStore(st, extId);
+      const effSys = existingRel?.systems?.length ? existingRel.systems : defaultSys;
+      if (!targetWorks.length && !isNonBaseKind && (rawTitle || existingRel?.name)) {
+        const smask = effSys.reduce((acc, sn) => acc | (MS_SYS_BITS[sn] || 0), 0);
+        const synthW = synthesizeEdgeWork({
+          id: `work:edge-${st}-${extId}`,
+          title: rawTitle || existingRel?.name,
+          subtitle: existingRel?.secName || null,
+          year: existingRel?.year || null,
+          cov: existingRel?.cov || null,
+          plats: effSys,
+          msEntry: [st, extId, existingRel?.saleCode ?? 1, 1, smask, 0],
+        });
+        if (synthW) {
+          targetWorks = [synthW];
+          if (existingRel && !existingRel.workIds.includes(synthW.id)) {
+            existingRel.workIds.unshift(synthW.id);
+            existingRel.allWorks.unshift(synthW);
+            if (!existingRel.primaryWork) existingRel.primaryWork = synthW;
+          }
+          changed = true;
+        }
+      }
       if (!isNonBaseKind && targetWorks.length) {
-        const defaultSys = st === "nintendo_eshop"
-          ? (extId.startsWith("0400") ? ["Nintendo Switch 2"] : ["Nintendo Switch"])
-          : st === "playstation_store"
-            ? ["PlayStation 5"]
-            : st === "xbox_store"
-              ? ["Xbox One"]
-              : ["Windows"];
         const verLbl = st === "nintendo_eshop"
-          ? (extId.startsWith("0400") ? "Nintendo Switch 2 版" : "Nintendo Switch 版")
+          ? (extId.toLowerCase().startsWith("0400") ? "Nintendo Switch 2 版" : "Nintendo Switch 版")
           : `${CATALOG?.stores?.[st] || st} 版`;
         for (const w of targetWorks) {
           const alreadyOwnsAny = w.ownVers.length > 0;
-          const alreadyOwnsThisStoreExt = w.ownVers.some(v => v[0] === st && (!v[10] || String(v[10]) === extId));
-          if (!alreadyOwnsThisStoreExt) {
-            const newVer = [st, existingRel?.systems || defaultSys, shareMode, null, acqAt || null, null, acqAt ? "observed_sync" : "snapshot_baseline", verLbl, "owned", "game", extId];
+          const existingVer = w.ownVers.find(v => v[0] === st && (!v[10] || String(v[10]) === extId));
+          if (existingVer) {
+            if (existingVer[2] !== shareMode && (existingVer._edgeAdded || shareChanged)) {
+              existingVer[2] = shareMode;
+              changed = true;
+            }
+          } else {
+            const newVer = [st, effSys, shareMode, null, acqAt || null, null, acqAt ? "observed_sync" : "snapshot_baseline", verLbl, "owned", "game", extId];
             newVer._edgeAdded = true;
             newVer._edgeMsKey = msKey;
             newVer._edgeRid = rid;
             w.vers.unshift(newVer);
             w.ownVers = w.vers.filter(v => v[8] === "owned");
+            w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
             let hasMsEntry = false;
             for (const m of w.msAll) {
               if (m[0] === st && String(m[1]) === extId) {
@@ -1431,7 +1785,7 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
               }
             }
             if (!hasMsEntry) {
-              const smask = (existingRel?.systems || defaultSys).reduce((acc, sn) => acc | (MS_SYS_BITS[sn] || 0), 0);
+              const smask = effSys.reduce((acc, sn) => acc | (MS_SYS_BITS[sn] || 0), 0);
               w.msAll.unshift([st, extId, 1, 1, smask, 0]);
             }
             if (CATALOG?.stats && !alreadyOwnsAny) CATALOG.stats.owned_works += 1;
@@ -1441,14 +1795,23 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
       }
       if (RELEASES) {
         let rel = RELEASE_BY_ID.get(rid);
-        if (rel && rel.ownSt !== "owned") {
-          rel.ownSt = "owned";
-          rel.acqAt = rel.acqAt || acqAt || null;
-          rel.acqPrec = acqAt ? "day" : rel.acqPrec;
-          rel.shareMode = shareMode;
-          rel._edgeOwned = true;
-          changed = true;
-        } else if (!rel && (EDGE_DELTA_MS.has(rid) || rawTitle)) {
+        if (rel) {
+          if (rel.ownSt !== "owned") {
+            if (rel._origOwnSt === undefined) {
+              rel._origOwnSt = rel.ownSt;
+              rel._origShareMode = rel.shareMode;
+            }
+            rel.ownSt = "owned";
+            rel.acqAt = rel.acqAt || acqAt || null;
+            rel.acqPrec = acqAt ? "day" : rel.acqPrec;
+            rel.shareMode = shareMode;
+            rel._edgeOwned = true;
+            changed = true;
+          } else if (rel.shareMode !== shareMode && (rel._edgeOwned || shareChanged)) {
+            rel.shareMode = shareMode;
+            changed = true;
+          }
+        } else if (EDGE_DELTA_MS.has(rid) || rawTitle) {
           rel = EDGE_DELTA_MS.get(rid) || registerMultiStoreSearchOrDeltaObj({ store: st, ext_id: extId, title: rawTitle || extId, kind: itemKind });
           if (rel) {
             rel.ownSt = "owned";
@@ -1472,6 +1835,7 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
 }
 
 async function initEdgeBootstrap() {
+  const bootSeq = EDGE_OWNERSHIP_SEQ;
   try {
     let cursorTs = CATALOG?.updated ? (Math.floor(Date.parse(CATALOG.updated) / 1000) - 86400) : 0;
     if (!Number.isFinite(cursorTs) || cursorTs < 0) cursorTs = 0;
@@ -1526,6 +1890,8 @@ async function initEdgeBootstrap() {
       cursorAid = nextAid;
     }
     if (!gotAnyPage) return;
+    await prefetchUnknownEdgeSteamApps(totalOwnedDelta);
+    if (bootSeq !== EDGE_OWNERSHIP_SEQ) return;
     const ownChanged = applyEdgeOwnershipDelta(totalOwnedDelta, totalRevoked, totalMsOwnedDelta, totalMsRevoked);
     updateRegionUI();
     const msAffectsActiveView = Boolean(
@@ -1560,9 +1926,13 @@ async function triggerManualLiveSync() {
     });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
-    if (data?.ok === false) throw new Error("sync incomplete");
+    const steamOk = data?.steam_ok !== false;
+    const gogOk = data?.gog_ok !== false;
+    if (data?.ok === false && !steamOk && !gogOk) throw new Error("sync incomplete");
     const addedCnt = (data.newly_added || []).length;
     if (data.synced_at) EDGE_SYNC_STAMP = data.synced_at.slice(0, 16).replace("T", " ");
+    EDGE_OWNERSHIP_SEQ += 1;
+    await prefetchUnknownEdgeSteamApps(data.owned_delta || []);
     applyEdgeOwnershipDelta(
       data.owned_delta || [],
       data.owned_revoked || [],
@@ -1572,7 +1942,12 @@ async function triggerManualLiveSync() {
     updateRegionUI();
     await route(true);
     btn.classList.add("is-synced");
-    btn.textContent = addedCnt > 0 ? `✓ 新增 ${addedCnt} 项` : "✓ 已是最新";
+    if (data?.ok === false) {
+      const degradedLabel = !steamOk ? "Steam 暂不可用，GOG 已同步" : "GOG 暂不可用，Steam 已同步";
+      btn.textContent = addedCnt > 0 ? `✓ 新增 ${addedCnt} 项（部分）` : `✓ ${degradedLabel}`;
+    } else {
+      btn.textContent = addedCnt > 0 ? `✓ 新增 ${addedCnt} 项` : "✓ 已是最新";
+    }
     setTimeout(() => {
       btn.classList.remove("is-synced");
       btn.textContent = "↻ 同步收藏";
@@ -2545,7 +2920,7 @@ function matchingVersions(w, pred = {}) {
   const pool = pred.onlyBorrowed ? w.borrowedVers : w.ownVers;
   if (!pool.length) return [];
   return pool.filter(v => {
-    const [store, systems, share, deck, acq, , prec, , , prodKind, vExtId] = v;
+    const [store, systems, share, deck, acq, ord, prec, , , prodKind, vExtId] = v;
     if (pred.store && store !== pred.store) return false;
     if (pred.stores?.size && !pred.stores.has(store)) return false;
     if (pred.xstores?.size && pred.xstores.has(store)) return false;
@@ -2576,7 +2951,7 @@ function matchingVersions(w, pred = {}) {
     }
     if (pred.acqYear) {
       if (pred.acqYear === "dated" && !acq) return false;
-      else if (pred.acqYear === "switch_order" && prec !== "purchase_order") return false;
+      else if (pred.acqYear === "switch_order" && !(prec === "purchase_order" || (store === "nintendo_eshop" && ord != null))) return false;
       else if (pred.acqYear === "older" && (!acq || Number(acq.slice(0, 4)) > 2017)) return false;
       else if (!["dated", "switch_order", "older"].includes(pred.acqYear) && (!acq || !acq.startsWith(pred.acqYear))) return false;
     }
@@ -3749,18 +4124,49 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
         if (!RELEASE_BY_ID.has(rel.id)) RELEASE_BY_ID.set(rel.id, rel);
         indexReleaseByStore(rel, false);
       }
+      if (LIVE_REVOKED_SET.size > 0) {
+        for (const revAid of LIVE_REVOKED_SET) {
+          const rel = RELEASE_BY_ID.get(`steam:app:${revAid}`);
+          if (rel && rel.ownSt === "owned") {
+            rel._origOwnSt = rel._origOwnSt ?? rel.ownSt;
+            rel._origShareMode = rel._origShareMode ?? rel.shareMode;
+            rel.ownSt = null;
+            rel.shareMode = "none";
+          }
+        }
+      }
+      if (LIVE_MS_REVOKED_SET.size > 0) {
+        for (const revKey of LIVE_MS_REVOKED_SET) {
+          const [st, ...rest] = revKey.split(":");
+          const rel = RELEASE_BY_ID.get(makeReleaseId(st, rest.join(":")));
+          if (rel && rel.ownSt === "owned") {
+            rel._origOwnSt = rel._origOwnSt ?? rel.ownSt;
+            rel._origShareMode = rel._origShareMode ?? rel.shareMode;
+            rel.ownSt = null;
+            rel.shareMode = "none";
+          }
+        }
+      }
       if (LIVE_OWNED_MAP.size > 0) {
         for (const [aid, info] of LIVE_OWNED_MAP.entries()) {
           let rel = RELEASE_BY_ID.get(`steam:app:${aid}`);
-          if (rel && rel.ownSt !== "owned") {
-            rel.ownSt = "owned";
-            rel.acqAt = rel.acqAt || info.acqAt;
-            rel.acqPrec = "day";
-            rel.shareMode = info.shareable ? "steam_family" : "none";
-            rel._edgeOwned = true;
-          } else if (!rel && EDGE_DELTA_APPS.has(aid)) {
+          if (rel) {
+            if (rel.ownSt !== "owned") {
+              rel._origOwnSt = rel._origOwnSt ?? rel.ownSt;
+              rel._origShareMode = rel._origShareMode ?? rel.shareMode;
+              rel.ownSt = "owned";
+              rel.acqAt = rel.acqAt || info.acqAt;
+              rel.acqPrec = info.acqAt ? "day" : rel.acqPrec;
+              rel.shareMode = info.shareable ? "steam_family" : "none";
+              rel._edgeOwned = true;
+            }
+          } else if (EDGE_DELTA_APPS.has(aid)) {
             rel = buildReleaseFromEdgeObj(aid, EDGE_DELTA_APPS.get(aid));
             if (rel) {
+              rel.ownSt = "owned";
+              rel.acqAt = info.acqAt || null;
+              rel.acqPrec = info.acqAt ? "day" : "unknown";
+              rel.shareMode = info.shareable ? "steam_family" : "none";
               rel._edgeOwned = true;
               RELEASES.unshift(rel);
               RELEASE_BY_ID.set(rel.id, rel);
@@ -3773,14 +4179,23 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
         for (const [, info] of LIVE_MS_OWNED_MAP.entries()) {
           const rid = makeReleaseId(info.store, info.extId);
           let rel = RELEASE_BY_ID.get(rid);
-          if (rel && rel.ownSt !== "owned") {
-            rel.ownSt = "owned";
-            rel.acqAt = rel.acqAt || info.acqAt || null;
-            rel.acqPrec = info.acqAt ? "day" : rel.acqPrec;
-            rel.shareMode = info.shareMode || "none";
-            rel._edgeOwned = true;
-          } else if (!rel && (EDGE_DELTA_MS.has(rid) || info.title)) {
-            rel = EDGE_DELTA_MS.get(rid) || registerMultiStoreSearchOrDeltaObj({ store: info.store, ext_id: info.extId, title: info.title || info.extId });
+          if (rel) {
+            if (rel.ownSt !== "owned") {
+              rel._origOwnSt = rel._origOwnSt ?? rel.ownSt;
+              rel._origShareMode = rel._origShareMode ?? rel.shareMode;
+              rel.ownSt = "owned";
+              rel.acqAt = rel.acqAt || info.acqAt || null;
+              rel.acqPrec = info.acqAt ? "day" : rel.acqPrec;
+              rel.shareMode = info.shareMode || "none";
+              rel._edgeOwned = true;
+            }
+          } else if (EDGE_DELTA_MS.has(rid) || info.title) {
+            rel = EDGE_DELTA_MS.get(rid) || registerMultiStoreSearchOrDeltaObj({
+              store: info.store,
+              ext_id: info.extId,
+              title: info.title || info.extId,
+              kind: info.kind || "game",
+            });
             if (rel) {
               rel.ownSt = "owned";
               rel.acqAt = info.acqAt || null;
@@ -3899,6 +4314,55 @@ async function ensureCollectionLoaded(preloadedRawPromise = null) {
 }
 
 async function fetchWorkDetail(workId, shardId) {
+  const synthW = WORK_BY_ID.get(workId);
+  if ((shardId == null || shardId === "") && synthW) {
+    const offers = (synthW.vers || []).map(v => {
+      const [st, sys, sh, dk, acq, ord, prec, edLbl, ownSt, prodKind, extId] = v;
+      const rid = makeReleaseId(st, extId || "");
+      const rel = RELEASE_BY_ID.get(rid);
+      return {
+        rid,
+        ext: extId || null,
+        ed_id: null,
+        store: st,
+        kind: rel?.kind || "game",
+        prod_kind: prodKind || "game",
+        role: "base_game",
+        edition: edLbl || `${CATALOG?.stores?.[st] || st} 版`,
+        name: rel?.name || synthW.title,
+        sec: rel?.secName || synthW.subtitle || null,
+        url: rel?.url || (st === "steam" && extId ? `https://store.steampowered.com/app/${extId}/` : defaultMultiStoreUrl(st, extId)),
+        year: rel?.year || synthW.year || null,
+        delisted: rel?.saleCode === 2 ? 1 : 0,
+        sale: rel?.saleCode === 2 ? "delisted" : rel?.saleCode === 4 ? "cn_locked" : rel?.saleCode === 3 ? "upcoming" : "live",
+        systems: sys || ["Windows"],
+        deck: dk || null,
+        status: ownSt || "owned",
+        share: sh || "none",
+        acq: acq || null,
+        ord: ord ?? null,
+        prec: prec || null,
+        cov: rel?.cov || synthW.cov || null,
+      };
+    });
+    return {
+      id: workId,
+      kind: "game",
+      t: synthW.title,
+      en: synthW.subtitle || null,
+      yr: synthW.year || null,
+      cov: synthW.cov || null,
+      plats: synthW.plats || [],
+      devs: synthW.dev ? [synthW.dev] : [],
+      pubs: [],
+      desc: "",
+      editions: [],
+      offers,
+      addons: [],
+      awards: [],
+      rel_works: [],
+    };
+  }
   if (!SHARD_CACHE.has(shardId)) {
     SHARD_CACHE.set(
       shardId,
@@ -6413,7 +6877,7 @@ function renderCollectionView(params) {
   }
 
   const matchedOffers = COLLECTION.offers.filter(o => {
-    const [oStore, oKind, oName, oSec, , oSys, oDeck, oStatus, oShare, , , wid, oAcq, , oPrec] = o;
+    const [oStore, oKind, oName, oSec, , oSys, oDeck, oStatus, oShare, , , wid, oAcq, oOrd, oPrec] = o;
     if (oStatus !== "owned" && !kind) {
       if (!q && oStatus === "historical") return false;
     }
@@ -6425,16 +6889,17 @@ function renderCollectionView(params) {
     if (share && share !== "any" && oShare !== share) return false;
     if (system === "__deck" && oDeck !== "verified" && oDeck !== "playable") return false;
     if (system && system !== "__deck" && !(oSys ?? []).includes(system)) return false;
-    const w = wid ? WORK_BY_ID.get(wid) : null;
-    if (honor && !matchesCollHonor(w, honor)) return false;
+    const linkedWids = Array.isArray(o[17]) && o[17].length ? o[17] : (wid ? [wid] : []);
+    const linkedWorks = linkedWids.map(id => WORK_BY_ID.get(id)).filter(Boolean);
+    if (honor && !linkedWorks.some(lw => matchesCollHonor(lw, honor))) return false;
     if (acqYear) {
       if (acqYear === "dated" && !oAcq) return false;
-      else if (acqYear === "switch_order" && oPrec !== "purchase_order") return false;
+      else if (acqYear === "switch_order" && !(oPrec === "purchase_order" || (oStore === "nintendo_eshop" && oOrd != null))) return false;
       else if (acqYear === "older" && (!oAcq || Number(oAcq.slice(0, 4)) > 2017)) return false;
       else if (!["dated", "switch_order", "older"].includes(acqYear) && (!oAcq || !oAcq.startsWith(acqYear))) return false;
     }
     if (tokens.length) {
-      const hay = normSearch([oName, oSec, w?.title].filter(Boolean).join(" "));
+      const hay = normSearch([oName, oSec, ...linkedWorks.map(lw => lw.title)].filter(Boolean).join(" "));
       if (!tokens.every(t => hay.includes(t))) return false;
     }
     return true;
@@ -6548,9 +7013,26 @@ const ACCESS_STATE_LABELS = {
   lost_media: "暂无可玩版本",
 };
 
+function effectiveAddonOwnInfo(a) {
+  const [extId, store, , , , , rawOwnSt, rawAcqAt] = a;
+  if (store === "steam") {
+    const aid = Number(extId);
+    if (aid && LIVE_REVOKED_SET.has(aid)) return { ownSt: "unowned", acqAt: null };
+    const dyn = aid ? LIVE_OWNED_MAP.get(aid) : null;
+    if (dyn) return { ownSt: "owned", acqAt: rawAcqAt || dyn.acqAt || null };
+  } else if (store && extId) {
+    const mk = `${store}:${extId}`;
+    if (LIVE_MS_REVOKED_SET.has(mk)) return { ownSt: "unowned", acqAt: null };
+    const dyn = LIVE_MS_OWNED_MAP.get(mk);
+    if (dyn) return { ownSt: "owned", acqAt: rawAcqAt || dyn.acqAt || null };
+  }
+  return { ownSt: rawOwnSt, acqAt: rawAcqAt };
+}
+
 function renderDetailAddonRows(list, currentRid = "") {
   return list.map(a => {
-    const [extId, store, aKind, name, yr, rawStCode, ownSt, acqAt, rawUrl] = a;
+    const [extId, store, aKind, name, yr, rawStCode, , , rawUrl] = a;
+    const { ownSt, acqAt } = effectiveAddonOwnInfo(a);
     const rid = makeReleaseId(store, extId);
     const isCur = currentRid && rid === currentRid;
     const [kindLbl, kindCls] = ADDON_KIND_BADGES[aKind] || ["附加内容", "badge-subtle"];
@@ -6959,14 +7441,21 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
     const oAid = o.store === "steam" ? extractSteamAid(o.url) : null;
     const oBid = o.store === "steam" && !oAid ? extractSteamBundleId(o.url) : null;
     const oRefId = oAid || (oBid ? `b:${oBid}` : null);
-    const msExtId = (o.store === "nintendo_eshop" || o.store === "gog") && rid.includes(":") ? rid.split(":").pop() : null;
+    const msAnyExtId = o.store !== "steam" ? (o.ext || extractStoreExtFromRid(o.store, rid)) : null;
+    const msExtId = (o.store === "nintendo_eshop" || o.store === "gog") ? msAnyExtId : null;
     const dynSteamOwn = oAid ? LIVE_OWNED_MAP.get(Number(oAid)) : null;
-    const dynMsOwn = msExtId ? LIVE_MS_OWNED_MAP.get(`${o.store}:${msExtId}`) : (rid.includes(":") ? LIVE_MS_OWNED_MAP.get(`${o.store}:${rid.split(":").pop()}`) : null);
-    const effStatus = (o.status === "unowned" && (dynSteamOwn || dynMsOwn)) ? "owned" : o.status;
-    const effShare = effStatus === "owned" && (!o.share || o.share === "none")
-      ? (dynSteamOwn?.shareable ? "steam_family" : (dynMsOwn?.shareMode || o.share))
-      : o.share;
-    const effAcq = o.acq || dynSteamOwn?.acqAt || dynMsOwn?.acqAt || null;
+    const dynSteamRev = Boolean(oAid && LIVE_REVOKED_SET.has(Number(oAid)));
+    const dynMsOwn = msAnyExtId ? LIVE_MS_OWNED_MAP.get(`${o.store}:${msAnyExtId}`) : null;
+    const dynMsRev = Boolean(msAnyExtId && LIVE_MS_REVOKED_SET.has(`${o.store}:${msAnyExtId}`));
+    const effStatus = (dynSteamRev || dynMsRev)
+      ? (o.status === "borrowed_family" ? "borrowed_family" : "unowned")
+      : ((o.status === "unowned" || o.status === "borrowed_family") && (dynSteamOwn || dynMsOwn))
+        ? "owned"
+        : o.status;
+    const effShare = effStatus === "owned"
+      ? (dynSteamOwn ? (dynSteamOwn.shareable ? "steam_family" : "none") : (dynMsOwn ? (dynMsOwn.shareMode || "none") : o.share))
+      : "none";
+    const effAcq = effStatus === "unowned" ? null : (o.acq || dynSteamOwn?.acqAt || dynMsOwn?.acqAt || null);
     const effPrec = o.prec || (effAcq ? "observed_sync" : null);
     const baseCode = { live: 1, delisted: 2, upcoming: 3, cn_locked: 4, retail_only: 5 }[o.sale] ?? (o.delisted ? 2 : 1);
     const stPill = oRefId
@@ -7083,8 +7572,9 @@ function renderReleaseWebNavHtml(detail, wSum, currentRid = "") {
         lbl = `${storeShort} · ${o.name.length > 22 ? `${o.name.slice(0, 22)}…` : o.name}`;
       }
       const oAid = o.store === "steam" ? extractSteamAid(o.url) : null;
-      const msExt = (o.store === "nintendo_eshop" || o.store === "gog") && rid.includes(":") ? rid.split(":").pop() : null;
-      isOwned = o.status === "owned" || Boolean(oAid && LIVE_OWNED_MAP.has(Number(oAid))) || Boolean(msExt && LIVE_MS_OWNED_MAP.has(`${o.store}:${msExt}`));
+      const msExt = o.store !== "steam" ? (o.ext || extractStoreExtFromRid(o.store, rid)) : null;
+      const isRev = Boolean((oAid && LIVE_REVOKED_SET.has(Number(oAid))) || (msExt && LIVE_MS_REVOKED_SET.has(`${o.store}:${msExt}`)));
+      isOwned = !isRev && (o.status === "owned" || Boolean(oAid && LIVE_OWNED_MAP.has(Number(oAid))) || Boolean(msExt && LIVE_MS_OWNED_MAP.has(`${o.store}:${msExt}`)));
       meta = [o.pub || "", o.date || o.year || ""].filter(Boolean).join(" · ");
     } else if (it.type === "edition") {
       const [, ename, , edate, platsArr] = it.edition;
@@ -7330,11 +7820,11 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     const workSteamAids = [...new Set((summary.stAll ?? []).map(s => Number(s[0])).filter(Boolean))];
     const workSwitchIds = [...new Set([
       ...(summary.msAll ?? []).filter(m => m[0] === "nintendo_eshop").map(m => String(m[1])),
-      ...(detail.offers ?? []).filter(o => o.store === "nintendo_eshop" && o.rid?.includes(":")).map(o => o.rid.split(":").pop()),
+      ...(detail.offers ?? []).filter(o => o.store === "nintendo_eshop" && (o.ext || o.rid)).map(o => o.ext || extractStoreExtFromRid("nintendo_eshop", o.rid)),
     ].filter(Boolean))];
     const workGogIds = [...new Set([
       ...(summary.msAll ?? []).filter(m => m[0] === "gog").map(m => String(m[1])),
-      ...(detail.offers ?? []).filter(o => o.store === "gog" && o.rid?.includes(":")).map(o => o.rid.split(":").pop()),
+      ...(detail.offers ?? []).filter(o => o.store === "gog" && (o.ext || o.rid)).map(o => o.ext || extractStoreExtFromRid("gog", o.rid)),
     ].filter(Boolean))];
     await Promise.all([
       needsAwards ? ensureAwardsLoaded() : Promise.resolve(),
@@ -7382,7 +7872,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     shareBadgeFromVers(ownVers, borrowedOnly),
     workAcquisitionHtml(summary, false, true),
     workLiveCcu != null && workLiveCcu > 0 ? `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>当前在线 ${fmtNum(workLiveCcu)} 人</span>` : "",
-    detail.addon_only?.length ? `<span class="badge badge-nom">仅拥有${esc(detail.addon_only.map(k => OFFER_KIND_LABELS[k] || k).join("/"))}（未入库本体）</span>` : "",
+    !ownVers.length && detail.addon_only?.length ? `<span class="badge badge-nom">仅拥有${esc(detail.addon_only.map(k => OFFER_KIND_LABELS[k] || k).join("/"))}（未入库本体）</span>` : "",
     deckOwned === "verified" ? `<span class="badge badge-deck">Steam Deck 已验证</span>` : deckOwned === "playable" ? `<span class="badge badge-subtle">Steam Deck 可玩</span>` : "",
     effMc ? `<span class="badge badge-subtle">Metacritic ${effMc}</span>` : "",
     effOc ? `<span class="badge badge-subtle">OpenCritic ${effOc}</span>` : "",
@@ -7475,9 +7965,9 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     const ostList = detail.addons.filter(a => a[2] === "soundtrack");
     const minList = detail.addons.filter(a => a[2] === "dlc_minor");
     const coreList = [...subList, ...ostList];
-    const ownSub = subList.filter(a => a[6] === "owned").length;
-    const ownOst = ostList.filter(a => a[6] === "owned").length;
-    const ownMin = minList.filter(a => a[6] === "owned").length;
+    const ownSub = subList.filter(a => effectiveAddonOwnInfo(a).ownSt === "owned").length;
+    const ownOst = ostList.filter(a => effectiveAddonOwnInfo(a).ownSt === "owned").length;
+    const ownMin = minList.filter(a => effectiveAddonOwnInfo(a).ownSt === "owned").length;
 
     addonsHtml = `<section class="panel-box">
       <h2>DLC、资料片与原声带 (${detail.addons.length} 项)</h2>
@@ -8550,7 +9040,12 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           ? "游戏本体（附带收录内容）"
           : (OFFER_KIND_LABELS[rel.kind] || "游戏本体");
 
-  const hasOtherOwnedWorkVer = Boolean(rel.ownSt !== "owned" && rel.ownSt !== "borrowed_family" && primaryWork?.ownVers?.length > 0);
+  const hasOtherOwnedWorkVer = Boolean(
+    ["game", "bundle", "edition_bundle"].includes(rel.kind)
+    && rel.ownSt !== "owned"
+    && rel.ownSt !== "borrowed_family"
+    && primaryWork?.ownVers?.length > 0
+  );
   const ownsSameStoreSibling = hasOtherOwnedWorkVer && primaryWork.ownVers.some(v => v[0] === rel.store);
   const siblingOwnedSummary = hasOtherOwnedWorkVer ? summarizeOwnedVersions(primaryWork.ownVers, 3).text : "";
 
