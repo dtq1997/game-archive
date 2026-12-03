@@ -6,7 +6,7 @@ on:
   schedule:
     # Right after Steam global daily/seasonal sale switch (10:00 AM PT = 17:00/18:00 UTC = 01:00/02:00 CST)
     - cron: '12 17,18 * * *'
-    # Periodic refresh around the clock (~every 4 hours)
+    # Periodic rolling refresh around the clock (~every 4 hours)
     - cron: '20 1,5,9,13,22 * * *'
   workflow_dispatch:
     inputs:
@@ -15,93 +15,132 @@ on:
         required: false
         default: 'false'
         type: string
+      budget_sec:
+        description: 'Soft time budget in seconds for Steam rolling scan (default 840 = 14 min)'
+        required: false
+        default: '840'
+        type: string
 
 permissions:
   contents: write
   pages: write
   id-token: write
 
+concurrency:
+  group: "pages-and-live"
+  cancel-in-progress: false
+
 jobs:
   refresh_live:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    concurrency:
-      group: "live-metrics-refresh"
-      cancel-in-progress: false
+    timeout-minutes: 22
+    continue-on-error: true
     steps:
       - name: Checkout main repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
       - name: Restore latest live overlay & rolling state from live-data branch
+        id: restore
         run: |
-          mkdir -p .cache
+          mkdir -p _live_prev/history
           set +e
-          git ls-remote --exit-code --heads origin live-data >/dev/null 2>&1
+          OLD_SHA=$(git ls-remote --heads origin live-data | awk 'NR==1{print $1}')
           LS_RC=$?
           set -e
-          if [ "$LS_RC" -eq 0 ]; then
-            git fetch --depth=1 origin live-data
-            if git cat-file -e FETCH_HEAD:live_state.json 2>/dev/null; then
-              git show FETCH_HEAD:live_state.json > .cache/live_state.json
-            fi
-            if git cat-file -e FETCH_HEAD:live.json 2>/dev/null; then
-              git show FETCH_HEAD:live.json > data/live.json
-            fi
-            if git cat-file -e FETCH_HEAD:price_lows.json 2>/dev/null; then
-              git show FETCH_HEAD:price_lows.json > data/price_lows.json
-            fi
-            mkdir -p .cache/history
-            for hf in $(git ls-tree --name-only FETCH_HEAD history/ 2>/dev/null || true); do
-              git show "FETCH_HEAD:${hf}" > ".cache/${hf}"
-            done
-          elif [ "$LS_RC" -ne 2 ]; then
+          if [ "$LS_RC" -ne 0 ]; then
             echo "Failed to query origin/live-data (exit $LS_RC); aborting to protect state history." >&2
             exit "$LS_RC"
           fi
+          echo "old_sha=${OLD_SHA}" >> "$GITHUB_OUTPUT"
+          if [ -n "$OLD_SHA" ]; then
+            git fetch --depth=1 origin live-data
+            if git cat-file -e FETCH_HEAD:live_state.json 2>/dev/null; then
+              git show FETCH_HEAD:live_state.json > _live_prev/live_state.raw.json
+              if python3 -c 'import json; d=json.load(open("_live_prev/live_state.raw.json", encoding="utf-8")); assert isinstance(d, dict)' 2>/dev/null; then
+                mv _live_prev/live_state.raw.json _live_prev/live_state.json
+              else
+                echo "Warning: FETCH_HEAD:live_state.json is invalid JSON; resetting state while preserving live.json & history." >&2
+                rm -f _live_prev/live_state.raw.json
+              fi
+            fi
+            if git cat-file -e FETCH_HEAD:live.json 2>/dev/null; then
+              git show FETCH_HEAD:live.json > _live_prev/live.raw.json
+              if python3 -c 'import json; d=json.load(open("_live_prev/live.raw.json", encoding="utf-8")); assert isinstance(d, dict) and isinstance(d.get("steam"), dict)' 2>/dev/null; then
+                mv _live_prev/live.raw.json _live_prev/live.json
+              else
+                rm -f _live_prev/live.raw.json
+              fi
+            fi
+            if git cat-file -e FETCH_HEAD:price_lows.json 2>/dev/null; then
+              git show FETCH_HEAD:price_lows.json > _live_prev/price_lows.json
+            fi
+            for hf in $(git ls-tree --name-only FETCH_HEAD history/ 2>/dev/null || true); do
+              git show "FETCH_HEAD:${hf}" > "_live_prev/${hf}"
+            done
+          fi
 
-      - name: Refresh live dynamic metrics in cloud (Steam discounts/prices/reviews/status, Critics, VNDB)
+      - name: Refresh live dynamic metrics in cloud (hot-set + rolling cold budget)
+        env:
+          EXTRA_PRIVATE_TOKENS: ${{ secrets.EXTRA_PRIVATE_TOKENS }}
         run: |
           EXTRA_ARGS=""
           if [ "${{ inputs.force_all }}" = "true" ]; then
             EXTRA_ARGS="--force-all"
           fi
-          python3 scripts/refresh_live_overlay.py --state-file .cache/live_state.json --out data/live.json $EXTRA_ARGS
+          BUDGET="${{ inputs.budget_sec }}"
+          if [ -z "$BUDGET" ]; then
+            BUDGET="840"
+          fi
+          python3 scripts/refresh_live_overlay.py \
+            --budget-sec "$BUDGET" \
+            --prev-live _live_prev/live.json \
+            --state _live_prev/live_state.json \
+            --history-dir _live_prev/history \
+            --out data/live.json \
+            --lows-out data/price_lows.json \
+            $EXTRA_ARGS
 
-      - name: Verify zero private identifiers in live.json before persisting
+      - name: Verify zero private identifiers & JSON validity before persisting
+        env:
+          EXTRA_PRIVATE_TOKENS: ${{ secrets.EXTRA_PRIVATE_TOKENS }}
         run: |
           python3 -c '
-          import pathlib, re, sys
+          import json, os, pathlib, re, sys
+          raw_extra = [x.strip() for x in os.environ.get("EXTRA_PRIVATE_TOKENS", "").split(",") if len(x.strip()) >= 5]
           pats = [
               ("steamid64", re.compile(r"\b7656119\d{10}\b")),
-              ("github_oauth", re.compile(r"gh[opsu]_[A-Za-z0-9_]{20,}")),
+              ("github_oauth", re.compile(r"gh[opsu]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}")),
               ("local_home_path", re.compile(r"/Users/[A-Za-z0-9._-]+")),
               ("private_email", re.compile(r"[A-Za-z0-9._%+-]+@gmail\.com")),
-          ]
-          for f in (pathlib.Path("data/live.json"), pathlib.Path(".cache/live_state.json")):
-              if f.is_file():
-                  txt = f.read_text(encoding="utf-8", errors="ignore")
-                  for name, pat in pats:
-                      if pat.search(txt):
-                          sys.exit(f"Privacy guard blocked {f} (rule={name})")
+          ] + [(f"secret_token_{i}", re.compile(re.escape(tok))) for i, tok in enumerate(raw_extra)]
+          for f in (pathlib.Path("data/live.json"), pathlib.Path("data/price_lows.json"), pathlib.Path("_live_prev/live_state.json")):
+              if not f.is_file():
+                  sys.exit(f"Missing expected output {f}")
+              txt = f.read_text(encoding="utf-8")
+              obj = json.loads(txt)
+              if not isinstance(obj, dict):
+                  sys.exit(f"Expected JSON object in {f}")
+              for name, pat in pats:
+                  if pat.search(txt):
+                      sys.exit(f"Privacy guard blocked {f} (rule={name})")
+          print("Live artifacts validated & privacy guard passed.")
           '
 
-      - name: Persist squashed live.json AND live_state.json to orphan branch live-data
+      - name: Persist squashed live.json, price_lows.json, history & live_state.json to live-data branch
         run: |
           REMOTE_URL=$(git config --get remote.origin.url)
           AUTH_HEADER=$(git config --get http.https://github.com/.extraheader || true)
+          OLD_SHA="${{ steps.restore.outputs.old_sha }}"
           WORK_TMP=$(mktemp -d)
+          trap 'rm -rf "$WORK_TMP"' EXIT
           cp data/live.json "$WORK_TMP/live.json"
-          if [ -f data/price_lows.json ]; then
-            cp data/price_lows.json "$WORK_TMP/price_lows.json"
-          fi
-          if [ -d .cache/history ]; then
-            cp -R .cache/history "$WORK_TMP/history"
-          fi
-          if [ -f .cache/live_state.json ]; then
-            cp .cache/live_state.json "$WORK_TMP/live_state.json"
+          cp data/price_lows.json "$WORK_TMP/price_lows.json"
+          cp _live_prev/live_state.json "$WORK_TMP/live_state.json"
+          if [ -d _live_prev/history ]; then
+            cp -R _live_prev/history "$WORK_TMP/history"
           fi
           cd "$WORK_TMP"
           git init -b live-data
@@ -112,29 +151,30 @@ jobs:
           fi
           git add -A
           git commit -m "Update live dynamic overlay & state ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
-          git push --force "$REMOTE_URL" HEAD:refs/heads/live-data
+          LEASE_ARG="--force-with-lease=refs/heads/live-data:${OLD_SHA}"
+          if ! git push "$LEASE_ARG" "$REMOTE_URL" HEAD:refs/heads/live-data; then
+            echo "First force-with-lease push raced; re-reading live-data tip and retrying once..." >&2
+            CUR_SHA=$(git ls-remote --heads "$REMOTE_URL" live-data | awk 'NR==1{print $1}')
+            git push "--force-with-lease=refs/heads/live-data:${CUR_SHA}" "$REMOTE_URL" HEAD:refs/heads/live-data
+          fi
 
-  deploy:
+  build_site:
     needs: [refresh_live]
-    if: always() && (github.event_name == 'push' || needs.refresh_live.result == 'success')
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: "github-pages-deploy"
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
     steps:
       - name: Checkout latest main repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 1
 
-      - name: Merge latest live.json snapshot from live-data branch
+      - name: Merge latest valid live.json & price_lows.json from live-data branch
         run: |
-          mkdir -p .cache
+          mkdir -p _live_branch
           set +e
           git ls-remote --exit-code --heads origin live-data >/dev/null 2>&1
           LS_RC=$?
@@ -142,77 +182,120 @@ jobs:
           if [ "$LS_RC" -eq 0 ]; then
             git fetch --depth=1 origin live-data
             if git cat-file -e FETCH_HEAD:price_lows.json 2>/dev/null; then
-              git show FETCH_HEAD:price_lows.json > data/price_lows.json
+              git show FETCH_HEAD:price_lows.json > _live_branch/price_lows.json
+              if python3 -c 'import json; d=json.load(open("_live_branch/price_lows.json", encoding="utf-8")); assert isinstance(d, dict) and isinstance(d.get("steam"), dict)' 2>/dev/null; then
+                cp _live_branch/price_lows.json data/price_lows.json
+              else
+                echo "Warning: invalid price_lows.json on live-data; keeping main copy." >&2
+              fi
             fi
             if git cat-file -e FETCH_HEAD:live.json 2>/dev/null; then
-              git show FETCH_HEAD:live.json > .cache/branch_live.json
+              git show FETCH_HEAD:live.json > _live_branch/live.json
               python3 -c '
           import json, pathlib
-          b = pathlib.Path(".cache/branch_live.json")
+          b = pathlib.Path("_live_branch/live.json")
           m = pathlib.Path("data/live.json")
+          try:
+              b_obj = json.loads(b.read_text(encoding="utf-8"))
+              assert isinstance(b_obj, dict) and isinstance(b_obj.get("steam"), dict)
+          except Exception as exc:
+              print(f"Warning: ignoring invalid live-data live.json ({exc}); keeping main copy.")
+              raise SystemExit(0)
           if not m.is_file():
               m.write_text(b.read_text(encoding="utf-8"), encoding="utf-8")
           else:
-              bt = json.loads(b.read_text(encoding="utf-8")).get("updated_at", "")
+              bt = b_obj.get("updated_at", "")
               mt = json.loads(m.read_text(encoding="utf-8")).get("updated_at", "")
-              if bt > mt:
+              if bt >= mt:
                   m.write_text(b.read_text(encoding="utf-8"), encoding="utf-8")
           '
             fi
           elif [ "$LS_RC" -ne 2 ]; then
-            echo "Warning: git ls-remote live-data exited $LS_RC; deploying main's data/live.json." >&2
+            echo "Warning: git ls-remote live-data exited $LS_RC; deploying main copy of data/live.json." >&2
           fi
-          rm -rf .cache
+          rm -rf _live_branch
 
-      - name: Verify zero private identifiers across all public files BEFORE Pages bundle
+      - name: Assemble _site and run structural + privacy guards
+        env:
+          EXTRA_PRIVATE_TOKENS: ${{ secrets.EXTRA_PRIVATE_TOKENS }}
         run: |
-          python3 -c '
-          import os, pathlib, re, sys
-          raw_extra = [x.strip() for x in os.environ.get("EXTRA_PRIVATE_TOKENS", "").split(",") if len(x.strip()) >= 5]
-          pats = [
-              ("steamid64", re.compile(r"\b7656119\d{10}\b")),
-              ("github_oauth", re.compile(r"gh[opsu]_[A-Za-z0-9_]{20,}")),
-              ("local_home_path", re.compile(r"/Users/[A-Za-z0-9._-]+")),
-              ("private_email", re.compile(r"[A-Za-z0-9._%+-]+@gmail\.com")),
-          ] + [(f"secret_token_{i}", re.compile(re.escape(tok))) for i, tok in enumerate(raw_extra)]
-          exts = {".json", ".js", ".css", ".html", ".yml", ".yaml", ".svg", ".py", ".md", ".txt"}
-          for f in pathlib.Path(".").rglob("*"):
-              if not f.is_file() or ".git" in f.parts or f.suffix not in exts:
-                  continue
-              txt = f.read_text(encoding="utf-8", errors="ignore")
-              for name, pat in pats:
-                  if pat.search(txt):
-                      sys.exit(f"Privacy guard blocked {f} (rule={name})")
-          print("Privacy check passed across all static, script, workflow & live files.")
-          '
           rm -rf _site
           mkdir -p _site
           cp index.html _site/
           cp -R assets data _site/
           touch _site/.nojekyll
+          python3 -c '
+          import json, os, pathlib, re, sys
+          required_files = [
+              pathlib.Path("_site/index.html"),
+              pathlib.Path("_site/assets/app.js"),
+              pathlib.Path("_site/data/catalog.json"),
+              pathlib.Path("_site/data/releases.json"),
+              pathlib.Path("_site/data/steam/manifest.json"),
+          ]
+          for rf in required_files:
+              if not rf.is_file() or rf.stat().st_size == 0:
+                  sys.exit(f"Structural check failed: missing or empty {rf}")
+              if rf.suffix == ".json":
+                  json.loads(rf.read_text(encoding="utf-8"))
+
+          raw_extra = [x.strip() for x in os.environ.get("EXTRA_PRIVATE_TOKENS", "").split(",") if len(x.strip()) >= 5]
+          pats = [
+              ("steamid64", re.compile(r"\b7656119\d{10}\b")),
+              ("github_oauth", re.compile(r"gh[opsu]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}")),
+              ("local_home_path", re.compile(r"/Users/[A-Za-z0-9._-]+")),
+              ("private_email", re.compile(r"[A-Za-z0-9._%+-]+@gmail\.com")),
+          ] + [(f"secret_token_{i}", re.compile(re.escape(tok))) for i, tok in enumerate(raw_extra)]
+          exts = {".json", ".js", ".css", ".html", ".yml", ".yaml", ".svg", ".py", ".md", ".txt"}
+          for f in pathlib.Path("_site").rglob("*"):
+              if not f.is_file() or f.suffix not in exts:
+                  continue
+              txt = f.read_text(encoding="utf-8", errors="ignore")
+              for name, pat in pats:
+                  if pat.search(txt):
+                      sys.exit(f"Privacy guard blocked {f} (rule={name})")
+          print("Structural & privacy checks passed across _site.")
+          '
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
+
+      - name: Generate unique artifact name for this attempt
+        id: meta
+        run: echo "artifact_name=github-pages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: '_site'
+          name: ${{ steps.meta.outputs.artifact_name }}
 
-      - name: Ensure Pages artifact metadata is indexed before deployment
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  deploy:
+    needs: [build_site]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment:
+      name: github-pages
+      url: ${{ steps.d1.outputs.page_url || steps.d2.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages (attempt 1)
+        id: d1
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        with:
+          artifact_name: ${{ needs.build_site.outputs.artifact_name }}
+          timeout: 600000
+
+      - name: Wait before retrying Pages deployment
+        if: steps.d1.outcome == 'failure'
         run: |
-          for i in $(seq 1 15); do
-            CNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length' 2>/dev/null || echo 0)
-            if [ "${CNT:-0}" -ge 1 ]; then
-              echo "Artifact github-pages indexed (attempt $i)."
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "Proceeding to deploy-pages after polling timeout."
+          echo "First deploy-pages attempt failed (likely artifact indexing lag); waiting 35s before retry..."
+          sleep 35
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Deploy to GitHub Pages (attempt 2)
+        id: d2
+        if: steps.d1.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build_site.outputs.artifact_name }}
+          timeout: 600000

@@ -478,7 +478,23 @@ function makeReleaseId(store, extId) {
   return `${store}:${s}`;
 }
 
-let activeRegion = localStorage.getItem("ga_region") || "cn";
+function safeStorageGet(key) {
+  try {
+    return window.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    window.localStorage?.setItem(key, val);
+  } catch {
+    // Ignore SecurityError / QuotaExceededError in private or restricted browsers
+  }
+}
+
+let activeRegion = safeStorageGet("ga_region") || "cn";
 if (!REGION_META[activeRegion]) activeRegion = "cn";
 
 let currentLayout = "grid";
@@ -560,8 +576,10 @@ function mergeEdgeItemIntoLive(rawId, rec) {
 
   LIVE.steam[key] = [nextMask, spct, scnt, deckV3, regPrices[0], regPrices[1], regPrices[2], regPrices[3]];
   if (rec.st != null && rec.st !== -1) {
-    LIVE_GLOBAL_ST.set(key, Number(rec.st));
-    if (rec.st === 1 || rec.st === 4) LIVE_EXTRA_ANY_LIVE.add(key);
+    const stNum = Number(rec.st);
+    LIVE_GLOBAL_ST.set(key, stNum);
+    if (stNum === 1 || stNum === 4) LIVE_EXTRA_ANY_LIVE.add(key);
+    else if (rok === 15 && stNum === 2) LIVE_EXTRA_ANY_LIVE.delete(key);
   }
   if (rec.px && typeof rec.px === "object") {
     for (const [rk, rv] of Object.entries(rec.px)) {
@@ -696,7 +714,10 @@ async function lookupSteamShardRelease(aidNum) {
   if (!STEAM_BUCKET_CACHE.has(hex)) {
     STEAM_BUCKET_CACHE.set(
       hex,
-      loadJson(`./data/steam/b${hex}.json`).catch(() => [])
+      loadJson(`./data/steam/b${hex}.json`).catch(() => {
+        STEAM_BUCKET_CACHE.delete(hex);
+        return [];
+      })
     );
   }
   const bucket = await STEAM_BUCKET_CACHE.get(hex);
@@ -716,8 +737,8 @@ async function ensureSteamLongtailIndex() {
         return STEAM_LONGTAIL_IDX;
       })
       .catch(() => {
-        STEAM_LONGTAIL_IDX = [];
-        return STEAM_LONGTAIL_IDX;
+        STEAM_LONGTAIL_PROMISE = null;
+        return [];
       });
   }
   return STEAM_LONGTAIL_PROMISE;
@@ -778,7 +799,7 @@ async function ensureSteamBundlesLoaded() {
         BUNDLES_LOADED = true;
       })
       .catch(() => {
-        BUNDLES_LOADED = true;
+        BUNDLES_PROMISE = null;
       });
   }
   return BUNDLES_PROMISE;
@@ -1461,12 +1482,20 @@ async function initEdgeBootstrap() {
     let totalMsRevoked = [];
     let msChanged = false;
     const addedMsRels = [];
+    let gotAnyPage = false;
     for (let page = 0; page < 8; page++) {
-      const resp = await fetch(`${EDGE_API}/v1/bootstrap?after_ts=${cursorTs}&after_appid=${cursorAid}`, {
-        signal: AbortSignal.timeout(3500),
-      });
-      if (!resp.ok) break;
-      const data = await resp.json();
+      let data = null;
+      try {
+        const resp = await fetch(`${EDGE_API}/v1/bootstrap?after_ts=${cursorTs}&after_appid=${cursorAid}`, {
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!resp.ok) break;
+        data = await resp.json();
+      } catch {
+        break;
+      }
+      if (!data || typeof data !== "object") break;
+      gotAnyPage = true;
       if (page === 0) {
         totalOwnedDelta = data.owned_delta || [];
         totalRevoked = data.owned_revoked || [];
@@ -1496,6 +1525,7 @@ async function initEdgeBootstrap() {
       cursorTs = nextTs;
       cursorAid = nextAid;
     }
+    if (!gotAnyPage) return;
     const ownChanged = applyEdgeOwnershipDelta(totalOwnedDelta, totalRevoked, totalMsOwnedDelta, totalMsRevoked);
     updateRegionUI();
     const msAffectsActiveView = Boolean(
@@ -3764,6 +3794,15 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
           }
         }
       }
+      if (EDGE_DELTA_MS.size > 0) {
+        for (const [rid, msRel] of EDGE_DELTA_MS.entries()) {
+          if (!RELEASE_BY_ID.has(rid)) {
+            RELEASES.unshift(msRel);
+            RELEASE_BY_ID.set(rid, msRel);
+            indexReleaseByStore(msRel, true);
+          }
+        }
+      }
     })().catch(err => {
       RELEASES_PROMISE = null;
       throw err;
@@ -3861,10 +3900,16 @@ async function ensureCollectionLoaded(preloadedRawPromise = null) {
 
 async function fetchWorkDetail(workId, shardId) {
   if (!SHARD_CACHE.has(shardId)) {
-    const data = await loadJson(`./data/works/${shardId}.json`);
-    SHARD_CACHE.set(shardId, data);
+    SHARD_CACHE.set(
+      shardId,
+      loadJson(`./data/works/${shardId}.json`).catch(err => {
+        SHARD_CACHE.delete(shardId);
+        throw err;
+      })
+    );
   }
-  const raw = SHARD_CACHE.get(shardId)?.[workId] ?? null;
+  const data = await SHARD_CACHE.get(shardId);
+  const raw = data?.[workId] ?? null;
   return raw ? { id: workId, ...raw } : null;
 }
 
@@ -8420,6 +8465,54 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
     }
   }
 
+  if (!rel && EDGE_DELTA_MS.has(normId)) {
+    rel = EDGE_DELTA_MS.get(normId);
+  }
+  if (!rel) {
+    const msMatch = /^(gog|nintendo_eshop):([0-9a-zA-Z_-]+)$/.exec(normId);
+    if (msMatch) {
+      const [, msStore, msExtId] = msMatch;
+      try {
+        const [searchResp] = await Promise.all([
+          fetch(`${EDGE_API}/v1/search?q=${encodeURIComponent(msExtId)}&stores=${encodeURIComponent(msStore)}`, {
+            signal: AbortSignal.timeout(4500),
+          }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+          fetchEdgeMultiStoreItems(msStore, [msExtId], false).catch(() => null),
+        ]);
+        if (seq !== ROUTE_SEQ) return;
+        const foundMs = (searchResp?.multistore_items || []).find(
+          it => (it.store || it.s) === msStore && String(it.ext_id || it.id || "").toLowerCase() === msExtId.toLowerCase()
+        );
+        if (foundMs) {
+          rel = registerMultiStoreSearchOrDeltaObj(foundMs);
+        } else {
+          const cachedPrice = LIVE_MS_CACHE.get(`${msStore}:${msExtId}:${activeRegion}`)
+            || LIVE_MS_CACHE.get(`${msStore}:${msExtId}:us`)
+            || LIVE_MS_CACHE.get(`${msStore}:${msExtId}:jp`)
+            || LIVE_MS_CACHE.get(`${msStore}:${msExtId}:hk`);
+          if (cachedPrice && (cachedPrice.title || cachedPrice.st === 1 || cachedPrice.st === 0)) {
+            rel = registerMultiStoreSearchOrDeltaObj({
+              store: msStore,
+              ext_id: msExtId,
+              title: cachedPrice.title || `${CATALOG.stores[msStore] || msStore} #${msExtId}`,
+              kind: "game",
+            });
+          }
+        }
+        if (rel) {
+          EDGE_DELTA_MS.set(rel.id, rel);
+          if (RELEASES && !RELEASE_BY_ID.has(rel.id)) {
+            RELEASES.unshift(rel);
+            RELEASE_BY_ID.set(rel.id, rel);
+            indexReleaseByStore(rel, true);
+          }
+        }
+      } catch {
+        // Fallback cleanly to not-found UI below
+      }
+    }
+  }
+
   if (!rel) {
     container.innerHTML = `<div class="detail-back-bar"><a href="#releases">← 返回发行版本列表</a></div><div class="empty-state">没有找到这个发行版本。</div>`;
     return;
@@ -8708,7 +8801,7 @@ async function route(keepScroll = false) {
 
   if (params.get("reg") && REGION_META[params.get("reg")]) {
     activeRegion = params.get("reg");
-    localStorage.setItem("ga_region", activeRegion);
+    safeStorageSet("ga_region", activeRegion);
     updateRegionUI();
   }
 
@@ -8732,37 +8825,61 @@ async function route(keepScroll = false) {
     else a.removeAttribute("aria-current");
   });
 
-  if (isBrowserView) {
-    await renderUnifiedBrowser(view, params, seq);
-  } else if (view === "awards") {
-    await ensureAwardsLoaded();
-    if (seq !== ROUTE_SEQ) return;
-    if (params.get("mode") === "resources" || params.get("rseries")) {
-      await ensureResourcesLoaded();
+  try {
+    if (isBrowserView) {
+      await renderUnifiedBrowser(view, params, seq);
+    } else if (view === "awards") {
+      await ensureAwardsLoaded();
       if (seq !== ROUTE_SEQ) return;
-    } else if (params.get("mode") === "pools" || params.get("pool")) {
-      await ensurePoolsLoaded();
+      if (params.get("mode") === "resources" || params.get("rseries")) {
+        await ensureResourcesLoaded();
+        if (seq !== ROUTE_SEQ) return;
+      } else if (params.get("mode") === "pools" || params.get("pool")) {
+        await ensurePoolsLoaded();
+        if (seq !== ROUTE_SEQ) return;
+      }
+      renderAwardsView(params);
+    } else if (view === "collection") {
+      await ensureCollectionLoaded();
       if (seq !== ROUTE_SEQ) return;
+      renderCollectionView(params);
+    } else if (view === "work") {
+      await renderWorkDetail(params.get("id") || "", seq);
+      if (seq === ROUTE_SEQ) {
+        $$("#work-detail-container .all-regions-fold").forEach(wf => { void loadAllRegionsIntoFold(wf); });
+      }
+    } else if (view === "release") {
+      await renderReleaseDetail(params.get("id") || "", seq);
+      if (seq === ROUTE_SEQ) {
+        $$("#release-detail-container .all-regions-fold").forEach(rf => { void loadAllRegionsIntoFold(rf); });
+      }
     }
-    renderAwardsView(params);
-  } else if (view === "collection") {
-    await ensureCollectionLoaded();
+  } catch (err) {
+    console.error("[route] Failed to render view:", view, err);
     if (seq !== ROUTE_SEQ) return;
-    renderCollectionView(params);
-  } else if (view === "work") {
-    await renderWorkDetail(params.get("id") || "", seq);
-    if (seq === ROUTE_SEQ) {
-      $$("#work-detail-container .all-regions-fold").forEach(wf => { void loadAllRegionsIntoFold(wf); });
+    const errBox = isBrowserView ? $("#cat-results")
+      : view === "work" ? $("#work-detail-container")
+      : view === "release" ? $("#release-detail-container")
+      : view === "awards" ? $("#view-awards")
+      : $("#view-collection");
+    if (errBox) {
+      errBox.innerHTML = `<div class="empty-state">加载当前视图数据时网络暂时中断，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" onclick="location.reload()">刷新重试</button></div>`;
     }
-  } else if (view === "release") {
-    await renderReleaseDetail(params.get("id") || "", seq);
-    if (seq === ROUTE_SEQ) {
-      $$("#release-detail-container .all-regions-fold").forEach(rf => { void loadAllRegionsIntoFold(rf); });
-    }
+    return;
   }
 
   if (seq !== ROUTE_SEQ) return;
   if (!keepScroll) window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function applyMultistorePricesOverlay(msData) {
+  MULTISTORE_PRICES = msData || { gog: {}, switch: {} };
+  SWITCH_EXT_BY_NSUID.clear();
+  for (const [extK, sp] of Object.entries(MULTISTORE_PRICES?.switch || {})) {
+    if (sp?.[10]) SWITCH_EXT_BY_NSUID.set(String(sp[10]), extK);
+    if (sp?.[11]) SWITCH_EXT_BY_NSUID.set(String(sp[11]), extK);
+    if (sp?.[12]) SWITCH_EXT_BY_NSUID.set(String(sp[12]), extK);
+  }
 }
 
 async function boot() {
@@ -8782,25 +8899,43 @@ async function boot() {
     const preloadResP = needInitResources ? loadJson("./data/resources.json").catch(() => null) : null;
     const preloadCollP = needInitColl ? loadJson("./data/collection.json").catch(() => null) : null;
 
-    const [catData, liveData, msPricesData] = await Promise.all([
+    const liveP = loadJson(`./data/live.json?t=${Math.floor(Date.now() / 300000)}`, 12000).catch(() => null);
+    const msP = loadJson("./data/multistore_prices.json", 12000).catch(() => ({ gog: {}, switch: {} }));
+    const overlaysP = Promise.all([liveP, msP]);
+
+    const [catData, earlyOverlays] = await Promise.all([
       loadJson("./data/catalog.json"),
-      loadJson(`./data/live.json?t=${Math.floor(Date.now() / 300000)}`).catch(() => null),
-      loadJson("./data/multistore_prices.json").catch(() => ({ gog: {}, switch: {} })),
+      Promise.race([overlaysP, new Promise(resolve => setTimeout(() => resolve(null), 2500))]),
     ]);
     CATALOG = catData;
-    LIVE = liveData;
-    MULTISTORE_PRICES = msPricesData || { gog: {}, switch: {} };
+    LIVE = earlyOverlays ? earlyOverlays[0] : null;
+    applyMultistorePricesOverlay(earlyOverlays ? earlyOverlays[1] : null);
     RES_SERIES_LIST = Array.isArray(CATALOG.res_series) ? CATALOG.res_series : [];
     RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
-    for (const [extK, sp] of Object.entries(MULTISTORE_PRICES?.switch || {})) {
-      if (sp?.[10]) SWITCH_EXT_BY_NSUID.set(String(sp[10]), extK);
-      if (sp?.[11]) SWITCH_EXT_BY_NSUID.set(String(sp[11]), extK);
-      if (sp?.[12]) SWITCH_EXT_BY_NSUID.set(String(sp[12]), extK);
-    }
     MAINSTREAM_WORKS = CATALOG.works.map(r => applyLiveToWork(hydrateWork(r, false)));
     ALL_WORKS = MAINSTREAM_WORKS;
     for (const w of MAINSTREAM_WORKS) {
       indexWorkIntoLookupMaps(w);
+    }
+    if (!earlyOverlays) {
+      void overlaysP.then(([lateLive, lateMs]) => {
+        let overlayChanged = false;
+        if (lateLive && typeof lateLive === "object") {
+          const existingSteam = LIVE?.steam || {};
+          LIVE = { ...lateLive, steam: { ...(lateLive.steam || {}), ...existingSteam } };
+          for (const w of ALL_WORKS) applyLiveToWork(w);
+          LIVE_SALE_VER += 1;
+          overlayChanged = true;
+        }
+        if (lateMs && typeof lateMs === "object") {
+          applyMultistorePricesOverlay(lateMs);
+          overlayChanged = true;
+        }
+        if (overlayChanged) {
+          updateRegionUI();
+          void route(true);
+        }
+      });
     }
     if (preloadRelP) void ensureReleasesLoaded(preloadRelP).catch(() => {});
     if (preloadAwP) void ensureAwardsLoaded(preloadAwP).catch(() => {});
@@ -8844,7 +8979,7 @@ async function boot() {
       const btn = e.target.closest("button[data-region]");
       if (!btn || !REGION_META[btn.dataset.region]) return;
       activeRegion = btn.dataset.region;
-      localStorage.setItem("ga_region", activeRegion);
+      safeStorageSet("ga_region", activeRegion);
       closeRegPopover();
       updateRegionUI();
       if (!$("#view-catalog").hidden && ACTIVE_FACETS) {

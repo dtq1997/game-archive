@@ -1,0 +1,84 @@
+name: Pipeline Freshness Watchdog
+
+on:
+  schedule:
+    # Daily at 03:45 UTC (11:45 CST) — sends at most 1 email/day only on genuine pipeline stalls
+    - cron: '45 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check_freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout repository metadata
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Check live-data branch age (<= 36h) and Cloudflare Worker /v1/health
+        run: |
+          git fetch --depth=1 origin live-data
+          LIVE_COMMIT_TS=$(git log -1 --format=%ct origin/live-data)
+          export LIVE_COMMIT_TS
+          python3 -c '
+          import json, os, sys, time, urllib.request
+
+          now = int(time.time())
+          errors = []
+
+          # 1. Check live-data branch freshness (<= 36 hours)
+          live_ts = int(os.environ.get("LIVE_COMMIT_TS") or "0")
+          live_age_h = (now - live_ts) / 3600.0 if live_ts > 0 else 9999.0
+          print(f"[watchdog] live-data commit age: {live_age_h:.2f}h (threshold <= 36h)")
+          if live_ts <= 0 or live_age_h > 36.0:
+              errors.append(f"live-data branch stale: {live_age_h:.1f}h old (> 36h)")
+
+          # 2. Check Cloudflare Worker /v1/health (1 retry on transient network error)
+          health = None
+          last_err = None
+          url = "https://game-archive-live.dtq-game-archive.workers.dev/v1/health"
+          for attempt in range(2):
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "game-archive-watchdog/1.0"})
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      health = json.loads(resp.read().decode("utf-8"))
+                  break
+              except Exception as exc:
+                  last_err = exc
+                  if attempt == 0:
+                      time.sleep(5)
+
+          if not isinstance(health, dict):
+              errors.append(f"Worker /v1/health unreachable: {last_err}")
+          else:
+              print("[watchdog] Worker /v1/health:", json.dumps(health, ensure_ascii=False))
+              if not health.get("ok"):
+                  errors.append("Worker /v1/health returned ok != true")
+              if health.get("d1_ok") is False:
+                  errors.append("Worker D1 health check failed (d1_ok=false)")
+
+              app_ts = int(health.get("last_applist_ok_ts") or 0)
+              app_age_h = (now - app_ts) / 3600.0 if app_ts > 0 else 9999.0
+              print(f"[watchdog] Worker last_applist_ok_ts age: {app_age_h:.2f}h (threshold <= 12h)")
+              if app_ts <= 0 or app_age_h > 12.0:
+                  errors.append(f"Worker applist sync stale: {app_age_h:.1f}h old (> 12h)")
+
+              own_ts = max(
+                  int(health.get("last_owned_check_ok_ts") or 0),
+                  int(health.get("last_owned_ok_ts") or 0),
+              )
+              own_age_h = (now - own_ts) / 3600.0 if own_ts > 0 else 9999.0
+              print(f"[watchdog] Worker Steam ownership liveness age: {own_age_h:.2f}h (threshold <= 24h)")
+              if own_ts <= 0 or own_age_h > 24.0:
+                  errors.append(f"Worker Steam ownership sync stale: {own_age_h:.1f}h old (> 24h)")
+
+          if errors:
+              for e in errors:
+                  print(f"::error::{e}")
+              sys.exit(1)
+          print("[watchdog] All pipelines healthy.")
+          '
