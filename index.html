@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261203-4">
-  <script type="module" src="./assets/app.js?v=20261203-4"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261204-2">
+  <script type="module" src="./assets/app.js?v=20261204-2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -306,6 +306,22 @@
               </div>
 
               <div class="facet-row">
+                <span class="facet-label">多人与同玩</span>
+                <div class="facet-pills" data-facet="mp">
+                  <button type="button" data-val="" class="fpill active">不限</button>
+                  <button type="button" data-val="couch" class="fpill" title="同一台主机或电脑线下同屏 / 分屏多人游玩">同屏本地多人</button>
+                  <button type="button" data-val="local_coop" class="fpill" title="线下同一台设备本地合作">本地合作</button>
+                  <button type="button" data-val="local_vs" class="fpill" title="线下同一台设备本地对抗或派对竞技">本地对抗</button>
+                  <button type="button" data-val="couch_4p" class="fpill" title="同一台设备支持 4 人及以上线下同玩">本地 4 人+</button>
+                  <button type="button" data-val="lan_wireless" class="fpill" title="需要多台主机或电脑的本地无线 / 局域网联机">多机无线 / 局域网</button>
+                  <button type="button" data-val="remote_share" class="fpill" title="Steam 远程同乐或 Switch 2 游戏分享（一人有游戏即可邀友同玩）">远程同乐 / 游戏分享</button>
+                  <button type="button" data-val="online_coop" class="fpill">在线合作</button>
+                  <button type="button" data-val="online_vs" class="fpill">在线对战</button>
+                  <button type="button" data-val="single" class="fpill">单人可玩</button>
+                </div>
+              </div>
+
+              <div class="facet-row">
                 <span class="facet-label">支持平台</span>
                 <div class="facet-inline-selects">
                   <select id="f-system" aria-label="支持系统或掌机"><option value="">全部系统与掌机</option></select>
@@ -570,7 +586,7 @@
           </div>
         </div>
 
-        <div class="select-grid select-grid-6">
+        <div class="select-grid select-grid-7">
           <label><span>所属平台</span>
             <select name="store" id="coll-store"><option value="">全部平台</option></select>
           </label>
@@ -601,6 +617,21 @@
               <option value="">不限</option>
               <option value="any_award">有奖项记录</option>
               <option value="winner">获奖或入选作品</option>
+            </select>
+          </label>
+          <label><span>多人与同玩</span>
+            <select name="mp" id="coll-mp">
+              <option value="">不限</option>
+              <option value="couch">同屏本地多人</option>
+              <option value="local_coop">本地合作</option>
+              <option value="local_vs">本地对抗</option>
+              <option value="local_coop_pure">仅本地合作（非对抗）</option>
+              <option value="couch_4p">本地 4 人及以上</option>
+              <option value="lan_wireless">多机本地无线 / 局域网</option>
+              <option value="remote_share">远程同乐 / 游戏分享</option>
+              <option value="online_coop">在线合作</option>
+              <option value="online_vs">在线对战</option>
+              <option value="single_only">纯单人作品</option>
             </select>
           </label>
         </div>

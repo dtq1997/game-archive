@@ -21,7 +21,12 @@ jobs:
 
       - name: Check live-data branch age (<= 36h) and Cloudflare Worker /v1/health
         run: |
-          git fetch --depth=1 origin live-data
+          set -o pipefail
+          if ! git fetch --depth=1 origin live-data; then
+            echo "First git fetch origin live-data failed; retrying after 5s..." >&2
+            sleep 5
+            git fetch --depth=1 origin live-data
+          fi
           LIVE_COMMIT_TS=$(git log -1 --format=%ct origin/live-data)
           export LIVE_COMMIT_TS
           python3 -c '
@@ -37,11 +42,11 @@ jobs:
           if live_ts <= 0 or live_age_h > 36.0:
               errors.append(f"live-data branch stale: {live_age_h:.1f}h old (> 36h)")
 
-          # 2. Check Cloudflare Worker /v1/health (1 retry on transient network error)
+          # 2. Check Cloudflare Worker /v1/health (3 attempts with backoff on transient network errors)
           health = None
           last_err = None
           url = "https://game-archive-live.dtq-game-archive.workers.dev/v1/health"
-          for attempt in range(2):
+          for attempt, wait_s in enumerate((5, 10, 0)):
               try:
                   req = urllib.request.Request(url, headers={"User-Agent": "game-archive-watchdog/1.0"})
                   with urllib.request.urlopen(req, timeout=15) as resp:
@@ -49,8 +54,8 @@ jobs:
                   break
               except Exception as exc:
                   last_err = exc
-                  if attempt == 0:
-                      time.sleep(5)
+                  if wait_s > 0:
+                      time.sleep(wait_s)
 
           if not isinstance(health, dict):
               errors.append(f"Worker /v1/health unreachable: {last_err}")
@@ -61,11 +66,18 @@ jobs:
               if health.get("d1_ok") is False:
                   errors.append("Worker D1 health check failed (d1_ok=false)")
 
-              app_ts = int(health.get("last_applist_ok_ts") or 0)
-              app_age_h = (now - app_ts) / 3600.0 if app_ts > 0 else 9999.0
-              print(f"[watchdog] Worker last_applist_ok_ts age: {app_age_h:.2f}h (threshold <= 12h)")
-              if app_ts <= 0 or app_age_h > 12.0:
-                  errors.append(f"Worker applist sync stale: {app_age_h:.1f}h old (> 12h)")
+              app_sweep_ts = int(health.get("last_applist_ok_ts") or 0)
+              app_step_ts = max(int(health.get("last_applist_step_ok_ts") or 0), app_sweep_ts)
+              app_started_ts = int(health.get("applist_sweep_started_ts") or 0)
+              cursor_aid = int(health.get("applist_cursor_appid") or 0)
+              step_age_h = (now - app_step_ts) / 3600.0 if app_step_ts > 0 else 9999.0
+              sweep_ref_ts = app_started_ts if (cursor_aid > 0 and app_started_ts > 0) else app_sweep_ts
+              sweep_age_h = (now - sweep_ref_ts) / 3600.0 if sweep_ref_ts > 0 else 9999.0
+              print(f"[watchdog] Worker applist liveness: step_age={step_age_h:.2f}h (<=12h), sweep_age={sweep_age_h:.2f}h (<=72h), cursor={cursor_aid}")
+              if app_step_ts <= 0 or step_age_h > 12.0:
+                  errors.append(f"Worker applist step liveness stale: {step_age_h:.1f}h old (> 12h)")
+              elif cursor_aid > 0 and sweep_age_h > 72.0:
+                  errors.append(f"Worker applist full sweep stuck (>72h): {sweep_age_h:.1f}h old at cursor {cursor_aid}")
 
               own_ts = max(
                   int(health.get("last_owned_check_ok_ts") or 0),
@@ -75,6 +87,24 @@ jobs:
               print(f"[watchdog] Worker Steam ownership liveness age: {own_age_h:.2f}h (threshold <= 24h)")
               if own_ts <= 0 or own_age_h > 24.0:
                   errors.append(f"Worker Steam ownership sync stale: {own_age_h:.1f}h old (> 24h)")
+
+              gog_ts = max(
+                  int(health.get("last_gog_check_ok_ts") or 0),
+                  int(health.get("last_gog_owned_ok_ts") or 0),
+              )
+              gog_age_h = (now - gog_ts) / 3600.0 if gog_ts > 0 else 9999.0
+              print(f"[watchdog] Worker GOG ownership liveness age: {gog_age_h:.2f}h (threshold <= 24h)")
+              if gog_ts <= 0 or gog_age_h > 24.0:
+                  errors.append(f"Worker GOG ownership sync stale: {gog_age_h:.1f}h old (> 24h)")
+
+              ms_ts = max(
+                  int(health.get("last_multistore_check_ok_ts") or 0),
+                  int(health.get("last_multistore_ok_ts") or 0),
+              )
+              ms_age_h = (now - ms_ts) / 3600.0 if ms_ts > 0 else 9999.0
+              print(f"[watchdog] Worker multi-store catalog liveness age: {ms_age_h:.2f}h (threshold <= 24h)")
+              if ms_ts <= 0 or ms_age_h > 24.0:
+                  errors.append(f"Worker multi-store catalog sync stale: {ms_age_h:.1f}h old (> 24h)")
 
           if errors:
               for e in errors:

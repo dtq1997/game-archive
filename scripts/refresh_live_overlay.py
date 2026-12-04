@@ -360,9 +360,14 @@ class SteamKeepAliveClient:
                 if resp.status == 200:
                     self.consecutive_429 = 0
                     data = json.loads(raw.decode("utf-8", errors="replace"))
+                    resp_obj = data.get("response") if isinstance(data, dict) else None
+                    store_items = resp_obj.get("store_items") if isinstance(resp_obj, dict) else None
+                    if not isinstance(store_items, list):
+                        print(f"  [steam] Malformed 200 payload ({cc}), skipping batch", flush=True)
+                        return None
                     out: dict[int, dict] = {}
-                    for it in data.get("response", {}).get("store_items", []):
-                        aid = it.get("appid")
+                    for it in store_items:
+                        aid = it.get("appid") if isinstance(it, dict) else None
                         if aid:
                             out[int(aid)] = it
                     return out
@@ -781,6 +786,9 @@ def collect_steam_store(
         if k not in live_steam:
             live_steam[k] = _baseline_row(targets.baseline_st_code.get(aid, 1))
 
+    total_scanned_now = hot_scanned + cold_scanned
+    if total_scanned_now == 0 and (len(hot_ids) > 0 or cold_len > 0):
+        stop_reason = "upstream_failed"
     next_cursor = ((cursor + cold_scanned) % cold_len) if cold_len else 0
     state["steam_cold_cursor"] = next_cursor
     scan_stats = {
@@ -805,8 +813,9 @@ def collect_steam_store(
     state.pop("steam_v2", None)
     state.pop("steam", None)
 
+    prev_updated_at = (state.get("steam_meta") or {}).get("updated_at")
     meta = {
-        "updated_at": now_iso(),
+        "updated_at": now_iso() if total_scanned_now > 0 or not prev_updated_at else prev_updated_at,
         "checked": len(live_steam),
         "on_sale": sale_counts,
         "cn_locked": cn_locked_count,
@@ -1250,7 +1259,30 @@ def build_live_overlay(
 
     lows_out: dict[str, dict] = {}
     earliest_since = today_str
-    for aid_k, rec in (state.get("price_lows") or {}).items():
+    price_lows_state = state.get("price_lows") or {}
+    # Fallback recovery: if live_state.json was reset/corrupted, re-seed from restored previous price_lows.json!
+    prev_lows_p = state_path.parent / "price_lows.json"
+    if not price_lows_state and prev_lows_p.is_file():
+        try:
+            prev_lows_doc = json.loads(prev_lows_p.read_text(encoding="utf-8"))
+            if isinstance(prev_lows_doc, dict) and isinstance(prev_lows_doc.get("steam"), dict):
+                prev_since = prev_lows_doc.get("since") or today_str
+                for aid_k, rec_map in prev_lows_doc["steam"].items():
+                    if not isinstance(rec_map, dict):
+                        continue
+                    restored: dict[str, object] = {"first": prev_since}
+                    for rk in ("cn", "hk", "jp", "us"):
+                        arr = rec_map.get(rk)
+                        if isinstance(arr, list) and len(arr) >= 3:
+                            restored[rk] = arr[0]
+                            restored[f"{rk}_pct"] = arr[1]
+                            restored[f"{rk}_dt"] = arr[2]
+                    if len(restored) > 1:
+                        price_lows_state[aid_k] = restored
+                state["price_lows"] = price_lows_state
+        except Exception:
+            pass
+    for aid_k, rec in price_lows_state.items():
         first_d = rec.get("first") or today_str
         if first_d < earliest_since:
             earliest_since = first_d
@@ -1280,7 +1312,14 @@ def build_live_overlay(
 
 def main() -> int:
     import socket
-    socket.getaddrinfo("api.steampowered.com", 443)
+    for _dns_try in range(3):
+        try:
+            socket.getaddrinfo("api.steampowered.com", 443)
+            break
+        except OSError:
+            if _dns_try == 2:
+                raise
+            time.sleep(2.0 * (_dns_try + 1))
     ap = argparse.ArgumentParser(description="Refresh live dynamic metrics overlay (data/live.json).")
     ap.add_argument("--data-dir", type=Path, default=DATA_DIR)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)

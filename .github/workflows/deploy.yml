@@ -45,18 +45,30 @@ jobs:
       - name: Restore latest live overlay & rolling state from live-data branch
         id: restore
         run: |
+          set -o pipefail
           mkdir -p _live_prev/history
           set +e
-          OLD_SHA=$(git ls-remote --heads origin live-data | awk 'NR==1{print $1}')
+          RAW_LS=$(git ls-remote --heads origin live-data)
           LS_RC=$?
+          if [ "$LS_RC" -ne 0 ]; then
+            echo "First git ls-remote live-data failed (exit $LS_RC); retrying after 5s..." >&2
+            sleep 5
+            RAW_LS=$(git ls-remote --heads origin live-data)
+            LS_RC=$?
+          fi
           set -e
           if [ "$LS_RC" -ne 0 ]; then
             echo "Failed to query origin/live-data (exit $LS_RC); aborting to protect state history." >&2
             exit "$LS_RC"
           fi
+          OLD_SHA=$(printf '%s\n' "$RAW_LS" | awk 'NR==1{print $1}')
           echo "old_sha=${OLD_SHA}" >> "$GITHUB_OUTPUT"
           if [ -n "$OLD_SHA" ]; then
-            git fetch --depth=1 origin live-data
+            if ! git fetch --depth=1 origin live-data; then
+              echo "First git fetch origin live-data failed; retrying after 5s..." >&2
+              sleep 5
+              git fetch --depth=1 origin live-data
+            fi
             if git cat-file -e FETCH_HEAD:live_state.json 2>/dev/null; then
               git show FETCH_HEAD:live_state.json > _live_prev/live_state.raw.json
               if python3 -c 'import json; d=json.load(open("_live_prev/live_state.raw.json", encoding="utf-8")); assert isinstance(d, dict)' 2>/dev/null; then
@@ -153,9 +165,8 @@ jobs:
           git commit -m "Update live dynamic overlay & state ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
           LEASE_ARG="--force-with-lease=refs/heads/live-data:${OLD_SHA}"
           if ! git push "$LEASE_ARG" "$REMOTE_URL" HEAD:refs/heads/live-data; then
-            echo "First force-with-lease push raced; re-reading live-data tip and retrying once..." >&2
-            CUR_SHA=$(git ls-remote --heads "$REMOTE_URL" live-data | awk 'NR==1{print $1}')
-            git push "--force-with-lease=refs/heads/live-data:${CUR_SHA}" "$REMOTE_URL" HEAD:refs/heads/live-data
+            echo "live-data tip changed concurrently during refresh; aborting push to preserve newer remote history." >&2
+            exit 1
           fi
 
   build_site:
@@ -178,9 +189,17 @@ jobs:
           set +e
           git ls-remote --exit-code --heads origin live-data >/dev/null 2>&1
           LS_RC=$?
+          if [ "$LS_RC" -ne 0 ] && [ "$LS_RC" -ne 2 ]; then
+            sleep 5
+            git ls-remote --exit-code --heads origin live-data >/dev/null 2>&1
+            LS_RC=$?
+          fi
           set -e
           if [ "$LS_RC" -eq 0 ]; then
-            git fetch --depth=1 origin live-data
+            if ! git fetch --depth=1 origin live-data; then
+              sleep 5
+              git fetch --depth=1 origin live-data
+            fi
             if git cat-file -e FETCH_HEAD:price_lows.json 2>/dev/null; then
               git show FETCH_HEAD:price_lows.json > _live_branch/price_lows.json
               if python3 -c 'import json; d=json.load(open("_live_branch/price_lows.json", encoding="utf-8")); assert isinstance(d, dict) and isinstance(d.get("steam"), dict)' 2>/dev/null; then
@@ -274,7 +293,7 @@ jobs:
     needs: [build_site]
     if: always() && needs.build_site.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 22
     environment:
       name: github-pages
       url: ${{ steps.d1.outputs.page_url || steps.d2.outputs.page_url }}
