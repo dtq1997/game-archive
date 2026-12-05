@@ -4532,9 +4532,93 @@ function releaseStoreBadgeHtml(rel, compact = false) {
 
 /* ==================== SHARED HELPERS & CARDS / TABLES ==================== */
 
+let SWITCH_ORD_ANCHORS = [];
+const SWITCH_LAUNCH_DAYS = Math.floor(Date.UTC(2017, 2, 3) / 86400000);
+
+function ymdToEpochDays(ymdStr) {
+  if (!ymdStr || ymdStr.length < 10) return null;
+  const y = Number(ymdStr.slice(0, 4));
+  const m = Number(ymdStr.slice(5, 7));
+  const d = Number(ymdStr.slice(8, 10));
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+
+function epochDaysToYmdNum(days) {
+  const dt = new Date(Math.round(days) * 86400000);
+  return dt.getUTCFullYear() * 10000 + (dt.getUTCMonth() + 1) * 100 + dt.getUTCDate();
+}
+
+function rebuildSwitchOrdAnchors() {
+  const byOrd = new Map();
+  const record = (ord, acqStr) => {
+    if (ord == null || !acqStr) return;
+    const days = ymdToEpochDays(acqStr);
+    if (days == null) return;
+    const prev = byOrd.get(ord);
+    if (prev == null || days < prev) byOrd.set(ord, days);
+  };
+  for (const w of ALL_WORKS) {
+    for (const v of (w.ownVers || [])) {
+      if (v[0] === "nintendo_eshop" && v[4] && v[5] != null) record(v[5], v[4]);
+    }
+  }
+  if (Array.isArray(RELEASES)) {
+    for (const r of RELEASES) {
+      if (r.store === "nintendo_eshop" && r.acqAt && r.acqOrd != null) record(r.acqOrd, r.acqAt);
+    }
+  }
+  if (Array.isArray(COLLECTION?.offers)) {
+    for (const o of COLLECTION.offers) {
+      if (o[0] === "nintendo_eshop" && o[12] && o[13] != null) record(o[13], o[12]);
+    }
+  }
+  const raw = [...byOrd.entries()].sort((a, b) => a[0] - b[0]);
+  const mono = [];
+  let runMax = -Infinity;
+  for (const [ord, days] of raw) {
+    const eff = Math.max(days, runMax);
+    runMax = eff;
+    mono.push([ord, eff]);
+  }
+  SWITCH_ORD_ANCHORS = mono;
+}
+
+function switchOrdComparableYmd(ord, useHardwareFloor = false) {
+  if (ord == null || !SWITCH_ORD_ANCHORS.length) return null;
+  const first = SWITCH_ORD_ANCHORS[0];
+  const last = SWITCH_ORD_ANCHORS[SWITCH_ORD_ANCHORS.length - 1];
+  if (ord < first[0]) {
+    if (!useHardwareFloor) return null;
+    const span = Math.max(1, first[0] - 1);
+    const ratio = Math.max(0, Math.min(1, (ord - 1) / span));
+    const days = SWITCH_LAUNCH_DAYS + ratio * Math.max(0, first[1] - SWITCH_LAUNCH_DAYS);
+    return epochDaysToYmdNum(days);
+  }
+  if (ord > last[0]) {
+    return useHardwareFloor ? epochDaysToYmdNum(last[1] + (ord - last[0])) : null;
+  }
+  let lo = 0;
+  let hi = SWITCH_ORD_ANCHORS.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (SWITCH_ORD_ANCHORS[mid][0] === ord) return epochDaysToYmdNum(SWITCH_ORD_ANCHORS[mid][1]);
+    if (SWITCH_ORD_ANCHORS[mid][0] < ord) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  const aLo = SWITCH_ORD_ANCHORS[Math.max(0, hi)];
+  const aHi = SWITCH_ORD_ANCHORS[Math.min(SWITCH_ORD_ANCHORS.length - 1, lo)];
+  if (aLo[0] === aHi[0]) return epochDaysToYmdNum(aLo[1]);
+  const ratio = (ord - aLo[0]) / (aHi[0] - aLo[0]);
+  return epochDaysToYmdNum(aLo[1] + ratio * (aHi[1] - aLo[1]));
+}
+
 function formatAcqLabel(acq, ord, prec, forCard = false) {
-  if (acq) return `${acq} 入库`;
-  if (prec === "purchase_order" && ord != null) return `购入次序 #${ord}`;
+  if (acq) {
+    if (!forCard && ord != null) return `${acq} 入库 · 购入次序 #${ord}`;
+    return `${acq} 入库`;
+  }
+  if (ord != null) return `购入次序 #${ord}`;
   return forCard ? "" : "日期未记录";
 }
 
@@ -4561,14 +4645,18 @@ function formatOwnedVersionPill(v) {
   return sysCompact ? `${stName} (${sysCompact})` : `${stName} 版`;
 }
 
-function summarizeOwnedVersions(vers, maxShow = 2) {
+function summarizeOwnedVersions(vers, maxShow = 2, preferEarliest = false) {
   if (!vers.length) return { text: "", fullTitle: "", cardAcq: null, tableAcq: null };
   const labels = [...new Set(vers.map(formatOwnedVersionPill))];
   const shown = labels.slice(0, maxShow).join(" / ") + (labels.length > maxShow ? ` +${labels.length - maxShow}` : "");
   const fullTitle = vers.map(v => `${v[7]} [${v[1].join("/")}] · ${formatAcqLabel(v[4], v[5], v[6], false)}`).join("\n");
-  const dated = vers.filter(v => v[4]).sort((a, b) => b[4].localeCompare(a[4]));
-  const ordered = vers.filter(v => v[5] != null).sort((a, b) => a[5] - b[5]);
-  const bestV = dated[0] || ordered[0] || vers[0];
+  const dated = vers.filter(v => v[4]).sort((a, b) =>
+    preferEarliest
+      ? (a[4].localeCompare(b[4]) || ((a[5] ?? 999999) - (b[5] ?? 999999)))
+      : (b[4].localeCompare(a[4]) || ((b[5] ?? -1) - (a[5] ?? -1)))
+  );
+  const ordered = vers.filter(v => v[5] != null).sort((a, b) => preferEarliest ? (a[5] - b[5]) : (b[5] - a[5]));
+  const bestV = preferEarliest ? (ordered[0] && !dated.some(v => v[4] < "2026-06-01") && dated.length && dated[0][0] === "nintendo_eshop" ? ordered[0] : (dated[0] || ordered[0] || vers[0])) : (dated[0] || ordered[0] || vers[0]);
   return {
     text: shown,
     fullTitle,
@@ -4577,16 +4665,26 @@ function summarizeOwnedVersions(vers, maxShow = 2) {
   };
 }
 
-function versionAcqSortTuple(vers, direction = "desc") {
+function versionAcqSortTuple(vers, direction = "desc", useHardwareFloor = false) {
   if (!vers.length) return [3, 0, 999999];
-  const dated = vers.filter(v => v[4]).map(v => Number(v[4].replaceAll("-", "")));
+  const dated = [];
+  for (const v of vers) {
+    const effYmd = v[4] ? Number(v[4].replaceAll("-", "")) : (v[5] != null ? switchOrdComparableYmd(v[5], useHardwareFloor) : null);
+    if (effYmd != null) {
+      dated.push([effYmd, v[5] ?? null]);
+    }
+  }
   if (dated.length) {
-    const target = direction === "desc" ? Math.max(...dated) : Math.min(...dated);
-    return [0, direction === "desc" ? -target : target, 0];
+    if (direction === "desc") {
+      dated.sort((a, b) => b[0] - a[0] || (b[1] ?? -1) - (a[1] ?? -1));
+      return [0, -dated[0][0], -(dated[0][1] ?? -1)];
+    }
+    dated.sort((a, b) => a[0] - b[0] || (a[1] ?? 999999) - (b[1] ?? 999999));
+    return [0, dated[0][0], dated[0][1] ?? 999999];
   }
   const ordered = vers.filter(v => v[5] != null).map(v => v[5]);
   if (ordered.length) {
-    const rank = direction === "desc" ? Math.min(...ordered) : -Math.max(...ordered);
+    const rank = direction === "desc" ? -Math.max(...ordered) : Math.min(...ordered);
     return [1, 0, rank];
   }
   return [2, 0, 999999];
@@ -4625,6 +4723,7 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
         if (!RELEASE_BY_ID.has(rel.id)) RELEASE_BY_ID.set(rel.id, rel);
         indexReleaseByStore(rel, false);
       }
+      rebuildSwitchOrdAnchors();
       if (LIVE_REVOKED_SET.size > 0) {
         for (const revAid of LIVE_REVOKED_SET) {
           const rel = RELEASE_BY_ID.get(`steam:app:${revAid}`);
@@ -4801,6 +4900,7 @@ async function ensureCollectionLoaded(preloadedRawPromise = null) {
     if (!COLLECTION_PROMISE) {
       COLLECTION_PROMISE = (async () => {
         COLLECTION = (preloadedRawPromise ? await preloadedRawPromise : null) || await loadJson("./data/collection.json");
+        rebuildSwitchOrdAnchors();
         if (!syncLiveIntoCollectionOffers()) {
           initCollectionUI();
         }
@@ -5171,7 +5271,7 @@ function formatQualityMeta(w, platFallback = "") {
   return platFallback;
 }
 
-function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = false, matchedSteamOff = null, matchedMsOff = null) {
+function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = false, matchedSteamOff = null, matchedMsOff = null, acqDir = "desc") {
   const versToDisplay = activeVers !== null ? activeVers : w.ownVers;
   const directVers = versToDisplay.filter(v => v[8] === "owned");
   const borrowedMatched = versToDisplay.filter(v => v[8] === "borrowed_family");
@@ -5183,7 +5283,7 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
   const topRight = ownsOtherPlatformOnly
     ? `<span class="badge badge-subtle" title="已拥有其他平台版本，尚未拥有当前筛选条件对应的版本">已拥有其他平台版</span>`
     : shareBadgeFromVers(directVers, borrowedOnly);
-  const verSummary = summarizeOwnedVersions(ownsOtherPlatformOnly ? w.ownVers : directVers);
+  const verSummary = summarizeOwnedVersions(ownsOtherPlatformOnly ? w.ownVers : directVers, 2, acqDir === "asc");
   const deckOwned = versToDisplay.find(v => v[3] === "verified" || v[3] === "playable")?.[3];
   const deckToShow = versToDisplay.length ? deckOwned : w.deck;
   const platText = w.plats.slice(0, 3).map(p => SYS_SHORT[p] || p).join(" · ") + (w.plats.length > 3 ? ` +${w.plats.length - 3}` : "");
@@ -5401,7 +5501,7 @@ function renderReleaseTable(items) {
       </td>
       <td>${esc(rel.systems.map(s => SYS_SHORT[s] || s).join("·") || "—")}</td>
       <td><div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">${ownBadge} ${stBadge}</div></td>
-      <td style="white-space:nowrap;font-variant-numeric:tabular-nums;font-size:0.81rem;color:#475569">${esc(formatAcqLabel(rel.acqAt, rel.acqOrd, rel.acqPrec, true) || "—")}</td>
+      <td style="white-space:nowrap;font-variant-numeric:tabular-nums;font-size:0.81rem;color:#475569">${esc((rel.acqAt || rel.acqOrd != null) ? formatAcqLabel(rel.acqAt, rel.acqOrd, rel.acqPrec, false) : "—")}</td>
     </tr>`;
   }).join("");
   return `<div class="data-table-wrap"><table class="data-table">
@@ -5510,9 +5610,16 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
     });
   } else if (mode === "acq_desc" || mode === "acq_asc") {
     const dir = mode === "acq_desc" ? "desc" : "asc";
+    const isSwitchOnly = copy.some(w => {
+      const vs = getVers(w);
+      return vs.length > 0 && vs.every(v => v[0] === "nintendo_eshop" && v[5] != null);
+    }) && copy.every(w => {
+      const vs = getVers(w);
+      return !vs.length || vs.every(v => v[0] === "nintendo_eshop" && v[5] != null);
+    });
     copy.sort((a, b) => {
-      const ta = versionAcqSortTuple(getVers(a), dir);
-      const tb = versionAcqSortTuple(getVers(b), dir);
+      const ta = versionAcqSortTuple(getVers(a), dir, isSwitchOnly);
+      const tb = versionAcqSortTuple(getVers(b), dir, isSwitchOnly);
       return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || (b.wins - a.wins) || cmpZh(a.title, b.title);
     });
   } else if (mode === "newest") {
@@ -5586,13 +5693,20 @@ function sortReleases(list, mode) {
     const scoreOf = r => (r.scnt ?? 0) >= 15 ? (r.spct ?? -1) : (r.primaryWork?.mc ?? r.primaryWork?.oc ?? -1);
     copy.sort((a, b) => scoreOf(b) - scoreOf(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
   } else if (mode === "acq_desc" || mode === "acq_asc") {
-    const dir = mode === "acq_desc" ? -1 : 1;
+    const isDesc = mode === "acq_desc";
+    const dir = isDesc ? -1 : 1;
+    const isSwitchOnly = copy.some(r => r.store === "nintendo_eshop" && r.acqOrd != null)
+      && copy.every(r => !r.ownSt || (r.store === "nintendo_eshop" && r.acqOrd != null));
+    const effYmd = r => r.acqAt ? Number(r.acqAt.replaceAll("-", "")) : (r.acqOrd != null ? switchOrdComparableYmd(r.acqOrd, isSwitchOnly) : null);
+    const ordFallback = isDesc ? -1 : 999999;
     copy.sort((a, b) => {
-      const ba = a.acqAt ? 0 : a.acqOrd != null ? 1 : a.ownSt === "owned" ? 2 : 3;
-      const bb = b.acqAt ? 0 : b.acqOrd != null ? 1 : b.ownSt === "owned" ? 2 : 3;
+      const ea = effYmd(a);
+      const eb = effYmd(b);
+      const ba = ea != null ? 0 : a.acqOrd != null ? 1 : a.ownSt === "owned" ? 2 : 3;
+      const bb = eb != null ? 0 : b.acqOrd != null ? 1 : b.ownSt === "owned" ? 2 : 3;
       if (ba !== bb) return ba - bb;
-      if (ba === 0) return dir * a.acqAt.localeCompare(b.acqAt) || cmpZh(a.name, b.name);
-      if (ba === 1) return -dir * (a.acqOrd - b.acqOrd);
+      if (ba === 0) return dir * (ea - eb) || dir * ((a.acqOrd ?? ordFallback) - (b.acqOrd ?? ordFallback)) || cmpZh(a.name, b.name);
+      if (ba === 1) return dir * (a.acqOrd - b.acqOrd) || cmpZh(a.name, b.name);
       return cmpZh(a.name, b.name);
     });
   } else if (mode === "newest") {
@@ -6285,7 +6399,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 部作品`;
   $("#cat-results").innerHTML = pg.slice.length
     ? (currentLayout === "grid"
-      ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.has(w.id) ? matchedVersMap.get(w.id) : null, showAcqOnCards, showOwnedPrice, getSteamOff(w), getMsOff(w))).join("")}</div>`
+      ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.has(w.id) ? matchedVersMap.get(w.id) : null, showAcqOnCards, showOwnedPrice, getSteamOff(w), getMsOff(w), f.sort === "acq_asc" ? "asc" : "desc")).join("")}</div>`
       : renderGameTable(pg.slice, getVers, getSteamOff, getMsOff))
     : `<div class="empty-state">没有找到符合条件的作品。</div>`;
 
@@ -7430,7 +7544,7 @@ function renderCollectionView(params) {
     const pg = paginateList(sorted, params.get("page"), 36);
     $("#coll-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 部收藏作品`;
     $("#coll-results").innerHTML = pg.slice.length
-      ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.get(w.id), true)).join("")}</div>`
+      ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.get(w.id), true, false, null, null, sort === "acq_asc" ? "asc" : "desc")).join("")}</div>`
       : `<div class="empty-state">收藏中没有同时满足当前条件的作品。</div>`;
     renderPagination($("#coll-pagination"), pg.page, pg.totalPages, nextP => {
       const next = new URLSearchParams(params);
@@ -7481,13 +7595,19 @@ function renderCollectionView(params) {
   });
 
   if (sort === "acq_desc" || sort === "acq_asc") {
-    const dir = sort === "acq_desc" ? 1 : -1;
+    const isDesc = sort === "acq_desc";
+    const dir = isDesc ? 1 : -1;
+    const isSwitchOnly = matchedOffers.length > 0 && matchedOffers.every(o => o[0] === "nintendo_eshop" && o[13] != null);
+    const effYmd = o => o[12] ? Number(o[12].replaceAll("-", "")) : (o[13] != null ? switchOrdComparableYmd(o[13], isSwitchOnly) : null);
+    const ordFallback = isDesc ? -1 : 999999;
     matchedOffers.sort((a, b) => {
-      const ba = a[12] ? 0 : a[13] != null ? 1 : 2;
-      const bb = b[12] ? 0 : b[13] != null ? 1 : 2;
+      const ea = effYmd(a);
+      const eb = effYmd(b);
+      const ba = ea != null ? 0 : a[13] != null ? 1 : 2;
+      const bb = eb != null ? 0 : b[13] != null ? 1 : 2;
       if (ba !== bb) return ba - bb;
-      if (ba === 0) return dir * b[12].localeCompare(a[12]) || cmpZh(a[2], b[2]);
-      if (ba === 1) return dir * (a[13] - b[13]);
+      if (ba === 0) return dir * (eb - ea) || dir * ((b[13] ?? ordFallback) - (a[13] ?? ordFallback)) || cmpZh(a[2], b[2]);
+      if (ba === 1) return dir * (b[13] - a[13]) || cmpZh(a[2], b[2]);
       return cmpZh(a[2], b[2]);
     });
   } else if (sort === "newest") {
@@ -11176,6 +11296,7 @@ async function boot() {
     for (const w of MAINSTREAM_WORKS) {
       indexWorkIntoLookupMaps(w);
     }
+    rebuildSwitchOrdAnchors();
     if (!earlyOverlays) {
       void overlaysP.then(([lateLive, lateMs]) => {
         let overlayChanged = false;
