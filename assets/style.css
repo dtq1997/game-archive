@@ -1988,6 +1988,41 @@ a:hover { text-decoration: underline; }
   border-color: #bfdbfe;
   background: #f8fbff;
 }
+.wtax-play-branch.is-secondary {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background: #fafafa;
+}
+.wtax-sec-sep {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.7rem;
+  color: #94a3b8;
+  padding: 0 3px;
+  user-select: none;
+}
+.tax-chip.is-secondary {
+  color: #64748b;
+  background: #fafafa;
+  border-style: dashed;
+  border-color: #cbd5e1;
+}
+.ed-timeline-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.ed-timeline-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.84rem;
+}
+.ed-timeline-date {
+  color: #64748b;
+  font-size: 0.8rem;
+}
 .wtax-parent-link {
   font-size: 0.76rem;
   font-weight: 600;
