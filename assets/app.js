@@ -149,6 +149,7 @@ const EDITION_KIND_LABELS = {
 const REL_LABELS = {
   remake_of: ["原作", "重制版"],
   prototype_of: ["早期原型", "商业正式版"],
+  expanded_edition_of: ["原作", "大幅扩充加强版"],
   edition_of: ["原版", "另一版本"],
   sequel_to: ["前作", "续作"],
   prequel_to: ["本篇", "前传"],
@@ -2763,24 +2764,97 @@ function applyLiveToWork(w) {
 }
 
 function hydrateWork(row, isVnSpecialist = false) {
+  const reconstructTax = (rawNums, mpPackedVal, isVnSpec) => {
+    const nums = Array.isArray(rawNums) ? rawNums : [];
+    const taxSet = new Set();
+    const primaryPlay = [];
+    // Safe fallback if taxonomy.json failed to load: never fabricate `form.commercial_game` on opaque numeric IDs!
+    if (TAXON_BY_NUM.size === 0) {
+      return {
+        taxSet,
+        primaryPlay,
+        displayGenres: isVnSpec ? ["视觉小说"] : [],
+        taxSearch: [],
+      };
+    }
+    let hasExplicitPrimary = false;
+    for (const rawNum of nums) {
+      const isPri = rawNum < 0;
+      const numId = Math.abs(rawNum);
+      const node = TAXON_BY_NUM.get(numId);
+      if (!node) continue;
+      taxSet.add(node.id);
+      if (node.parentId) taxSet.add(node.parentId);
+      if (isPri) {
+        hasExplicitPrimary = true;
+        if (node.facet === "gameplay" && primaryPlay.length < 2) primaryPlay.push(node);
+      }
+    }
+    if (isVnSpec) {
+      taxSet.add("visual_novel");
+      taxSet.add("persp.text_sprite");
+      if (!hasExplicitPrimary && !primaryPlay.length) {
+        const vnN = TAXON_BY_ID.get("visual_novel");
+        if (vnN) primaryPlay.push(vnN);
+      }
+    }
+    const mpBits = (mpPackedVal || 0) & 0xfff;
+    if (mpBits & MP_BITS.SINGLE) taxSet.add("dev.single_player");
+    if (mpBits & MP_BITS.LOCAL_COOP) taxSet.add("dev.couch_coop");
+    if (mpBits & MP_BITS.LOCAL_VS) taxSet.add("dev.couch_vs");
+    if (mpBits & MP_BITS.LAN_WIRELESS) taxSet.add("dev.lan_wireless");
+    if (mpBits & MP_BITS.ONLINE_COOP) taxSet.add("dev.online_coop");
+    if (mpBits & MP_BITS.ONLINE_VS) taxSet.add("dev.online_vs");
+    if (mpBits & MP_BITS.COOP_MANDATORY) taxSet.add("dev.coop_mandatory");
+    const hasSpecForm = taxSet.has("form.software_utility") || taxSet.has("form.hardware_entry")
+      || taxSet.has("form.physical_installation") || taxSet.has("form.game_jam")
+      || taxSet.has("form.student_academic") || taxSet.has("form.mod_total_conv");
+    if (!hasSpecForm) taxSet.add("form.commercial_game");
+
+    let displayGenres = primaryPlay.map(n => n.shortZh);
+    if (!displayGenres.length) {
+      if (taxSet.has("form.software_utility")) displayGenres = ["工具软件"];
+      else if (taxSet.has("form.hardware_entry")) displayGenres = ["游戏硬件"];
+      else if (taxSet.has("form.physical_installation")) displayGenres = ["实体装置"];
+    }
+    const taxSearch = [];
+    for (const tid of taxSet) {
+      const n = TAXON_BY_ID.get(tid);
+      if (n && n.facet !== "device" && tid !== "form.commercial_game") {
+        taxSearch.push(n.nameZh, n.shortZh, n.nameEn);
+      }
+    }
+    return { taxSet, primaryPlay, displayGenres, taxSearch };
+  };
+
   if (isVnSpecialist) {
-    const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw] = row;
+    const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw, taxNumsRaw] = row;
+    const mpPacked = mpPackedRaw ?? 0;
+    const { taxSet, displayGenres, taxSearch } = reconstructTax(taxNumsRaw, mpPacked, true);
     return {
       id, title, subtitle, year, cov, icon: null,
-      genres: ["视觉小说"], plats: plats ?? [], dev,
+      genres: displayGenres.length ? displayGenres : ["视觉小说"],
+      taxSet,
+      plats: plats ?? [], dev,
       wins: 0, noms: 0, vers: [], ownVers: [], borrowedVers: [],
       deck: null, spct: null, scnt: null, mc: null, oc: null, vndb: vndb ?? null, vndb_v: null, thinky: 0,
       shard, st: null, stAll: [], msAll: [], nso: [], awMask: 0, seriesIds: [], domCounts: null, maxDomOrgs: 0, hl: [],
       specMask: 0, specHl: null, poolMask: 0, poolTags: [],
       resSeriesIds: [], resGroupMask: 0,
-      mpPacked: mpPackedRaw ?? 0,
+      mpPacked,
       acq: acq ?? null, acqMask: acqMask ?? 0,
       tier: "specialist_vn",
       _search: null,
-      _searchParts: [title, subtitle, dev, acq?.[1]],
+      _searchParts: [title, subtitle, dev, acq?.[1], ...taxSearch],
     };
   }
-  const [id, title, subtitle, year, cov, icon, genres, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic, mpPackedRaw] = row;
+  const [id, title, subtitle, year, cov, icon, taxOrGenresRaw, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic, mpPackedRaw] = row;
+  const mpPacked = mpPackedRaw ?? 0;
+  const isTaxNums = Array.isArray(taxOrGenresRaw) && (taxOrGenresRaw.length === 0 || typeof taxOrGenresRaw[0] === "number");
+  const { taxSet, displayGenres, taxSearch } = isTaxNums
+    ? reconstructTax(taxOrGenresRaw, mpPacked, false)
+    : { taxSet: new Set(), displayGenres: taxOrGenresRaw ?? [], taxSearch: taxOrGenresRaw ?? [] };
+  const genres = displayGenres;
   const vList = vers ?? [];
   const ownVers = vList.filter(v => v[8] === "owned");
   const borrowedVers = vList.filter(v => v[8] === "borrowed_family");
@@ -2835,7 +2909,7 @@ function hydrateWork(row, isVnSpecialist = false) {
   }
   return {
     id, title, subtitle, year, cov, icon,
-    genres: genres ?? [], plats: plats ?? [], dev,
+    genres, taxSet, plats: plats ?? [], dev,
     wins: wins ?? 0, noms: noms ?? 0,
     vers: vList, ownVers, borrowedVers,
     deck, spct, scnt: scnt ?? null, mc, oc: ocStatic ?? null,
@@ -2854,12 +2928,12 @@ function hydrateWork(row, isVnSpecialist = false) {
     poolTags: pTags,
     resSeriesIds,
     resGroupMask,
-    mpPacked: mpPackedRaw ?? 0,
+    mpPacked,
     acq: acq ?? null,
     acqMask: acqMask ?? 0,
     tier: "mainstream",
     _search: null,
-    _searchParts: [title, subtitle, dev, ...stNotes, ...hlList, ...specHlVals, ...pTags, ...acqSearchBits, ...nsoSearchBits, ...(genres ?? []), ...(plats ?? [])],
+    _searchParts: [title, subtitle, dev, ...stNotes, ...hlList, ...specHlVals, ...pTags, ...acqSearchBits, ...nsoSearchBits, ...taxSearch, ...(plats ?? [])],
   };
 }
 
@@ -2889,6 +2963,7 @@ function hydrateRelease(row, meta) {
     : (row[15] || null);
   const prodFlags = row[16] ?? 0;
   const mpPacked = row[17] ?? 0;
+  const rtaxMask = row[18] ?? 0;
   let spct = null;
   let scnt = null;
   let liveDeck = null;
@@ -2906,7 +2981,7 @@ function hydrateRelease(row, meta) {
 
   return {
     id: makeReleaseId(store, extId),
-    store, extId, kind, prodFlags, mpPacked, name, secName,
+    store, extId, kind, prodFlags, mpPacked, rtaxMask, name, secName,
     year: row[5] ?? primaryWork?.year ?? null,
     saleCode,
     ownSt, shareMode, acqAt, acqOrd,
@@ -3052,10 +3127,10 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
     if (matchesResVal(w, xrv)) return false;
   }
 
-  // 4. Genre & Year
-  if (genSet.size > 0 && ![...genSet].some(g => w.genres.includes(g))) return false;
+  // 4. Canonical Taxon / Genre & Year (strict intersection across selected tags + hierarchical parent closure via w.taxSet)
+  if (genSet.size > 0 && ![...genSet].every(g => matchesWorkTaxon(w, g))) return false;
   for (const xg of xgenSet) {
-    if (w.genres.includes(xg)) return false;
+    if (matchesWorkTaxon(w, xg)) return false;
   }
   if (yrSet.size > 0 && ![...yrSet].some(y => matchesYearFilter(w.year, y))) return false;
   for (const xy of xyrSet) {
@@ -3079,7 +3154,7 @@ function matchesNegWorkVeto(w, f) {
   for (const xdv of (f.xdoms || [])) if (matchesDomVal(w, xdv)) return true;
   for (const xq of (f.xquals || [])) if (matchesQualVal(w, xq)) return true;
   for (const xrv of (f.xres || [])) if (matchesResVal(w, xrv)) return true;
-  for (const xg of (f.xgenres || [])) if (w.genres.includes(xg)) return true;
+  for (const xg of (f.xgenres || [])) if (matchesWorkTaxon(w, xg)) return true;
   return false;
 }
 
@@ -3786,8 +3861,8 @@ function parseFacetsFromParams(viewName, params) {
     xquals: splitCsvSet(params.get("xqual")),
     resSet: splitCsvSet(params.get("res")),
     xres: splitCsvSet(params.get("xres")),
-    genres: splitCsvSet(params.get("genre")),
-    xgenres: splitCsvSet(params.get("xgenre")),
+    genres: new Set([...splitCsvSet(params.get("tag")), ...splitCsvSet(params.get("genre"))].map(resolveTaxonFilterKey).filter(Boolean)),
+    xgenres: new Set([...splitCsvSet(params.get("xtag")), ...splitCsvSet(params.get("xgenre"))].map(resolveTaxonFilterKey).filter(Boolean)),
     years: splitCsvSet(rawYr),
     xyears: splitCsvSet(params.get("xyear")),
 
@@ -3920,7 +3995,7 @@ function facetsToParams(f, mode) {
   emitPair("dom", "xdom", f.doms, f.xdoms);
   emitPair("qual", "xqual", f.quals, f.xquals);
   emitPair("res", "xres", f.resSet, f.xres);
-  emitPair("genre", "xgenre", f.genres, f.xgenres);
+  emitPair("tag", "xtag", f.genres, f.xgenres);
   emitPair("year", "xyear", f.years, f.xyears);
   if (mode === "works" && f.incVn) p.set("vn", "1");
   emitPair("store", "xstore", f.stores, f.xstores);
@@ -4169,10 +4244,12 @@ function nonSteamAcquisitionHtml(w, compact = false) {
   const isUp = relStCode === 3;
   const relTag = relCode === 1
     ? (isUp ? "重制版待发售" : "重制版在 Steam")
-    : relCode === 4
-      ? (isUp ? "正式版待发售" : "正式版在 Steam")
-      : (isUp ? "续作待发售" : "续作在 Steam");
-  const relNoun = relCode === 1 ? "重制版" : relCode === 4 ? "商业正式版" : "续作";
+    : relCode === 5
+      ? (isUp ? "大幅扩充版待发售" : "大幅扩充版在 Steam")
+      : relCode === 4
+        ? (isUp ? "正式版待发售" : "正式版在 Steam")
+        : (isUp ? "续作待发售" : "续作在 Steam");
+  const relNoun = relCode === 1 ? "重制版" : relCode === 5 ? "大幅扩充版" : relCode === 4 ? "商业正式版" : "续作";
   const linTip = isUp
     ? `本作未在 Steam 发行；${relNoun}《${relTitle || ""}》（AppID: ${relAid}）已在 Steam 开放商店页（即将发售）`
     : `本作未在 Steam 发行；${relNoun}《${relTitle || ""}》（AppID: ${relAid}）已在 Steam 上架`;
@@ -4304,7 +4381,7 @@ function workAcquisitionHtml(w, compact = false, showOwnedPrice = false, explici
       if (!w.stAll?.length && lin) {
         const [relWid, relAid, relCode, relTitle, relStCode] = lin;
         const isUp = relStCode === 3;
-        const relTag = relCode === 1 ? (isUp ? "重制版待发售" : "重制版在 Steam") : relCode === 4 ? (isUp ? "正式版待发售" : "正式版在 Steam") : (isUp ? "续作待发售" : "续作在 Steam");
+        const relTag = relCode === 1 ? (isUp ? "重制版待发售" : "重制版在 Steam") : relCode === 5 ? (isUp ? "大幅扩充版待发售" : "大幅扩充版在 Steam") : relCode === 4 ? (isUp ? "正式版待发售" : "正式版在 Steam") : (isUp ? "续作待发售" : "续作在 Steam");
         const linPill = `<a class="badge badge-lineage" href="#work?id=${encodeURIComponent(relWid)}" title="《${esc(relTitle || "")}》（AppID: ${relAid}）">${esc(relTag)} →</a>`;
         return `${msBase} ${linPill}`;
       }
@@ -5622,8 +5699,9 @@ function initCatalogFilters() {
     `<option value="__deck">Steam Deck 验证 / 可玩</option>` +
     [...platCounts.entries()].sort((a, b) => b[1] - a[1]).map(([p, c]) => `<option value="${esc(p)}">${esc(p)} (${fmtNum(c)})</option>`).join("");
 
-  $("#f-genre").innerHTML = `<option value="">全部游戏类型</option>` +
-    [...genreCounts.entries()].sort((a, b) => b[1] - a[1]).map(([g, c]) => `<option value="${esc(g)}">${esc(g)} (${fmtNum(c)})</option>`).join("");
+  $("#f-genre").innerHTML = buildTaxonSelectOptionsHtml("main_cnt", "全部类型与属性");
+  const collTagSel = $("#coll-tag");
+  if (collTagSel) collTagSel.innerHTML = buildTaxonSelectOptionsHtml("own_cnt", "全部类型与属性");
 
   $("#f-year").innerHTML = `<option value="">全部发行年份</option>` +
     `<optgroup label="按年代分段">` +
@@ -5749,7 +5827,12 @@ function syncFacetControlsUI(f, mode) {
   pushSetChips(f.doms, f.xdoms, v => FACET_CHIP_LABELS.dom[v] || v);
   pushSetChips(f.quals, f.xquals, v => FACET_CHIP_LABELS.qual[v] || v);
   pushSetChips(f.resSet, f.xres, v => FACET_CHIP_LABELS.res[v] || `专题与引荐：${RES_SERIES_BY_ID.get(v)?.short || v}`);
-  pushSetChips(f.genres, f.xgenres, v => `类型：${v}`);
+  pushSetChips(f.genres, f.xgenres, v => {
+    const tn = TAXON_BY_ID.get(v);
+    if (!tn) return `类型：${v}`;
+    const fLbl = FACET_CHIP_PREFIX[tn.facet] || "属性";
+    return `${fLbl}：${tn.nameZh}`;
+  });
   pushSetChips(f.years, f.xyears, v => `年份：${fmtYearDisp(v)}`);
   if (mode === "works" && f.incVn) {
     chips.push({ label: "显示更多视觉小说", exc: false, flip: null, clear: () => { f.incVn = false; } });
@@ -5867,11 +5950,16 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const xsystemsArr = f.xsystems.size > 0 ? [...f.xsystems] : null;
   const yearsArr = f.years.size > 0 ? [...f.years] : null;
   const xyearsArr = f.xyears.size > 0 ? [...f.xyears] : null;
-  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.resSet.size || f.genres.size);
+  const relNatureTags = [...f.genres].filter(t => t.startsWith("rel."));
+  const xRelNatureTags = [...f.xgenres].filter(t => t.startsWith("rel."));
+  const workOnlyGenres = new Set([...f.genres].filter(t => !t.startsWith("rel.")));
+  const workOnlyXGenres = new Set([...f.xgenres].filter(t => !t.startsWith("rel.")));
+  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size);
   const posWorkOnly = hasPosWorkFilter
-    ? { ...f, xawards: new Set(), xseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set() }
+    ? { ...f, genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set() }
     : null;
-  const hasNegWork = hasAnyNegWorkFilter(f);
+  const negWorkOnly = { ...f, xgenres: workOnlyXGenres };
+  const hasNegWork = hasAnyNegWorkFilter(negWorkOnly);
   const allowRefSwitchRel = !SWITCH_NATIVE_REGS.has(activeRegion) && f.stores.size === 1 && f.stores.has("nintendo_eshop");
   const obtainableMemo = new Map();
   const steamUnavailMemo = new Map();
@@ -5930,10 +6018,13 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
       }
     }
 
+    if (relNatureTags.length && !relNatureTags.every(rt => Boolean((rel.rtaxMask || 0) & (RTAX_BIT_BY_ID.get(rt) || 0)))) return false;
+    if (xRelNatureTags.length && xRelNatureTags.some(rt => Boolean((rel.rtaxMask || 0) & (RTAX_BIT_BY_ID.get(rt) || 0)))) return false;
+
     if (hasPosWorkFilter) {
       if (!rel.allWorks.length || !rel.allWorks.some(w => matchesSingleWorkPreds(w, posWorkOnly, true))) return false;
     }
-    if (hasNegWork && rel.allWorks.some(w => matchesNegWorkVeto(w, f))) return false;
+    if (hasNegWork && rel.allWorks.some(w => matchesNegWorkVeto(w, negWorkOnly))) return false;
 
     if (f.avails.size > 0 || f.xavails.size > 0 || f.deals.size > 0 || f.xdeals.size > 0) {
       const inf = releasePriceInfo(rel);
@@ -6061,7 +6152,9 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   }
 
   // Works Mode ("作品")
-  if (f.incVn && !VN_LOADED) {
+  const needVnByTag = [...f.genres].some(t => t === "visual_novel" || t.startsWith("vn."));
+  const effIncVn = Boolean(f.incVn || needVnByTag);
+  if (effIncVn && !VN_LOADED) {
     $("#cat-count").textContent = "正在加载更多视觉小说…";
     await ensureVnLoaded();
     if (seq !== ROUTE_SEQ) return;
@@ -6075,7 +6168,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const matchedVersMap = new Map();
   const matchedSteamOffMap = new Map();
   const matchedMsOffMap = new Map();
-  const pool = f.incVn ? ALL_WORKS : MAINSTREAM_WORKS;
+  const pool = effIncVn ? ALL_WORKS : MAINSTREAM_WORKS;
 
   const filteredWorks = pool.filter(w => {
     if (!matchesSingleWorkPreds(w, f)) return false;
@@ -7208,6 +7301,10 @@ function renderCollectionView(params) {
 
   const q = params.get("q") ?? "";
   const store = params.get("store") ?? "";
+  const tagParam = resolveTaxonFilterKey(params.get("tag") || params.get("genre") || "");
+  const collTags = new Set([...splitCsvSet(params.get("tag")), ...splitCsvSet(params.get("genre"))].map(resolveTaxonFilterKey).filter(Boolean));
+  const collXTags = new Set([...splitCsvSet(params.get("xtag")), ...splitCsvSet(params.get("xgenre"))].map(resolveTaxonFilterKey).filter(Boolean));
+  for (const xt of collXTags) collTags.delete(xt);
   const share = params.get("share") || (params.get("shareable") === "1" ? "any" : "");
   const system = params.get("system") || (params.get("deck") === "1" ? "__deck" : params.get("mac") === "1" ? "macOS" : "");
   const acqYear = params.get("acq_year") ?? "";
@@ -7218,6 +7315,7 @@ function renderCollectionView(params) {
 
   form.elements.q.value = q;
   form.elements.store.value = store;
+  if (form.elements.tag) form.elements.tag.value = collTags.size === 1 ? firstSetVal(collTags) : (tagParam && !collXTags.has(tagParam) ? tagParam : "");
   form.elements.share.value = share;
   form.elements.kind.value = kind;
   form.elements.system.value = system;
@@ -7229,7 +7327,7 @@ function renderCollectionView(params) {
   $$(".store-card").forEach(c => c.classList.toggle("active", c.dataset.pickStore === store));
 
   const tokens = normSearch(q).split(/\s+/).filter(Boolean);
-  $("#coll-reset").hidden = !(q || store || share || kind || system || acqYear || honor || mp || xmps.size);
+  $("#coll-reset").hidden = !(q || store || collTags.size || collXTags.size || share || kind || system || acqYear || honor || mp || xmps.size);
 
   if (collMode === "works") {
     const verPred = { store, share, system, acqYear, mp, xmps };
@@ -7237,6 +7335,8 @@ function renderCollectionView(params) {
     const ownedPool = MAINSTREAM_WORKS.filter(w => {
       const mv = matchingVersions(w, verPred);
       if (!mv.length) return false;
+      if (collTags.size && ![...collTags].every(t => matchesWorkTaxon(w, t))) return false;
+      if (collXTags.size && [...collXTags].some(xt => matchesWorkTaxon(w, xt))) return false;
       if (!matchesCollHonor(w, honor)) return false;
       if (tokens.length && !tokens.every(t => workSearchText(w).includes(t))) return false;
       matchedVersMap.set(w.id, mv);
@@ -7273,6 +7373,8 @@ function renderCollectionView(params) {
     if (system && system !== "__deck" && !(oSys ?? []).includes(system)) return false;
     const linkedWids = Array.isArray(o[17]) && o[17].length ? o[17] : (wid ? [wid] : []);
     const linkedWorks = linkedWids.map(id => WORK_BY_ID.get(id)).filter(Boolean);
+    if (collTags.size && !linkedWorks.some(lw => [...collTags].every(t => matchesWorkTaxon(lw, t)))) return false;
+    if (collXTags.size && linkedWorks.some(lw => [...collXTags].some(xt => matchesWorkTaxon(lw, xt)))) return false;
     if (honor && !linkedWorks.some(lw => matchesCollHonor(lw, honor))) return false;
     if ((mp || xmps.size) && !matchesMpSets(o[18] ?? 0, mp ? new Set([mp]) : null, xmps)) return false;
     if (acqYear) {
@@ -7374,7 +7476,7 @@ function syncCollFromForm() {
   if (collMode === "offers" || (kindV && kindV !== "game")) next.set("mode", "offers");
   const q = form.elements.q.value.trim();
   if (q) next.set("q", q);
-  for (const sel of ["store", "share", "kind", "system", "acq_year", "honor", "mp"]) {
+  for (const sel of ["store", "tag", "share", "kind", "system", "acq_year", "honor", "mp"]) {
     if (form.elements[sel]?.value) next.set(sel, form.elements[sel].value);
   }
   const sort = $("#coll-sort").value;
@@ -7886,6 +7988,7 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
           : "";
     const langPills = renderOfferLangPillsHtml(o, edText);
     const mpRowTag = renderOfferMpRowTag(o, Boolean(detail?.mp?.diff));
+    const rtaxPills = renderReleaseNaturePillsHtml(o.rtax || 0, true);
     const oCovCode = (o.cov && o.cov !== "nsfw") ? o.cov : detail.cov;
     const oThumb = coverUrl(oCovCode, "card");
     const oFb = fallbackCoverUrl(oCovCode, "card", detail.cov);
@@ -7913,7 +8016,7 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
       </td>
       <td>
         <div style="font-weight:550">${esc(edText)}</div>
-        ${(prodBadge || langPills || mpRowTag) ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${prodBadge}${langPills}${mpRowTag}</div>` : ""}
+        ${(rtaxPills || prodBadge || langPills || mpRowTag) ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${rtaxPills}${prodBadge}${langPills}${mpRowTag}</div>` : ""}
       </td>
       <td>
         <div>${esc(storeName)}</div>
@@ -8098,9 +8201,9 @@ function renderRelatedWorksSection(relWorks, headingTitle = "相关作品", comp
   const officialSeries = (relWorks ?? []).filter(rw => !(rw.rel === "requires" && (rw.inv ?? 0) === 1) && rw.rel !== "inspired_by");
 
   const bucketDefs = [
-    ["原作与重制版", rw => ["remake_of", "prototype_of", "edition_of"].includes(rw.rel)],
+    ["原作、重制与大幅扩充版", rw => ["remake_of", "prototype_of", "expanded_edition_of", "edition_of"].includes(rw.rel)],
     ["前作与续作", rw => ["sequel_to", "prequel_to", "series_prev", "orig_sequel"].includes(rw.rel)],
-    ["外传与资料片", rw => !["remake_of", "prototype_of", "edition_of", "sequel_to", "prequel_to", "series_prev", "orig_sequel"].includes(rw.rel)],
+    ["外传与资料片", rw => !["remake_of", "prototype_of", "expanded_edition_of", "edition_of", "sequel_to", "prequel_to", "series_prev", "orig_sequel"].includes(rw.rel)],
   ];
   const activeBuckets = bucketDefs
     .map(([bTitle, pred]) => [bTitle, officialSeries.filter(pred)])
@@ -8281,7 +8384,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const steamRelBanner = detail.steam_rel ? (() => {
     const [relWid, relAid, relCode, relTitle, relStCode] = detail.steam_rel;
     const isUp = relStCode === 3;
-    const relNoun = relCode === 1 ? "重制版" : relCode === 4 ? "商业正式版" : "系列续作";
+    const relNoun = relCode === 1 ? "重制版" : relCode === 5 ? "大幅扩充加强版" : relCode === 4 ? "商业正式版" : "系列续作";
     const statusTail = isUp ? "已在 Steam 开放商店页（即将发售）" : "已在 Steam 上架发售";
     return `<div class="award-summary-bar" style="margin-bottom:10px">
       <span class="badge badge-lineage">${esc(relNoun)}${isUp ? "待发售" : "在 Steam"}</span>
@@ -8508,6 +8611,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const cleanNames = dedupCaseInsensitiveList(uniqNames).filter(n => n.toLowerCase() !== String(detail.t || "").toLowerCase());
   const mpSideHtml = renderWorkMpSideCard(detail);
   const isPureSinglePlayer = Boolean(!mpSideHtml && detail.mp && ((detail.mp.m || 0) & MP_BITS.SINGLE));
+  const workTaxPanelHtml = renderWorkTaxonomyPanelHtml(detail, summary);
   document.title = `${detail.t} · 游戏数据库`;
   container.innerHTML = `
     ${renderDetailBackBarHtml(lastListHash)}
@@ -8517,11 +8621,11 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
         <h1>${esc(detail.t)}</h1>
         ${cleanNames.length ? `<p class="detail-subtitles">${esc(cleanNames.join(" / "))}</p>` : ""}
         <div class="detail-badges">${badges}</div>
+        ${workTaxPanelHtml}
         <dl class="kv-grid">
           <div><dt>首发日期</dt><dd>${esc(String(detail.date || summary.year || "日期不详").replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, ""))}</dd></div>
           <div><dt>开发团队</dt><dd>${esc(cleanDevs.join("、") || "未注明")}</dd></div>
           <div><dt>发行方</dt><dd>${esc(cleanPubs.join("、") || "未注明")}</dd></div>
-          <div><dt>作品类型</dt><dd>${esc((detail.genres ?? []).join("、") || "电子游戏")}</dd></div>
           ${isPureSinglePlayer ? `<div><dt>游玩人数</dt><dd>单人</dd></div>` : ""}
           ${detail.school ? `<div style="grid-column: 1 / -1"><dt>学校或机构</dt><dd>${esc(detail.school)}</dd></div>` : ""}
           ${detail.origin ? `<div style="grid-column: 1 / -1"><dt>创作背景与曾用名</dt><dd>${esc(detail.origin)}</dd></div>` : ""}
@@ -9600,7 +9704,8 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       <div class="detail-main-info">
         <div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           <span class="badge ${kindCls}">${esc(kindLbl)}</span>
-          ${isComp ? `<span class="badge badge-lineage">多作品合集</span>` : ""}
+          ${renderReleaseNaturePillsHtml(primaryMatchOff?.rtax || rel.rtaxMask || 0, false)}
+          ${isComp && !((primaryMatchOff?.rtax || rel.rtaxMask || 0) & 16) ? `<span class="badge badge-lineage">多作品合集</span>` : ""}
           <span class="badge badge-subtle">${esc(storeName)}</span>
           ${primaryMatchOff?.edition ? `<span class="badge badge-ver">${esc(primaryMatchOff.edition)}</span>` : ""}
         </div>
@@ -9671,6 +9776,637 @@ function navigate(view, params = new URLSearchParams(), replace = false) {
   }
 }
 
+/* ==================== MODULE I: 6-FACET TAXONOMY ATLAS (#taxonomy) & TAG DETAIL (#tag) ==================== */
+
+let TAXONOMY = null;
+const TAXON_BY_ID = new Map();
+const TAXON_BY_NUM = new Map();
+const TAXON_CHILDREN = new Map();
+const TAXON_RELS_BY_ID = new Map();
+const TAXON_ALIAS_TO_ID = new Map();
+const FACET_BY_ID = new Map();
+
+const FACET_CHIP_PREFIX = {
+  gameplay: "玩法",
+  perspective: "视角",
+  structure: "结构",
+  theme: "题材",
+  device: "设备与联机",
+  form: "形态",
+};
+
+const TAX_SRC_NAMES = [
+  [256, "人工核验策展"],
+  [1, "Thinky / IFDB 专家库"],
+  [2, "Wikidata 本体"],
+  [4, "VNDB 非剧透标签"],
+  [8, "IGDB 结构化目录"],
+  [16, "任天堂 / GOG 官方分类"],
+  [64, "官方奖项与策展名单"],
+  [32, "Steam 开发者官方分类"],
+  [128, "SSOT 谱系与多人核验"],
+];
+
+const RTAX_BIT_DEFS = [
+  [2, "rel.remaster_edition", "高清复刻版", "is-remaster"],
+  [4, "rel.nextgen_upgrade", "次世代升级版", "is-nextgen"],
+  [8, "rel.complete_edition", "含 DLC 完整版", "is-complete"],
+  [16, "rel.compilation_bundle", "多作合集", "is-bundle"],
+  [32, "rel.retail_physical", "实体卡带 / 套装", ""],
+  [64, "rel.dlc_expansion", "DLC / 扩展", ""],
+  [1, "rel.original_release", "标准版", ""],
+];
+const RTAX_BIT_BY_ID = new Map(RTAX_BIT_DEFS.map(([bit, id]) => [id, bit]));
+
+const WORK_REDUNDANT_MP_DEVS = new Set([
+  "dev.single_player", "dev.couch_coop", "dev.couch_vs",
+  "dev.lan_wireless", "dev.online_coop", "dev.online_vs", "dev.coop_mandatory",
+]);
+
+function formatTaxSourcesTooltip(mask) {
+  if (!mask) return "";
+  const names = [];
+  for (const [bit, label] of TAX_SRC_NAMES) {
+    if (mask & bit) names.push(label);
+  }
+  return names.length ? `核验来源：${names.join(" · ")}` : "";
+}
+
+function initTaxonomyIndex(taxData) {
+  TAXONOMY = taxData || null;
+  TAXON_BY_ID.clear();
+  TAXON_BY_NUM.clear();
+  TAXON_CHILDREN.clear();
+  TAXON_RELS_BY_ID.clear();
+  TAXON_ALIAS_TO_ID.clear();
+  FACET_BY_ID.clear();
+  if (!taxData) return;
+
+  for (const f of (taxData.facets || [])) {
+    FACET_BY_ID.set(f.id, f);
+  }
+  for (const raw of (taxData.nodes || [])) {
+    const [numId, id, facet, parentId, nameZh, nameEn, shortZh, summaryZh, criteriaZh, notIncZh, aliases, isRelOnly, totalCnt, mainCnt, ownCnt, repWids] = raw;
+    const node = {
+      numId, id, facet, parentId: parentId || null,
+      depth: parentId ? 2 : 1,
+      nameZh, nameEn, shortZh,
+      summaryZh, criteriaZh, notIncZh,
+      aliases: aliases || [],
+      isRelOnly: Boolean(isRelOnly),
+      totalCnt: totalCnt || 0,
+      mainCnt: mainCnt || 0,
+      ownCnt: ownCnt || 0,
+      repWids: repWids || [],
+    };
+    TAXON_BY_ID.set(id, node);
+    TAXON_BY_NUM.set(numId, node);
+    if (parentId) {
+      if (!TAXON_CHILDREN.has(parentId)) TAXON_CHILDREN.set(parentId, []);
+      TAXON_CHILDREN.get(parentId).push(node);
+    }
+    const keys = [id, nameZh, shortZh, nameEn, ...(aliases || [])];
+    for (const k of keys) {
+      const nk = normSearch(k);
+      if (nk && !TAXON_ALIAS_TO_ID.has(nk)) TAXON_ALIAS_TO_ID.set(nk, id);
+    }
+  }
+  for (const [fid, tid, rkind, noteZh] of (taxData.relations || [])) {
+    if (!TAXON_RELS_BY_ID.has(fid)) TAXON_RELS_BY_ID.set(fid, []);
+    TAXON_RELS_BY_ID.get(fid).push({ targetId: tid, relKind: rkind, noteZh });
+  }
+}
+
+function resolveTaxonFilterKey(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (TAXON_BY_ID.has(s)) return s;
+  const hit = TAXON_ALIAS_TO_ID.get(normSearch(s));
+  return hit || s;
+}
+
+function matchesWorkTaxon(w, key) {
+  if (!w || !key) return false;
+  if (w.taxSet && w.taxSet.size > 0) {
+    if (w.taxSet.has(key)) return true;
+    const mapped = TAXON_ALIAS_TO_ID.get(normSearch(key));
+    if (mapped && w.taxSet.has(mapped)) return true;
+  }
+  return Array.isArray(w.genres) && w.genres.includes(key);
+}
+
+function buildTaxonSelectOptionsHtml(countField = "mainCnt", emptyLabel = "全部类型与属性") {
+  if (!TAXONOMY?.nodes?.length) return `<option value="">${esc(emptyLabel)}</option>`;
+  const cntKey = countField === "own_cnt" ? "ownCnt" : countField === "total_cnt" ? "totalCnt" : "mainCnt";
+  const parts = [`<option value="">${esc(emptyLabel)}</option>`];
+
+  // 1. Gameplay 2-level hierarchy
+  const playParents = [...TAXON_BY_ID.values()].filter(n => n.facet === "gameplay" && n.depth === 1 && !n.isRelOnly);
+  const playOpts = [];
+  for (const p of playParents) {
+    const pc = p[cntKey] || 0;
+    if (pc > 0) playOpts.push(`<option value="${esc(p.id)}">${esc(p.nameZh)} (${fmtNum(pc)})</option>`);
+    for (const ch of (TAXON_CHILDREN.get(p.id) || [])) {
+      const cc = ch[cntKey] || 0;
+      if (cc > 0) playOpts.push(`<option value="${esc(ch.id)}">　├ ${esc(ch.nameZh)} (${fmtNum(cc)})</option>`);
+    }
+  }
+  if (playOpts.length) parts.push(`<optgroup label="核心玩法类型（选大类自动包含子类）">${playOpts.join("")}</optgroup>`);
+
+  // 2. Orthogonal facets
+  const extraFacets = [
+    ["perspective", "空间维度与视角"],
+    ["structure", "推进结构与系统机制"],
+    ["theme", "题材世界观与基调"],
+    ["device", "交互设备与联机形态"],
+    ["form", "作品形态与谱系渊源"],
+  ];
+  for (const [fid, fTitle] of extraFacets) {
+    const items = [...TAXON_BY_ID.values()].filter(n => n.facet === fid && !n.isRelOnly && (n[cntKey] || 0) > 0);
+    if (items.length) {
+      parts.push(`<optgroup label="${esc(fTitle)}">${items.map(n => `<option value="${esc(n.id)}">${esc(n.nameZh)} (${fmtNum(n[cntKey])})</option>`).join("")}</optgroup>`);
+    }
+  }
+  return parts.join("");
+}
+
+function renderReleaseNaturePillsHtml(rtaxMask, compact = false) {
+  const m = Number(rtaxMask || 0);
+  if (!m) return "";
+  const out = [];
+  for (const [bit, tid, fallbackLbl, cls] of RTAX_BIT_DEFS) {
+    if (!(m & bit)) continue;
+    // In compact version table cells, omit redundant "标准版" / "DLC" if other specific pills exist
+    if (compact && (bit === 1 || bit === 64)) continue;
+    const node = TAXON_BY_ID.get(tid);
+    const lbl = node ? node.shortZh : fallbackLbl;
+    const tip = node ? `${node.nameZh}：${node.summaryZh}` : lbl;
+    out.push(`<a class="rel-nature-pill${cls ? ` ${cls}` : ""}" href="#tag?id=${encodeURIComponent(tid)}" title="${esc(tip)}">${esc(lbl)}</a>`);
+  }
+  return out.join("");
+}
+
+function renderWorkTaxonomyPanelHtml(detail, summary) {
+  const rawTax = Array.isArray(detail?.tax) ? detail.tax : [];
+  const entries = [];
+  const seen = new Set();
+  for (const item of rawTax) {
+    const [numId, smask = 0, isPri = 0] = item;
+    const node = TAXON_BY_NUM.get(numId);
+    if (!node || node.isRelOnly) continue;
+    seen.add(node.id);
+    entries.push({ node, smask, isPri: Boolean(isPri) });
+  }
+  // Fallback if detail shard had no `tax` array (e.g. legacy synthetic object)
+  if (!entries.length && summary?.taxSet?.size) {
+    for (const tid of summary.taxSet) {
+      const node = TAXON_BY_ID.get(tid);
+      if (node && !node.isRelOnly) entries.push({ node, smask: 0, isPri: false });
+    }
+  }
+  if (!entries.length) return "";
+
+  const isNonGame = entries.some(e => e.node.id === "form.software_utility" || e.node.id === "form.hardware_entry");
+  const playEntries = entries.filter(e => e.node.facet === "gameplay");
+
+  // Group gameplay by parent (Parent › Child1 · Child2) for clean visual hierarchy!
+  const playGroups = new Map();
+  const playOrder = [];
+  for (const e of playEntries) {
+    const pid = e.node.parentId || e.node.id;
+    if (!playGroups.has(pid)) {
+      playGroups.set(pid, { parent: TAXON_BY_ID.get(pid) || e.node, leaves: [], selfEntry: null, hasPrimary: false });
+      playOrder.push(pid);
+    }
+    const g = playGroups.get(pid);
+    if (e.isPri) g.hasPrimary = true;
+    if (e.node.parentId) g.leaves.push(e);
+    else g.selfEntry = e;
+  }
+  playOrder.sort((a, b) => Number(playGroups.get(b).hasPrimary) - Number(playGroups.get(a).hasPrimary));
+
+  let playHtml = "";
+  if (playOrder.length) {
+    playHtml = playOrder.map(pid => {
+      const g = playGroups.get(pid);
+      if (!g.leaves.length) {
+        const sm = g.selfEntry?.smask || 0;
+        const tip = [g.parent.summaryZh, formatTaxSourcesTooltip(sm)].filter(Boolean).join("\n");
+        return `<a class="tax-chip${g.hasPrimary ? " is-primary" : ""}" href="#tag?id=${encodeURIComponent(g.parent.id)}" title="${esc(tip)}">${esc(g.parent.nameZh)}</a>`;
+      }
+      const leafLinks = g.leaves.map(le => {
+        const tip = [le.node.summaryZh, formatTaxSourcesTooltip(le.smask)].filter(Boolean).join("\n");
+        return `<a class="tax-chip is-inline-leaf${le.isPri ? " is-primary" : ""}" href="#tag?id=${encodeURIComponent(le.node.id)}" title="${esc(tip)}">${esc(le.node.nameZh)}</a>`;
+      }).join(`<span class="wtax-dot">·</span>`);
+      return `<span class="wtax-play-branch${g.hasPrimary ? " has-primary" : ""}">` +
+        `<a class="wtax-parent-link" href="#tag?id=${encodeURIComponent(g.parent.id)}" title="${esc(g.parent.summaryZh)}">${esc(g.parent.nameZh)}</a>` +
+        `<span class="wtax-sep">›</span>${leafLinks}</span>`;
+    }).join("");
+  } else if (isNonGame) {
+    playHtml = `<span class="tax-chip-muted">非游戏条目（仅标注下方作品形态，不强行归类玩法）</span>`;
+  } else {
+    playHtml = `<span class="tax-chip-muted">权威来源暂未提供细化玩法分类</span>`;
+  }
+
+  const perspStruct = entries.filter(e => e.node.facet === "perspective" || e.node.facet === "structure");
+  const themes = entries.filter(e => e.node.facet === "theme");
+  const specialDevs = entries.filter(e => e.node.facet === "device" && !WORK_REDUNDANT_MP_DEVS.has(e.node.id));
+  const forms = entries.filter(e => e.node.facet === "form" && !(e.node.id === "form.commercial_game" && entries.some(x => x.node.facet === "form" && x.node.id !== "form.commercial_game")));
+
+  const chipHtml = (e, extraCls = "") => {
+    const tip = [e.node.summaryZh, formatTaxSourcesTooltip(e.smask)].filter(Boolean).join("\n");
+    return `<a class="tax-chip${extraCls ? ` ${extraCls}` : ""}" href="#tag?id=${encodeURIComponent(e.node.id)}" title="${esc(tip)}">${esc(e.node.nameZh)}</a>`;
+  };
+
+  const rows = [
+    `<div class="wtax-row"><span class="wtax-label">核心玩法</span><div class="wtax-chips">${playHtml}</div></div>`,
+  ];
+  if (perspStruct.length) {
+    rows.push(`<div class="wtax-row"><span class="wtax-label">视角与结构</span><div class="wtax-chips">${perspStruct.map(e => chipHtml(e)).join("")}</div></div>`);
+  }
+  if (themes.length) {
+    rows.push(`<div class="wtax-row"><span class="wtax-label">题材与基调</span><div class="wtax-chips">${themes.map(e => chipHtml(e)).join("")}</div></div>`);
+  }
+  if (specialDevs.length || forms.length) {
+    const formDeviceChips = [
+      ...specialDevs.map(e => chipHtml(e, "is-device")),
+      ...forms.map(e => chipHtml(e, (e.node.id === "form.expanded_work" || e.node.id === "form.remake_work") ? "is-lineage" : "is-form")),
+    ].join("");
+    rows.push(`<div class="wtax-row"><span class="wtax-label">作品性质</span><div class="wtax-chips">${formDeviceChips}</div></div>`);
+  }
+  return `<div class="work-taxonomy-panel" aria-label="作品六维分类属性">${rows.join("")}</div>`;
+}
+
+function renderTaxonomyAtlasView(params) {
+  const container = $("#taxonomy-container");
+  if (!TAXONOMY) {
+    container.innerHTML = `<div class="empty-state">分类图谱数据暂未加载，请刷新重试。</div>`;
+    return;
+  }
+  lastListHash = "#taxonomy";
+  document.title = "分类图谱 · 游戏数据库";
+  const cov = TAXONOMY.coverage || {};
+  const initQ = params.get("q") || "";
+
+  const allNodes = [...TAXON_BY_ID.values()];
+  const playParents = allNodes.filter(n => n.facet === "gameplay" && n.depth === 1 && !n.isRelOnly);
+  const relNodes = allNodes.filter(n => n.isRelOnly);
+
+  const renderSections = (qRaw) => {
+    const q = normSearch(qRaw);
+    const matchesNode = (n) => {
+      if (!q) return true;
+      const hay = normSearch([n.id, n.nameZh, n.nameEn, n.shortZh, n.summaryZh, ...(n.aliases || [])].join(" "));
+      return hay.includes(q);
+    };
+
+    // Facet 1: Gameplay 16-parent tree
+    const playCardsHtml = playParents.map(p => {
+      const children = TAXON_CHILDREN.get(p.id) || [];
+      const pMatch = matchesNode(p);
+      const matchedChildren = q ? children.filter(matchesNode) : children;
+      if (q && !pMatch && !matchedChildren.length) return "";
+      const shownChildren = q && !pMatch ? matchedChildren : children;
+      return `<article class="tax-l1-card">
+        <div class="tax-l1-top">
+          <div>
+            <a class="tax-l1-title" href="#tag?id=${encodeURIComponent(p.id)}">${esc(p.nameZh)}</a>
+            <span class="tax-l1-en">${esc(p.nameEn)}</span>
+          </div>
+          <span class="tax-l1-cnt" title="全库收录作品数（已收藏 ${fmtNum(p.ownCnt)} 部）">${fmtNum(p.totalCnt)} 部</span>
+        </div>
+        <p class="tax-l1-summary">${esc(p.summaryZh)}</p>
+        ${shownChildren.length ? `<div class="tax-children-pills">${shownChildren.map(c =>
+          `<a class="tax-sub-pill" href="#tag?id=${encodeURIComponent(c.id)}" title="${esc(c.summaryZh)}">${esc(c.nameZh)} <small>${fmtNum(c.totalCnt)}</small></a>`
+        ).join("")}</div>` : ""}
+      </article>`;
+    }).filter(Boolean).join("");
+
+    const renderFlatFacet = (facetId, overrideNodes = null, overrideTitle = null, overrideEn = null, overrideDesc = null) => {
+      const fMeta = FACET_BY_ID.get(facetId);
+      const nodes = (overrideNodes || allNodes.filter(n => n.facet === facetId && !n.isRelOnly)).filter(matchesNode);
+      if (!nodes.length) return "";
+      const title = overrideTitle || fMeta?.name_zh || facetId;
+      const en = overrideEn || fMeta?.name_en || "";
+      const desc = overrideDesc || fMeta?.desc_zh || "";
+      const unit = overrideNodes ? "项商品" : "部";
+      return `<section class="tax-facet-sec">
+        <div class="tax-facet-head">
+          <div>
+            <h3>${esc(title)} <span class="tax-facet-en">${esc(en)}</span></h3>
+            <p class="tax-facet-desc">${esc(desc)}</p>
+          </div>
+          <span style="font-size:0.78rem;color:#64748b">共 ${nodes.length} 项标准标签</span>
+        </div>
+        <div class="tax-flat-grid">
+          ${nodes.map(n => `<a class="tax-flat-card" href="#tag?id=${encodeURIComponent(n.id)}">
+            <div class="tax-flat-card-top">
+              <strong>${esc(n.nameZh)}</strong>
+              <span class="tax-flat-cnt">${fmtNum(n.totalCnt)} ${unit}</span>
+            </div>
+            <p>${esc(n.summaryZh)}</p>
+          </a>`).join("")}
+        </div>
+      </section>`;
+    };
+
+    const gpFacet = FACET_BY_ID.get("gameplay");
+    const gpSec = playCardsHtml ? `<section class="tax-facet-sec">
+      <div class="tax-facet-head">
+        <div>
+          <h3>${esc(gpFacet?.name_zh || "核心玩法类型")} <span class="tax-facet-en">${esc(gpFacet?.name_en || "")}</span></h3>
+          <p class="tax-facet-desc">${esc(gpFacet?.desc_zh || "")}</p>
+        </div>
+        <span style="font-size:0.78rem;color:#64748b">16 个一级大类 · 严格父子包含</span>
+      </div>
+      <div class="tax-l1-grid">${playCardsHtml}</div>
+    </section>` : "";
+
+    const perspSec = renderFlatFacet("perspective");
+    const structSec = renderFlatFacet("structure");
+    const themeSec = renderFlatFacet("theme");
+    const devSec = renderFlatFacet("device");
+    const formSec = renderFlatFacet("form");
+    const relSec = renderFlatFacet(
+      "form",
+      relNodes,
+      "发行版本与商品形态（版本层属性）",
+      "Release & Store-Offer Nature",
+      "刻画具体商店版本是首发原版、高清复刻（Remaster）、次世代升级版、含 DLC 完整版还是多作品合集，与「作品」层谱系严格区分。"
+    );
+
+    const playBlock = [gpSec, perspSec, structSec].filter(Boolean).join("");
+    const natureBlock = [themeSec, devSec, formSec, relSec].filter(Boolean).join("");
+    if (!playBlock && !natureBlock) {
+      return `<div class="empty-state">没有找到匹配「${esc(qRaw)}」的标准标签或同义词。</div>`;
+    }
+    return `
+      ${playBlock ? `<div class="tax-group-banner"><h2>一、关于玩法的维度</h2><span>核心玩法机制、空间视角与推进结构彼此正交，可任意组合筛选</span></div>${playBlock}` : ""}
+      ${natureBlock ? `<div class="tax-group-banner"><h2>二、非玩法属性与版本形态维度</h2><span>客观世界观题材、交互设备与联机、作品谱系渊源及具体商店版本性质</span></div>${natureBlock}` : ""}
+    `;
+  };
+
+  const playPct = cov.total_works ? ((cov.gameplay_classified * 100) / cov.total_works).toFixed(1) : "0.0";
+  const mainPlayPct = cov.main_total ? ((cov.main_gameplay_classified * 100) / cov.main_total).toFixed(1) : "0.0";
+
+  container.innerHTML = `<div class="taxonomy-atlas">
+    <div class="tax-atlas-header">
+      <div class="tax-atlas-head-top">
+        <div>
+          <h1>六维正交游戏分类图谱</h1>
+          <p class="tax-atlas-lead">
+            全库共 <strong>${allNodes.length}</strong> 项标准受控标签，严格区分「核心玩法」与「非玩法属性」，彻底杜绝 Steam 社区众包噪声与中英同义重复；每一项标签均设有独立原则说明页、收录判准、边界反例及易混概念辨析。点击任意标签即可查看详细定义与收录作品。
+          </p>
+        </div>
+        <input id="tax-atlas-q" class="tax-atlas-search" type="search" value="${esc(initQ)}" placeholder="搜索标准标签、英文名或归并同义词（如 魂系、银河城、Sokoban）…" autocomplete="off">
+      </div>
+      <div class="tax-cov-bar">
+        <span class="tax-cov-item">全库建档：<strong>${fmtNum(cov.total_works)}</strong> 部（100% 均有属性归档）</span>
+        <span class="tax-cov-item">核心玩法已定类：<strong>${fmtNum(cov.gameplay_classified)}</strong> 部（占全库 ${playPct}% · 主目录 ${mainPlayPct}%）</span>
+        <span class="tax-cov-item">核心玩法暂未细分：<strong>${fmtNum(cov.form_only_unclassified_gameplay)}</strong> 部（含已标视角/题材/形态但无权威玩法来源的条目，拒绝猜测）</span>
+        <span class="tax-cov-item">工具软件与硬件条目：<strong>${fmtNum(cov.non_game_entries)}</strong> 项（不混入玩法分类）</span>
+      </div>
+    </div>
+    <div id="tax-atlas-body" class="taxonomy-atlas">${renderSections(initQ)}</div>
+  </div>`;
+
+  const qInp = $("#tax-atlas-q");
+  if (qInp) {
+    qInp.addEventListener("input", () => {
+      $("#tax-atlas-body").innerHTML = renderSections(qInp.value);
+    });
+  }
+}
+
+async function renderTagDetailView(rawTaxId, params, seq) {
+  const container = $("#tag-detail-container");
+  const resolvedId = resolveTaxonFilterKey(rawTaxId);
+  const node = TAXON_BY_ID.get(resolvedId);
+  if (!node) {
+    container.innerHTML = `<div class="empty-state">未找到对应分类标签（<code>${esc(rawTaxId)}</code>）。<a href="#taxonomy" style="margin-left:8px">返回分类图谱 →</a></div>`;
+    return;
+  }
+
+  lastListHash = location.hash || `#tag?id=${encodeURIComponent(node.id)}`;
+  document.title = `${node.nameZh} (${node.nameEn}) · 分类图谱 · 游戏数据库`;
+
+  const facetMeta = FACET_BY_ID.get(node.facet);
+  const parentNode = node.parentId ? TAXON_BY_ID.get(node.parentId) : null;
+  const childNodes = TAXON_CHILDREN.get(node.id) || [];
+  const rels = TAXON_RELS_BY_ID.get(node.id) || [];
+  const tab = params.get("tab") || "all"; // "all" | "owned" | "awarded"
+  const sort = params.get("sort") || "prestige";
+  const pageNum = params.get("page") || "1";
+
+  // Auto-load specialist VN chunks whenever this tag covers specialist VN works (so advertised count === listed count 100%!), or releases.json for `rel.*` tags!
+  const needsVnPool = !node.isRelOnly && (node.totalCnt > node.mainCnt || node.id === "visual_novel" || node.id.startsWith("vn."));
+  if (node.isRelOnly) {
+    if (!RELEASES) {
+      container.innerHTML = `<div class="empty-state">正在加载全库发行版本数据…</div>`;
+      await ensureReleasesLoaded();
+      if (seq !== ROUTE_SEQ) return;
+    }
+  } else if (needsVnPool && !VN_LOADED) {
+    container.innerHTML = `<div class="empty-state">正在加载完整专库作品数据…</div>`;
+    await ensureVnLoaded();
+    if (seq !== ROUTE_SEQ) return;
+  }
+
+  const facetDisp = node.isRelOnly ? "发行版本与商品形态" : (facetMeta?.name_zh || node.facet);
+  const breadcrumbHtml = `<nav class="tax-breadcrumb" aria-label="分类位置">
+    <a href="#taxonomy">分类图谱</a>
+    <span>›</span>
+    <a href="#taxonomy">${esc(facetDisp)}</a>
+    ${parentNode ? `<span>›</span><a href="#tag?id=${encodeURIComponent(parentNode.id)}">${esc(parentNode.nameZh)}</a>` : ""}
+    <span>›</span>
+    <strong style="color:var(--ink)">${esc(node.nameZh)}</strong>
+  </nav>`;
+
+  const aliasesHtml = node.aliases?.length
+    ? `<div class="tax-alias-line"><span>同义归并（统一指向本标签，消除重复）：</span>${node.aliases.map(a => `<span class="tax-alias-pill">${esc(a)}</span>`).join("")}</div>`
+    : "";
+
+  const parentChildHtml = (parentNode || childNodes.length) ? `<section class="panel-box">
+    <h2>${childNodes.length ? `下属细分流派（共 ${childNodes.length} 项，选本大类自动涵盖以下全部子类）` : "所属上级分类"}</h2>
+    ${parentNode ? `<div style="margin-bottom:${childNodes.length ? "10px" : "0"}">
+      <a class="tax-flat-card" href="#tag?id=${encodeURIComponent(parentNode.id)}" style="max-width:460px">
+        <div class="tax-flat-card-top">
+          <strong>↑ 上级大类：${esc(parentNode.nameZh)} (${esc(parentNode.nameEn)})</strong>
+          <span class="tax-flat-cnt">${fmtNum(parentNode.totalCnt)} 部</span>
+        </div>
+        <p>${esc(parentNode.summaryZh)}</p>
+      </a>
+    </div>` : ""}
+    ${childNodes.length ? `<div class="tax-flat-grid">
+      ${childNodes.map(c => `<a class="tax-flat-card" href="#tag?id=${encodeURIComponent(c.id)}">
+        <div class="tax-flat-card-top">
+          <strong>${esc(c.nameZh)}</strong>
+          <span class="tax-flat-cnt">${fmtNum(c.totalCnt)} 部</span>
+        </div>
+        <p>${esc(c.summaryZh)}</p>
+      </a>`).join("")}
+    </div>` : ""}
+  </section>` : "";
+
+  const relsHtml = rels.length ? `<section class="panel-box">
+    <h2>易混概念辨析与常见组合</h2>
+    <div class="tax-rel-grid">
+      ${rels.map(r => {
+        const tgt = TAXON_BY_ID.get(r.targetId);
+        if (!tgt) return "";
+        const isContrast = r.relKind === "contrasts_with";
+        const rkLbl = isContrast ? "边界辨析" : (r.relKind === "cross_facet_bridge" ? "跨维关联" : "常见组合");
+        return `<a class="tax-rel-card" href="#tag?id=${encodeURIComponent(tgt.id)}">
+          <div class="tax-rel-head">
+            <strong>${esc(tgt.nameZh)} <small style="color:#64748b;font-weight:500">${esc(tgt.nameEn)}</small></strong>
+            <span class="tax-rel-kind${isContrast ? "" : " is-pair"}">${esc(rkLbl)}</span>
+          </div>
+          <p>${esc(r.noteZh)}</p>
+        </a>`;
+      }).join("")}
+    </div>
+  </section>` : "";
+
+  // Build Browser Body (either Releases for `rel.*` OR Works for all work-level taxa!)
+  let browserHtml = "";
+  let totalMatched = 0;
+  let pgObj = null;
+
+  if (node.isRelOnly) {
+    const bitDef = RTAX_BIT_DEFS.find(d => d[1] === node.id);
+    const bitVal = bitDef ? bitDef[0] : 0;
+    const matchedRels = (RELEASES || []).filter(rel => {
+      if (!(rel.rtaxMask & bitVal)) return false;
+      if (tab === "owned") return rel.ownSt === "owned" || rel.ownSt === "borrowed_family";
+      return true;
+    });
+    if (sort === "newest") matchedRels.sort((a, b) => (b.year || 0) - (a.year || 0) || cmpZh(a.name, b.name));
+    else if (sort === "title") matchedRels.sort((a, b) => cmpZh(a.name, b.name));
+    totalMatched = matchedRels.length;
+    pgObj = paginateList(matchedRels, pageNum, 36);
+    browserHtml = `<section class="panel-box">
+      <div class="tax-browser-bar">
+        <div class="seg-tabs" role="tablist">
+          <a class="seg-tab${tab === "all" ? " active" : ""}" href="#tag?id=${encodeURIComponent(node.id)}">全部商品 (${fmtNum(node.totalCnt)})</a>
+          <a class="seg-tab${tab === "owned" ? " active" : ""}" href="#tag?id=${encodeURIComponent(node.id)}&tab=owned">个人已收藏 (${fmtNum(node.ownCnt)})</a>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="result-count">当前显示 <strong>${fmtNum(totalMatched)}</strong> 项发行版本</span>
+          <select id="tag-sort-sel" aria-label="排序方式">
+            <option value="prestige"${sort === "prestige" ? " selected" : ""}>默认排序</option>
+            <option value="newest"${sort === "newest" ? " selected" : ""}>发行年份：从新到旧</option>
+            <option value="title"${sort === "title" ? " selected" : ""}>按名称排序</option>
+          </select>
+        </div>
+      </div>
+      ${pgObj.slice.length ? `<div class="cards-grid">${pgObj.slice.map(r => renderReleaseCard(r)).join("")}</div>` : `<div class="empty-state">当前条件下暂无匹配的发行版本。</div>`}
+      <div id="tag-pagination" class="pagination"></div>
+    </section>`;
+  } else {
+    const srcPool = (needsVnPool && VN_LOADED) ? ALL_WORKS : MAINSTREAM_WORKS;
+    const allMatched = srcPool.filter(w => matchesWorkTaxon(w, node.id));
+    const ownedCntLocal = allMatched.filter(w => w.ownVers.length > 0).length;
+    const awardedCntLocal = allMatched.filter(w => w.noms > 0).length;
+    const filtered = tab === "owned"
+      ? allMatched.filter(w => w.ownVers.length > 0)
+      : tab === "awarded"
+        ? allMatched.filter(w => w.noms > 0)
+        : allMatched;
+    const sorted = sortWorks(filtered, sort, w => w.ownVers, w => pickBestSteamOfferFromList(w.stAll, activeRegion, sort), w => pickBestMsOfferFromList(w.msAll, activeRegion, sort));
+    totalMatched = sorted.length;
+    pgObj = paginateList(sorted, pageNum, 36);
+    const vnNote = (!VN_LOADED && node.totalCnt > node.mainCnt)
+      ? `<span style="font-size:0.78rem;color:#64748b">（主目录 ${fmtNum(node.mainCnt)} 部；全库含视觉小说专库共 ${fmtNum(node.totalCnt)} 部）</span>`
+      : "";
+    browserHtml = `<section class="panel-box">
+      <div class="tax-browser-bar">
+        <div class="seg-tabs" role="tablist">
+          <a class="seg-tab${tab === "all" ? " active" : ""}" href="#tag?id=${encodeURIComponent(node.id)}">全部收录 (${fmtNum(allMatched.length)})</a>
+          <a class="seg-tab${tab === "owned" ? " active" : ""}" href="#tag?id=${encodeURIComponent(node.id)}&tab=owned">个人已拥有 (${fmtNum(ownedCntLocal)})</a>
+          <a class="seg-tab${tab === "awarded" ? " active" : ""}" href="#tag?id=${encodeURIComponent(node.id)}&tab=awarded">获奖与提名 (${fmtNum(awardedCntLocal)})</a>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          ${vnNote}
+          <select id="tag-sort-sel" aria-label="排序方式">
+            <option value="prestige"${sort === "prestige" ? " selected" : ""}>奖项与评价优先</option>
+            <option value="rating"${sort === "rating" ? " selected" : ""}>评分与好评率优先</option>
+            <option value="newest"${sort === "newest" ? " selected" : ""}>发行年份：从新到旧</option>
+            <option value="oldest"${sort === "oldest" ? " selected" : ""}>发行年份：从旧到新</option>
+            <option value="title"${sort === "title" ? " selected" : ""}>按名称排序</option>
+          </select>
+        </div>
+      </div>
+      ${pgObj.slice.length ? `<div class="cards-grid">${pgObj.slice.map(w => renderGameCard(w, null, false, false, pickBestSteamOfferFromList(w.stAll, activeRegion, sort), pickBestMsOfferFromList(w.msAll, activeRegion, sort))).join("")}</div>` : `<div class="empty-state">当前条件下暂无收录作品。</div>`}
+      <div id="tag-pagination" class="pagination"></div>
+    </section>`;
+  }
+
+  const filterLink = node.isRelOnly
+    ? `<a class="btn-facets" href="#releases?tag=${encodeURIComponent(node.id)}">在版本与商品库中筛选 ↗</a>`
+    : `<a class="btn-facets" href="#works?tag=${encodeURIComponent(node.id)}">在作品库中组合筛选 ↗</a>`;
+
+  container.innerHTML = `
+    ${breadcrumbHtml}
+    <div class="tax-hero">
+      <div class="tax-hero-top">
+        <div>
+          <h1>${esc(node.nameZh)} <span class="tax-hero-en">${esc(node.nameEn)}</span></h1>
+          <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:8px">
+            <span class="badge badge-subtle">${esc(facetDisp)}</span>
+            <span class="badge badge-ver">全库收录 ${fmtNum(node.totalCnt)} ${node.isRelOnly ? "项" : "部"}</span>
+            ${node.ownCnt > 0 ? `<span class="badge badge-owned">个人已收藏 ${fmtNum(node.ownCnt)} ${node.isRelOnly ? "项" : "部"}</span>` : ""}
+          </div>
+        </div>
+        <div class="tax-hero-actions">
+          ${filterLink}
+          <a class="btn-ghost" href="#taxonomy">← 返回分类图谱</a>
+        </div>
+      </div>
+      ${aliasesHtml}
+      <div class="tax-spec-grid">
+        <div class="tax-spec-card">
+          <h2>原则定义</h2>
+          <p>${esc(node.summaryZh)}</p>
+        </div>
+        <div class="tax-spec-card">
+          <h2>收录判准与权威证据</h2>
+          <p>${esc(node.criteriaZh)}</p>
+        </div>
+        <div class="tax-spec-card is-boundary">
+          <h2>边界与排除说明</h2>
+          <p>${esc(node.notIncZh || "仅依据可追溯的权威结构化来源归类，不凭标题或众包标签猜测。")}</p>
+        </div>
+      </div>
+    </div>
+    <div class="detail-panels">
+      ${parentChildHtml}
+      ${relsHtml}
+      ${browserHtml}
+    </div>
+  `;
+
+  const sortSel = $("#tag-sort-sel");
+  if (sortSel) {
+    sortSel.addEventListener("change", () => {
+      const next = new URLSearchParams(params);
+      next.set("id", node.id);
+      if (sortSel.value && sortSel.value !== "prestige") next.set("sort", sortSel.value);
+      else next.delete("sort");
+      next.delete("page");
+      navigate("tag", next, false);
+    });
+  }
+  const pgEl = $("#tag-pagination");
+  if (pgEl && pgObj) {
+    renderPagination(pgEl, pgObj.page, pgObj.totalPages, nextP => {
+      const next = new URLSearchParams(params);
+      next.set("id", node.id);
+      next.set("page", String(nextP));
+      navigate("tag", next, false);
+    });
+  }
+}
+
 async function route(keepScroll = false) {
   const seq = ++ROUTE_SEQ;
   const curFullHash = location.hash || "#works";
@@ -9691,19 +10427,23 @@ async function route(keepScroll = false) {
   }
 
   let view = rawViewName;
-  if (!["works", "catalog", "releases", "awards", "collection", "work", "release"].includes(view)) {
+  if (!["works", "catalog", "releases", "taxonomy", "tag", "awards", "collection", "work", "release"].includes(view)) {
     view = "works";
   }
 
   const isBrowserView = view === "works" || view === "catalog" || view === "releases";
   const resolvedMode = isBrowserView ? parseFacetsFromParams(view, params).mode : null;
-  const activeNavKey = isBrowserView ? resolvedMode : (view === "release" ? "releases" : view === "work" ? "works" : view);
+  const activeNavKey = isBrowserView
+    ? resolvedMode
+    : (view === "release" ? "releases" : view === "work" ? "works" : view === "tag" ? "taxonomy" : view);
 
   $("#view-catalog").hidden = !isBrowserView;
   $("#view-awards").hidden = view !== "awards";
   $("#view-collection").hidden = view !== "collection";
   $("#view-work").hidden = view !== "work";
   $("#view-release").hidden = view !== "release";
+  if ($("#view-taxonomy")) $("#view-taxonomy").hidden = view !== "taxonomy";
+  if ($("#view-tag")) $("#view-tag").hidden = view !== "tag";
 
   $$(".main-nav a").forEach(a => {
     if (a.dataset.nav === activeNavKey) a.setAttribute("aria-current", "page");
@@ -9713,6 +10453,10 @@ async function route(keepScroll = false) {
   try {
     if (isBrowserView) {
       await renderUnifiedBrowser(view, params, seq);
+    } else if (view === "taxonomy") {
+      renderTaxonomyAtlasView(params);
+    } else if (view === "tag") {
+      await renderTagDetailView(params.get("id") || "", params, seq);
     } else if (view === "awards") {
       await ensureAwardsLoaded();
       if (seq !== ROUTE_SEQ) return;
@@ -9788,11 +10532,13 @@ async function boot() {
     const msP = loadJson("./data/multistore_prices.json", 12000).catch(() => ({ gog: {}, switch: {} }));
     const overlaysP = Promise.all([liveP, msP]);
 
-    const [catData, earlyOverlays] = await Promise.all([
+    const [catData, taxData, earlyOverlays] = await Promise.all([
       loadJson("./data/catalog.json"),
+      loadJson("./data/taxonomy.json").catch(() => null),
       Promise.race([overlaysP, new Promise(resolve => setTimeout(() => resolve(null), 2500))]),
     ]);
     CATALOG = catData;
+    initTaxonomyIndex(taxData);
     LIVE = earlyOverlays ? earlyOverlays[0] : null;
     applyMultistorePricesOverlay(earlyOverlays ? earlyOverlays[1] : null);
     RES_SERIES_LIST = Array.isArray(CATALOG.res_series) ? CATALOG.res_series : [];

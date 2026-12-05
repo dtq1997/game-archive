@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261204-2">
-  <script type="module" src="./assets/app.js?v=20261204-2"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261205-1">
+  <script type="module" src="./assets/app.js?v=20261205-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -21,6 +21,7 @@
         <nav class="main-nav" aria-label="主导航">
           <a href="#works" data-nav="works">作品</a>
           <a href="#releases" data-nav="releases">版本与商品</a>
+          <a href="#taxonomy" data-nav="taxonomy">分类图谱</a>
           <a href="#awards" data-nav="awards">历届奖项</a>
           <a href="#collection" data-nav="collection">个人收藏</a>
         </nav>
@@ -207,9 +208,9 @@
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">类型与年份</span>
+                <span class="facet-label">类型与属性</span>
                 <div class="facet-inline-selects">
-                  <select id="f-genre" aria-label="游戏类型"><option value="">全部游戏类型</option></select>
+                  <select id="f-genre" aria-label="游戏类型与属性"><option value="">全部类型与属性</option></select>
                   <select id="f-year" aria-label="发行年份"><option value="">全部发行年份</option></select>
                   <button type="button" id="f-include-vn" class="fpill">显示更多视觉小说</button>
                 </div>
@@ -586,9 +587,12 @@
           </div>
         </div>
 
-        <div class="select-grid select-grid-7">
+        <div class="select-grid select-grid-8">
           <label><span>所属平台</span>
             <select name="store" id="coll-store"><option value="">全部平台</option></select>
+          </label>
+          <label><span>类型与属性</span>
+            <select name="tag" id="coll-tag"><option value="">全部类型与属性</option></select>
           </label>
           <label><span>内容类型</span>
             <select name="kind" id="coll-kind">
@@ -649,6 +653,16 @@
     <!-- 5. 发行版本详情页 -->
     <section id="view-release" class="view-section" hidden>
       <div id="release-detail-container"></div>
+    </section>
+
+    <!-- 6. 六维分类图谱 -->
+    <section id="view-taxonomy" class="view-section" hidden>
+      <div id="taxonomy-container"></div>
+    </section>
+
+    <!-- 7. 标签原则与收录详情页 -->
+    <section id="view-tag" class="view-section" hidden>
+      <div id="tag-detail-container"></div>
     </section>
   </main>
 

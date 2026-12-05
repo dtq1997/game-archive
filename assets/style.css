@@ -631,6 +631,7 @@ a:hover { text-decoration: underline; }
   gap: 8px 10px;
 }
 @media (min-width: 1180px) {
+  .select-grid-8 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .select-grid-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .select-grid-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .select-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -1940,12 +1941,591 @@ a:hover { text-decoration: underline; }
   font-variant-numeric: tabular-nums;
 }
 
+/* ==================== MODULE I: 6-FACET TAXONOMY ATLAS, TAG PAGE & WORK ATTRIBUTES ==================== */
+
+.work-taxonomy-panel {
+  margin: 12px 0 10px;
+  padding: 11px 13px;
+  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wtax-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.wtax-label {
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--ink-muted);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.wtax-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  min-width: 0;
+}
+.wtax-play-branch {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 2px 9px;
+  max-width: 100%;
+}
+.wtax-play-branch.has-primary {
+  border-color: #bfdbfe;
+  background: #f8fbff;
+}
+.wtax-parent-link {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  text-decoration: none;
+}
+.wtax-parent-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.wtax-sep {
+  color: #94a3b8;
+  font-size: 0.72rem;
+  user-select: none;
+}
+.wtax-dot {
+  color: #cbd5e1;
+  font-size: 0.72rem;
+  user-select: none;
+}
+.tax-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  background: #fff;
+  border: 1px solid var(--border);
+  text-decoration: none;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+  max-width: 100%;
+}
+.tax-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.tax-chip.is-primary {
+  color: #1e3a8a;
+  background: #eff6ff;
+  border-color: #93c5fd;
+  font-weight: 650;
+}
+.tax-chip.is-inline-leaf {
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+}
+.tax-chip.is-inline-leaf.is-primary {
+  color: #1d4ed8;
+  font-weight: 650;
+}
+.tax-chip.is-inline-leaf:hover {
+  background: rgba(29, 78, 216, 0.08);
+}
+.tax-chip.is-form {
+  color: #4338ca;
+  background: #eef2ff;
+  border-color: #c7d2fe;
+}
+.tax-chip.is-lineage {
+  color: #7c2d12;
+  background: #fff7ed;
+  border-color: #fed7aa;
+  font-weight: 600;
+}
+.tax-chip.is-device {
+  color: #065f46;
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+}
+.tax-chip-muted {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  font-style: normal;
+}
+.rel-nature-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #334155;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.rel-nature-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.rel-nature-pill.is-remaster { color: #0f766e; background: #f0fdfa; border-color: #99f6e4; }
+.rel-nature-pill.is-nextgen { color: #1d4ed8; background: #eff6ff; border-color: #93c5fd; }
+.rel-nature-pill.is-complete { color: #7c2d12; background: #fff7ed; border-color: #fdba74; }
+.rel-nature-pill.is-bundle { color: #6d28d9; background: #f5f3ff; border-color: #ddd6fe; }
+
+/* Taxonomy Atlas (#taxonomy) */
+.taxonomy-atlas {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.tax-atlas-header {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tax-atlas-head-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.tax-atlas-header h1 {
+  margin: 0;
+  font-size: 1.42rem;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.tax-atlas-lead {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+  max-width: 78ch;
+  line-height: 1.6;
+}
+.tax-atlas-search {
+  width: 100%;
+  max-width: 360px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: 0.88rem;
+  background: #fff;
+  color: var(--ink);
+}
+.tax-atlas-search:focus {
+  outline: 2px solid rgba(29, 78, 216, 0.22);
+  border-color: var(--accent);
+}
+.tax-cov-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.tax-cov-item strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+.tax-group-banner {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 4px 0 -8px;
+  flex-wrap: wrap;
+}
+.tax-group-banner h2 {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.tax-group-banner span {
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+.tax-facet-sec {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-sm);
+}
+.tax-facet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.tax-facet-head h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  color: var(--ink);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tax-facet-head .tax-facet-en {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+.tax-facet-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+  max-width: 72ch;
+}
+.tax-l1-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+.tax-l1-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 13px 14px;
+  background: #fcfdff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.tax-l1-card:hover {
+  border-color: #93c5fd;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
+}
+.tax-l1-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tax-l1-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+}
+.tax-l1-title:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.tax-l1-en {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  margin-left: 5px;
+  font-weight: 500;
+}
+.tax-l1-cnt {
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tax-l1-summary {
+  margin: 0;
+  font-size: 0.79rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tax-children-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+}
+.tax-sub-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--border);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+.tax-sub-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.tax-sub-pill small {
+  color: var(--ink-muted);
+  font-size: 0.7rem;
+}
+.tax-flat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+  gap: 10px;
+}
+.tax-flat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.tax-flat-card:hover {
+  border-color: var(--accent);
+  background: #f8fbff;
+  text-decoration: none;
+}
+.tax-flat-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tax-flat-card strong {
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+.tax-flat-card .tax-flat-cnt {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tax-flat-card p {
+  margin: 0;
+  font-size: 0.77rem;
+  color: var(--ink-secondary);
+  line-height: 1.48;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Dedicated Tag Detail Page (#tag?id=...) */
+.tax-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  margin-bottom: 12px;
+}
+.tax-breadcrumb a {
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+.tax-breadcrumb a:hover { color: var(--accent); }
+.tax-hero {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.tax-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.tax-hero h1 {
+  margin: 0;
+  font-size: 1.52rem;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tax-hero-en {
+  font-size: 0.96rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+.tax-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tax-hero-actions a.btn-facets,
+.tax-hero-actions a.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 13px;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tax-alias-line {
+  font-size: 0.79rem;
+  color: var(--ink-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.tax-alias-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--surface-alt);
+  color: var(--ink-secondary);
+  font-size: 0.74rem;
+}
+.tax-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.tax-spec-card {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+.tax-spec-card h2 {
+  margin: 0 0 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  letter-spacing: 0.02em;
+}
+.tax-spec-card p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink);
+  line-height: 1.62;
+}
+.tax-spec-card.is-boundary {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+.tax-spec-card.is-boundary h2 {
+  color: #92400e;
+}
+.tax-rel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+.tax-rel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  text-decoration: none;
+  color: inherit;
+}
+.tax-rel-card:hover {
+  border-color: var(--accent);
+  background: #f8fbff;
+  text-decoration: none;
+}
+.tax-rel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tax-rel-kind {
+  font-size: 0.7rem;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #92400e;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.tax-rel-kind.is-pair {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.tax-rel-card p {
+  margin: 0;
+  font-size: 0.79rem;
+  color: var(--ink-secondary);
+  line-height: 1.52;
+}
+.tax-browser-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
 @media (max-width: 1020px) {
   .detail-hero.has-mp-side {
     grid-template-columns: 200px minmax(0, 1fr);
   }
   .detail-hero.has-mp-side .mp-side-card {
     grid-column: 1 / -1;
+  }
+  .tax-spec-grid {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -1958,6 +2538,8 @@ a:hover { text-decoration: underline; }
   .facet-row { grid-template-columns: 56px minmax(0, 1fr); }
   .detail-hero, .detail-hero.has-mp-side { grid-template-columns: 1fr; }
   .detail-cover-box { max-width: 200px; margin: 0 auto; }
-  .sector-grid, .ballot-grid, .rel-works-grid { grid-template-columns: 1fr; }
+  .sector-grid, .ballot-grid, .rel-works-grid, .tax-l1-grid, .tax-flat-grid, .tax-rel-grid { grid-template-columns: 1fr; }
   .cards-grid { grid-template-columns: repeat(auto-fill, minmax(162px, 1fr)); gap: 10px; }
+  .wtax-row { grid-template-columns: 1fr; gap: 4px; }
+  .tax-atlas-header, .tax-facet-sec, .tax-hero { padding: 14px; }
 }
