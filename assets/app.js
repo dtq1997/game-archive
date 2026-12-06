@@ -148,9 +148,11 @@ const EDITION_KIND_LABELS = {
 
 const REL_LABELS = {
   remake_of: ["原作", "重制版"],
+  remaster_of: ["原作", "高清复刻版"],
   prototype_of: ["早期原型", "正式版"],
   expanded_edition_of: ["原作", "扩充加强版"],
   edition_of: ["原作版本", "衍生版本"],
+  compilation_of: ["收录单作", "收录合集"],
   sequel_to: ["前作", "续作"],
   prequel_to: ["本篇", "前传"],
   spinoff_of: ["本篇", "外传"],
@@ -2663,7 +2665,7 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
         return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: dVal > 0 ? "sale" : "regular", finalVal: fVal, origVal: oVal > 0 ? oVal : null, discPct: dVal || 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
       }
       if (!hasMkt && anyPriced) {
-        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "locked", mktNote: mNote, status: "locked", onlyHere: false, anyLive: true, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: "unknown", mktNote: mNote, status: "unindexed", onlyHere: false, anyLive: true, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
       }
       return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: anyLive ? (hasMkt && !isRef ? "live" : "unknown") : "delisted", mktNote: mNote, status: anyLive ? "live" : "delisted", onlyHere: false, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
     };
@@ -2756,8 +2758,11 @@ function renderMultiStoreRegionMatrixHtml(store, extId, fallbackStCode = 1, nsui
         inf && inf.status === "live"
         && (inf.priceKind === "free" || inf.priceKind === "sale" || inf.priceKind === "regular" || inf.localStatus === "live")
       );
-      if (!hasLiveOffer && ((anyKnownMkt && !hasMkt) || inf?.status === "locked")) {
+      if (!hasLiveOffer && inf?.status === "locked") {
         return `<span class="reg-cell is-locked${isAct ? " is-active-reg" : ""}" title="${esc(`此版本编号未在${m.name} eShop 上架`)}">${esc(m.name)} 未上架</span>`;
+      }
+      if (!hasLiveOffer && anyKnownMkt && !hasMkt) {
+        return `<span class="reg-cell${isAct ? " is-active-reg" : ""}" title="${esc(`暂未收录${m.name}商店链接与标价`)}">${esc(m.name)} 暂未收录</span>`;
       }
       if (inf?.status === "delisted") {
         return `<span class="reg-cell is-locked${isAct ? " is-active-reg" : ""}">${esc(m.name)} 已下架</span>`;
@@ -3162,6 +3167,8 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
   const xresSet = f.xres instanceof Set ? f.xres : new Set();
   const genSet = f.genres instanceof Set ? f.genres : (f.genre ? new Set([f.genre]) : new Set());
   const xgenSet = f.xgenres instanceof Set ? f.xgenres : new Set();
+  const gserSet = f.gseriesSet instanceof Set ? f.gseriesSet : new Set();
+  const xgserSet = f.xgseries instanceof Set ? f.xgseries : new Set();
   const yrSet = skipYear ? new Set() : (f.years instanceof Set ? f.years : (f.year ? new Set([f.year]) : new Set()));
   const xyrSet = skipYear ? new Set() : (f.xyears instanceof Set ? f.xyears : new Set());
 
@@ -3203,10 +3210,14 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
     if (matchesResVal(w, xrv)) return false;
   }
 
-  // 4. Canonical Taxon / Genre & Year (strict intersection across selected tags + hierarchical parent closure via w.taxSet)
+  // 4. Canonical Taxon / Genre, Game Series & Year (strict intersection across selected tags + hierarchical parent closure via w.taxSet)
   if (genSet.size > 0 && ![...genSet].every(g => matchesWorkTaxon(w, g))) return false;
   for (const xg of xgenSet) {
     if (matchesWorkTaxon(w, xg)) return false;
+  }
+  if (gserSet.size > 0 && ![...gserSet].some(gs => workMatchesGameSeries(w.id, gs))) return false;
+  for (const xgs of xgserSet) {
+    if (workMatchesGameSeries(w.id, xgs)) return false;
   }
   if (yrSet.size > 0 && ![...yrSet].some(y => matchesYearFilter(w.year, y))) return false;
   for (const xy of xyrSet) {
@@ -3218,7 +3229,7 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
 function hasAnyNegWorkFilter(f) {
   return Boolean(
     f.xawards?.size || f.xseries?.size || f.xdoms?.size
-    || f.xquals?.size || f.xres?.size || f.xgenres?.size
+    || f.xquals?.size || f.xres?.size || f.xgenres?.size || f.xgseries?.size
   );
 }
 
@@ -3231,6 +3242,7 @@ function matchesNegWorkVeto(w, f) {
   for (const xq of (f.xquals || [])) if (matchesQualVal(w, xq)) return true;
   for (const xrv of (f.xres || [])) if (matchesResVal(w, xrv)) return true;
   for (const xg of (f.xgenres || [])) if (matchesWorkTaxon(w, xg)) return true;
+  for (const xgs of (f.xgseries || [])) if (workMatchesGameSeries(w.id, xgs)) return true;
   return false;
 }
 
@@ -3427,11 +3439,13 @@ function pickBestMsOfferFromList(msList, reg = activeRegion, sortMode = "prestig
       ? 0
       : inf?.status === "retail_only"
         ? 1
-        : inf?.status === "locked"
+        : inf?.status === "unindexed"
           ? 2
-          : inf?.status === "upcoming"
+          : inf?.status === "locked"
             ? 3
-            : 4;
+            : inf?.status === "upcoming"
+              ? 4
+              : 5;
     const storePrio = mOff[0] === "nintendo_eshop" ? 0 : mOff[0] === "gog" ? 1 : 2;
     let edPrio = 2;
     if (mOff[0] === "nintendo_eshop") {
@@ -3931,6 +3945,8 @@ function parseFacetsFromParams(viewName, params) {
     xawards: splitCsvSet(params.get("xaward")),
     seriesSet: splitCsvSet(params.get("series")),
     xseries: splitCsvSet(params.get("xseries")),
+    gseriesSet: splitCsvSet(params.get("gseries")),
+    xgseries: splitCsvSet(params.get("xgseries")),
     doms: splitCsvSet(params.get("dom")),
     xdoms: splitCsvSet(params.get("xdom")),
     quals: splitCsvSet(params.get("qual")),
@@ -4024,7 +4040,7 @@ function parseFacetsFromParams(viewName, params) {
 
   // Ensure disjoint positive vs negative within each facet (negative wins if both supplied)
   for (const [pos, neg] of [
-    [f.rkinds, f.xrkinds], [f.awards, f.xawards], [f.seriesSet, f.xseries], [f.doms, f.xdoms],
+    [f.rkinds, f.xrkinds], [f.awards, f.xawards], [f.seriesSet, f.xseries], [f.gseriesSet, f.xgseries], [f.doms, f.xdoms],
     [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.stores, f.xstores],
     [f.prods, f.xprods], [f.avails, f.xavails], [f.deals, f.xdeals], [f.owns, f.xowns], [f.mps, f.xmps], [f.systems, f.xsystems],
   ]) {
@@ -4068,6 +4084,7 @@ function facetsToParams(f, mode) {
   };
   emitPair("award", "xaward", f.awards, f.xawards);
   emitPair("series", "xseries", f.seriesSet, f.xseries);
+  emitPair("gseries", "xgseries", f.gseriesSet, f.xgseries);
   emitPair("dom", "xdom", f.doms, f.xdoms);
   emitPair("qual", "xqual", f.quals, f.xquals);
   emitPair("res", "xres", f.resSet, f.xres);
@@ -5335,6 +5352,7 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
       ${w.subtitle ? `<div class="card-sub" title="${esc(w.subtitle)}">${esc(w.subtitle)}</div>` : ""}
       ${renderCardAwardBox(w)}
       <div class="card-tags">
+        ${renderCardLineagePillHtml(w.id)}
         ${verSummary.text ? `<span class="badge badge-ver" title="${esc(verSummary.fullTitle)}">已拥有: ${esc(verSummary.text)}</span>` : ""}
         ${stLink}
         ${mpBadge}
@@ -5374,7 +5392,7 @@ function renderGameTable(items, getVers = w => w.ownVers, getSteamOff = () => nu
         <a href="#work?id=${encodeURIComponent(w.id)}" class="table-work-cell">
           ${thumb ? `<img class="table-thumb" src="${esc(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
           <span class="table-title-stack">
-            <strong>${esc(w.title)}</strong>
+            <strong>${esc(w.title)} ${renderCardLineagePillHtml(w.id)}</strong>
             ${w.subtitle || w.dev ? `<small>${esc([w.subtitle, w.dev].filter(Boolean).join(" · "))}</small>` : ""}
           </span>
         </a>
@@ -5463,6 +5481,7 @@ function renderReleaseCard(rel) {
         : (subLine ? `<div class="card-sub" title="${esc(subLine)}">${esc(subLine)}</div>` : "")}
       ${showDirectWorkAwards ? renderCardAwardBox(p) : ""}
       <div class="card-tags">
+        ${rel.kind === "game" && p ? renderCardLineagePillHtml(p.id) : ""}
         ${rel.ownSt === "owned" ? `<span class="badge badge-ver">✓ 已入库</span>` : ""}
         ${stBadge}
         ${relMpBadge}
@@ -6020,6 +6039,7 @@ function syncFacetControlsUI(f, mode) {
   }
   pushSetChips(f.awards, f.xawards, v => FACET_CHIP_LABELS.award[v] || v);
   pushSetChips(f.seriesSet, f.xseries, v => `奖项系列：${SERIES_SHORT_MAP.get(v)?.short || v}`);
+  pushSetChips(f.gseriesSet, f.xgseries, v => `游戏系列：${GAME_SERIES_BY_ID.get(v)?.disp || v}`);
   pushSetChips(f.doms, f.xdoms, v => FACET_CHIP_LABELS.dom[v] || v);
   pushSetChips(f.quals, f.xquals, v => FACET_CHIP_LABELS.qual[v] || v);
   pushSetChips(f.resSet, f.xres, v => FACET_CHIP_LABELS.res[v] || `专题与引荐：${RES_SERIES_BY_ID.get(v)?.short || v}`);
@@ -6098,6 +6118,11 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   syncFacetControlsUI(f, mode);
 
   const tokens = normSearch(f.q).split(/\s+/).filter(Boolean);
+  if ((f.gseriesSet.size || f.xgseries.size) && !GAME_SERIES_DATA) {
+    await ensureSeriesLoaded();
+    if (seq !== ROUTE_SEQ) return;
+    syncFacetControlsUI(f, mode);
+  }
 
   if (mode === "releases") {
     if (!RELEASES) {
@@ -6150,9 +6175,9 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const xRelNatureTags = [...f.xgenres].filter(t => t.startsWith("rel."));
   const workOnlyGenres = new Set([...f.genres].filter(t => !t.startsWith("rel.")));
   const workOnlyXGenres = new Set([...f.xgenres].filter(t => !t.startsWith("rel.")));
-  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size);
+  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.gseriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size);
   const posWorkOnly = hasPosWorkFilter
-    ? { ...f, genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set() }
+    ? { ...f, genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xgseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set() }
     : null;
   const negWorkOnly = { ...f, xgenres: workOnlyXGenres };
   const hasNegWork = hasAnyNegWorkFilter(negWorkOnly);
@@ -6379,7 +6404,14 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
     }
     if (tokens.length) {
       const hay = workSearchText(w);
-      if (!tokens.every(t => hay.includes(t))) return false;
+      if (!tokens.every(t => hay.includes(t))) {
+        const wSers = WORK_SERIES_MAP.get(w.id);
+        const serHit = Boolean(
+          wSers?.length
+          && tokens.every(t => wSers.some(s => s.zh && !/^series:(?:igdb|wd|fran|vn)-/.test(s.id) && s.zh.toLowerCase().includes(t)))
+        );
+        if (!serHit) return false;
+      }
     }
     return true;
   });
@@ -6396,12 +6428,19 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
 
   const sortedWorks = sortWorks(filteredWorks, f.sort, getVers, getSteamOff, getMsOff);
   const pg = paginateList(sortedWorks, params.get("page"), currentLayout === "grid" ? 36 : 50);
+  const matchedSeriesHits = f.q.trim() ? findMatchingGameSeries(f.q.trim(), 4) : [];
+  const seriesBannerHtml = matchedSeriesHits.length
+    ? `<div class="series-match-banner">
+        <strong>匹配游戏系列：</strong>
+        ${matchedSeriesHits.map(s => `<a class="series-match-chip" href="#series?id=${encodeURIComponent(s.id)}">《${esc(s.disp)}》系列（${s.allWorkSet.size} 部）→</a>`).join("")}
+      </div>`
+    : "";
   $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 部作品`;
-  $("#cat-results").innerHTML = pg.slice.length
+  $("#cat-results").innerHTML = seriesBannerHtml + (pg.slice.length
     ? (currentLayout === "grid"
       ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.has(w.id) ? matchedVersMap.get(w.id) : null, showAcqOnCards, showOwnedPrice, getSteamOff(w), getMsOff(w), f.sort === "acq_asc" ? "asc" : "desc")).join("")}</div>`
       : renderGameTable(pg.slice, getVers, getSteamOff, getMsOff))
-    : `<div class="empty-state">没有找到符合条件的作品。</div>`;
+    : `<div class="empty-state">没有找到符合条件的作品。</div>`);
 
   renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
     const next = facetsToParams(f, "works");
@@ -8165,22 +8204,74 @@ function collectConsolidatedWorkVersions(detail) {
   const absorbedEdIds = new Set();
   const normEdKey = s => normSearch(s).replace(/[^\p{L}\p{N}]+/gu, "");
 
+  const normSysName = p => (p === "PC (Microsoft Windows)" ? "Windows" : p);
+  const offerTargetPlats = o => {
+    const direct = (o.systems ?? []).map(normSysName).filter(Boolean);
+    if (direct.length) return [...new Set(direct)];
+    if (o.store === "nintendo_eshop") return ["Nintendo Switch", "Nintendo Switch 2"];
+    if (["steam", "gog", "epic", "ea_app", "itch", "dlsite"].includes(o.store)) return ["Windows", "macOS", "Linux"];
+    if (o.store === "playstation_store") return ["PlayStation 5", "PlayStation 4", "PlayStation 3", "PlayStation Vita"];
+    if (o.store === "xbox_store") return ["Xbox Series X|S", "Xbox One", "Xbox 360"];
+    return [];
+  };
+
+  const pickEditionPlatformDate = (ed, oPlats, oYear) => {
+    const rels = Array.isArray(ed?.[6]) ? ed[6] : [];
+    let bestPlat = "";
+    let bestPlatYr = "";
+    for (const rr of rels) {
+      if (!Array.isArray(rr) || !rr[0] || !rr[1]) continue;
+      const pn = normSysName(rr[0]);
+      if (oPlats.length && !oPlats.includes(pn)) continue;
+      const rd = String(rr[1]).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "");
+      if (!/^\d{4}/.test(rd)) continue;
+      if (!bestPlat || rd < bestPlat) bestPlat = rd;
+      if (oYear && Number(rd.slice(0, 4)) === Number(oYear) && (!bestPlatYr || rd < bestPlatYr)) {
+        bestPlatYr = rd;
+      }
+    }
+    if (bestPlatYr) return bestPlatYr;
+    const rawEdDate = ed?.[3] ? String(ed[3]).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "") : "";
+    if (oYear && Number(oYear) > 0) {
+      if (rawEdDate && /^\d{4}/.test(rawEdDate) && Number(rawEdDate.slice(0, 4)) === Number(oYear)) {
+        const edHasOtherPlatDate = rels.length > 0 && rels.some(rr => rr?.[0] && rr?.[1] && !oPlats.includes(normSysName(rr[0])) && String(rr[1]).startsWith(rawEdDate.slice(0, 10)));
+        if (!edHasOtherPlatDate) return rawEdDate;
+      }
+      return "";
+    }
+    if (bestPlat) return bestPlat;
+    return rawEdDate;
+  };
+
   for (const o of offers) {
+    const oPlats = offerTargetPlats(o);
     const directEd = o.ed_id ? edById.get(o.ed_id) : null;
     if (directEd) {
-      absorbedEdIds.add(directEd[0]);
-      if (!o.date && directEd[3]) o.date = String(directEd[3]).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "");
+      const directHasDistinctDiff = Boolean(o.diff && directEd[7] && o.diff !== directEd[7]);
+      if (!directHasDistinctDiff) absorbedEdIds.add(directEd[0]);
+      if (!o.date) {
+        const pickedDt = pickEditionPlatformDate(directEd, oPlats, o.year);
+        if (pickedDt) o.date = pickedDt;
+      }
       if (!o.cov && directEd[5]) o.cov = directEd[5];
+      if (!o.diff && directEd[7]) o.diff = directEd[7];
     }
     const oKey = normEdKey(o.name);
     if (oKey.length >= 4) {
       for (const ed of rawEditions) {
-        const [eid, ename, ekind, edate, , edCov] = ed;
+        const [eid, ename, ekind, edate, edPlats, edCov, , edDiff] = ed;
         if (!eid || eid.endsWith(":original") || eid.endsWith(":ports")) continue;
-        if (normEdKey(ename) === oKey && (!o.year || !edate || Math.abs(Number(o.year) - Number(String(edate).slice(0, 4))) <= 1)) {
+        if (o.diff && edDiff && o.diff !== edDiff) continue;
+        const edPlatsNorm = (edPlats ?? []).map(normSysName).filter(Boolean);
+        const platCompat = !edPlatsNorm.length || !oPlats.length || edPlatsNorm.some(p => oPlats.includes(p));
+        const pickedSecDate = pickEditionPlatformDate(ed, oPlats, o.year);
+        const effEdDate = pickedSecDate || (edate ? String(edate).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "") : "");
+        const dateCompat = !o.year || !effEdDate || Math.abs(Number(o.year) - Number(effEdDate.slice(0, 4))) <= 1;
+        if (platCompat && normEdKey(ename) === oKey && dateCompat) {
           absorbedEdIds.add(eid);
-          if (!o.date && edate) o.date = String(edate).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "");
+          if (!o.date && pickedSecDate && (!o.year || Number(pickedSecDate.slice(0, 4)) === Number(o.year))) o.date = pickedSecDate;
           if (!o.cov && edCov) o.cov = edCov;
+          if (!o.diff && edDiff) o.diff = edDiff;
           if ((!o.edition || o.edition === "Steam 版" || o.edition === "Switch 数字版") && ekind === "remaster") {
             o.edition = `${o.store === "steam" ? "Steam " : o.store === "nintendo_eshop" ? "Switch " : ""}高清复刻版`;
           }
@@ -8189,7 +8280,6 @@ function collectConsolidatedWorkVersions(detail) {
     }
   }
 
-  const normSysName = p => (p === "PC (Microsoft Windows)" ? "Windows" : p);
   const coveredOfferSystems = new Set();
   const baseOfferYears = [];
   for (const o of offers) {
@@ -8201,9 +8291,38 @@ function collectConsolidatedWorkVersions(detail) {
   const origDateClean = detail?.date ? String(detail.date).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "") : "";
   const origYearNum = origDateClean ? Number(origDateClean.slice(0, 4)) : (wMem?.year || null);
 
+  const platMinDate = new Map();
+  for (const ed of rawEditions) {
+    for (const rr of (ed?.[6] ?? [])) {
+      if (!Array.isArray(rr) || !rr[0] || !rr[1]) continue;
+      const pn = normSysName(rr[0]);
+      const rd = String(rr[1]).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "");
+      if (/^\d{4}-\d{2}-\d{2}/.test(rd)) {
+        const prev = platMinDate.get(pn);
+        if (!prev || rd < prev) platMinDate.set(pn, rd);
+      }
+    }
+  }
+
   for (const o of offers) {
-    if (!o.date && origDateClean && origDateClean.length >= 7 && o.year && origYearNum && Number(o.year) === origYearNum && o.role === "base_game") {
-      o.date = origDateClean;
+    if (o.date || o.role !== "base_game") continue;
+    const oPlats = offerTargetPlats(o);
+    let matchedPlatDate = "";
+    if (o.year) {
+      for (const p of oPlats) {
+        const pd = platMinDate.get(p);
+        if (pd && Number(pd.slice(0, 4)) === Number(o.year)) {
+          if (!matchedPlatDate || pd < matchedPlatDate) matchedPlatDate = pd;
+        }
+      }
+    }
+    if (matchedPlatDate) {
+      o.date = matchedPlatDate;
+    } else if (origDateClean && origDateClean.length >= 7 && o.year && origYearNum && Number(o.year) === origYearNum) {
+      const platHasOtherYear = oPlats.some(p => platMinDate.has(p) && Number(platMinDate.get(p).slice(0, 4)) !== origYearNum);
+      if (!platHasOtherYear) {
+        o.date = origDateClean;
+      }
     }
   }
 
@@ -8218,21 +8337,24 @@ function collectConsolidatedWorkVersions(detail) {
 
   const keptEditions = [];
   for (const ed of rawEditions) {
-    const [eid, ename, ekind, edate, edPlats, edCov, edRels] = ed;
+    const [eid, ename, ekind, edate, edPlats, edCov, edRels, edDiff] = ed;
     if (!eid || absorbedEdIds.has(eid)) continue;
     const rawPlats = (edPlats?.length ? edPlats : (detail?.plats ?? [])).map(normSysName);
     const uniqPlats = [...new Set(rawPlats)];
     const edYr = edate ? Number(String(edate).slice(0, 4)) : null;
+    const pushEd = platsArr => {
+      keptEditions.push(edDiff ? [eid, ename, ekind, edate, platsArr, edCov, edRels, edDiff] : [eid, ename, ekind, edate, platsArr, edCov, edRels]);
+    };
     if (eid.endsWith(":ports")) {
       const uncoveredPorts = uniqPlats.filter(p => !coveredOfferSystems.has(p));
-      if (!uncoveredPorts.length) continue;
-      keptEditions.push([eid, ename, ekind, edate, uncoveredPorts, edCov, edRels]);
+      if (!uncoveredPorts.length && !edDiff) continue;
+      pushEd(uncoveredPorts.length ? uncoveredPorts : uniqPlats);
       continue;
     }
     if (eid.endsWith(":original") && canonOrigEd && eid !== canonOrigId && GENERIC_EDITION_NAMES.has(ename)) {
       const extraMergedPlats = uniqPlats.filter(p => !coveredOfferSystems.has(p) && !canonOrigPlats.has(p));
-      if (!extraMergedPlats.length) continue;
-      keptEditions.push([eid, ename, ekind, edate, extraMergedPlats, edCov, edRels]);
+      if (!extraMergedPlats.length && !edDiff) continue;
+      pushEd(extraMergedPlats.length ? extraMergedPlats : uniqPlats);
       continue;
     }
     if (eid.endsWith(":original") && offers.length > 0) {
@@ -8241,15 +8363,17 @@ function collectConsolidatedWorkVersions(detail) {
       if (!uncoveredOrig.length && sameLaunchEra) {
         const pcPlats = uniqPlats.filter(p => pcOrigSet.has(p));
         if (hasDistinctPcChannel && pcPlats.length) {
-          keptEditions.push([eid, ename, ekind, edate, pcPlats, edCov, edRels]);
+          pushEd(pcPlats);
+        } else if (edDiff) {
+          pushEd(pcPlats.length ? pcPlats : uniqPlats);
         }
         continue;
       }
       const effOrigPlats = (uncoveredOrig.length && sameLaunchEra) ? uncoveredOrig : uniqPlats;
-      keptEditions.push([eid, ename, ekind, edate, effOrigPlats, edCov, edRels]);
+      pushEd(effOrigPlats);
       continue;
     }
-    keptEditions.push([eid, ename, ekind, edate, uniqPlats, edCov, edRels]);
+    pushEd(uniqPlats);
   }
 
   const sortDateKey = (dateStr, yrNum) => {
@@ -8358,6 +8482,7 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
         </td>
         <td>
           <div style="font-weight:550">${esc(pres.posLabel)}</div>
+          ${ed[7] && !isCur ? `<div class="ver-diff-note">${esc(ed[7])}</div>` : ""}
         </td>
         <td>
           <div>${esc(pres.channelLine)}</div>
@@ -8471,6 +8596,7 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
       <td>
         <div style="font-weight:550">${esc(edText)}</div>
         ${(rtaxPills || prodBadge || langPills || mpRowTag) ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px">${rtaxPills}${prodBadge}${langPills}${mpRowTag}</div>` : ""}
+        ${o.diff && !isCur ? `<div class="ver-diff-note">${esc(o.diff)}</div>` : ""}
       </td>
       <td>
         <div>${esc(storeName)}</div>
@@ -8656,9 +8782,10 @@ function renderRelatedWorksSection(relWorks, headingTitle = "相关作品", comp
   const officialSeries = (relWorks ?? []).filter(rw => !(rw.rel === "requires" && (rw.inv ?? 0) === 1) && rw.rel !== "inspired_by");
 
   const bucketDefs = [
-    ["原作、重制与大幅扩充版", rw => ["remake_of", "prototype_of", "expanded_edition_of", "edition_of"].includes(rw.rel)],
+    ["原作、重制、复刻与大幅扩充版", rw => ["remake_of", "remaster_of", "prototype_of", "expanded_edition_of", "edition_of"].includes(rw.rel)],
     ["前作与续作", rw => ["sequel_to", "prequel_to", "series_prev", "orig_sequel"].includes(rw.rel)],
-    ["外传与资料片", rw => !["remake_of", "prototype_of", "expanded_edition_of", "edition_of", "sequel_to", "prequel_to", "series_prev", "orig_sequel"].includes(rw.rel)],
+    ["合集收录关系", rw => rw.rel === "compilation_of"],
+    ["外传与资料片", rw => !["remake_of", "remaster_of", "prototype_of", "expanded_edition_of", "edition_of", "compilation_of", "sequel_to", "prequel_to", "series_prev", "orig_sequel"].includes(rw.rel)],
   ];
   const activeBuckets = bucketDefs
     .map(([bTitle, pred]) => [bTitle, officialSeries.filter(pred)])
@@ -8955,6 +9082,11 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     </section>`;
   }
 
+  // 0. Curated Work Description Panel (shown on #work only — NEVER duplicated on #release!)
+  const descHtml = detail.desc
+    ? `<section class="panel-box work-desc-panel"><h2>作品介绍</h2><p class="work-desc-text">${esc(detail.desc)}</p></section>`
+    : "";
+
   // 3a. Related Works & Honors Panel (Default-expanded upper panel per PROJECT.md §11)
   const relWorksHtml = renderRelatedWorksSection(detail.rel_works, "相关作品", detail.offers);
 
@@ -9067,6 +9199,8 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const mpSideHtml = renderWorkMpSideCard(detail);
   const isPureSinglePlayer = Boolean(!mpSideHtml && detail.mp && ((detail.mp.m || 0) & MP_BITS.SINGLE));
   const workTaxPanelHtml = renderWorkTaxonomyPanelHtml(detail, summary);
+  const workLineageCtx = buildWorkLineageContextHtml(detail, summary, workId);
+  const seriesStripHtml = renderSeriesStripNavHtml(detail, workId);
   document.title = `${detail.t} · 游戏数据库`;
   container.innerHTML = `
     ${renderDetailBackBarHtml(lastListHash)}
@@ -9082,6 +9216,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
           <div><dt>开发团队</dt><dd>${esc(cleanDevs.join("、") || "未注明")}</dd></div>
           <div><dt>发行方</dt><dd>${esc(cleanPubs.join("、") || "未注明")}</dd></div>
           ${isPureSinglePlayer ? `<div><dt>游玩人数</dt><dd>单人</dd></div>` : ""}
+          ${workLineageCtx.kvRowsHtml}
           ${detail.school ? `<div style="grid-column: 1 / -1"><dt>学校或机构</dt><dd>${esc(detail.school)}</dd></div>` : ""}
           ${detail.origin ? `<div style="grid-column: 1 / -1"><dt>创作背景与曾用名</dt><dd>${esc(detail.origin)}</dd></div>` : ""}
           <div style="grid-column: 1 / -1"><dt>已知发行平台</dt><dd>${esc((detail.plats ?? []).join(" · ") || "暂无平台记录")}</dd></div>
@@ -9091,6 +9226,8 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       ${mpSideHtml}
     </div>
     <div class="detail-panels">
+      ${descHtml}
+      ${seriesStripHtml}
       ${relWorksHtml}
       ${offersHtml}
       ${addonsHtml}
@@ -9307,7 +9444,7 @@ function renderWorkAllRegionsSectionHtml(detail, summary) {
       <div class="edition-switcher">
         <div class="edition-switcher-head">
           <strong>Nintendo Switch 多区服与版本价格对比（共 ${effSwEds.length} 个独立编号）</strong>
-          <span>不同编号版本的支持语言、存档与 DLC 互不互通，点击切换各版本独立地区售价</span>
+          <span>不同编号版本的商店页面、发行方与支持语言相互独立，点击切换各版本独立地区售价</span>
         </div>
         <div class="edition-tab-list" role="tablist">${tabsHtml}</div>
       </div>
@@ -9405,7 +9542,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         baseQs = appid ? `appid=${encodeURIComponent(appid)}` : `bundleid=${encodeURIComponent(bundleid)}`;
       }
       const qs = forceRefresh ? `${baseQs}&nocache=1` : baseQs;
-      const resp = await fetch(`${EDGE_API}/v1/all-regions?${qs}`, { signal: AbortSignal.timeout(12000) });
+      const resp = await fetch(`${EDGE_API}/v1/all-regions?${qs}`, { signal: AbortSignal.timeout(20000) });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       data = await resp.json();
       if (data && typeof data === "object") data._cachedAt = Date.now();
@@ -9781,6 +9918,9 @@ function renderMultiStoreFourRegionCardsInnerHtml(store, extId, baseStCode) {
       stateLine = "即将发售";
     } else if (inf.status === "locked") {
       stateLine = `${m.name}未上架`;
+    } else if (inf.status === "unindexed") {
+      priceLine = "暂未收录";
+      stateLine = `暂未收录${m.name}商店编号与标价`;
     } else if (inf.priceKind === "free") {
       priceLine = "免费";
     } else if (inf.priceKind === "noprice") {
@@ -9865,12 +10005,13 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       return renderReleaseDetail(matchOffer.rid, seq);
     }
     const edTuple = consEdItem?.edition || rawEdTuple || (matchOffer
-      ? [releaseId, matchOffer.edition || matchOffer.name || detail.t, "original", matchOffer.date || (matchOffer.year ? String(matchOffer.year) : detail.date), matchOffer.systems || detail.plats || [], matchOffer.cov]
+      ? [releaseId, matchOffer.edition || matchOffer.name || detail.t, "original", matchOffer.date || (matchOffer.year ? String(matchOffer.year) : detail.date), matchOffer.systems || detail.plats || [], matchOffer.cov, null, matchOffer.diff || null]
       : null);
     if (!edTuple) {
       container.innerHTML = `<div class="detail-back-bar"><a href="#work?id=${encodeURIComponent(parentWid)}">← 返回作品页</a></div><div class="empty-state">没有找到这个发行版本。</div>`;
       return;
     }
+    const edDiffNote = edTuple[7] || rawEdTuple?.[7] || matchOffer?.diff || "";
     const pres = resolveEditionPresentation(edTuple, detail, { workYear, baseOfferYears });
 
     const edNameById = new Map();
@@ -9983,6 +10124,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           : `<span class="badge badge-steam-link">游戏本体</span>`;
 
     const cleanDevs = dedupCaseInsensitiveList(detail.devs);
+    const edLineageCtx = buildWorkLineageContextHtml(detail, wSum, parentWid);
     const edFallbackList = lastListHash.startsWith("#release") ? "#releases" : lastListHash;
     const edTargetBack = ROUTE_STACK.length >= 2 ? ROUTE_STACK[ROUTE_STACK.length - 2] : edFallbackList;
     document.title = `${pres.displayTitle}（${pres.posLabel}） · 游戏数据库`;
@@ -9998,6 +10140,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
         <div class="detail-main-info">
           <div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             ${edKindBadgeHtml}
+            ${detail.kind === "game" ? edLineageCtx.topBadgesHtml : ""}
             <span class="badge badge-ver">${esc(pres.posLabel)}</span>
             ${pres.uniqPlats.map(p => `<span class="badge badge-subtle">${esc(p)}</span>`).join("")}
           </div>
@@ -10015,7 +10158,9 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
             <div><dt>支持平台</dt><dd>${esc(pres.uniqPlats.join(" · ") || "平台不详")}</dd></div>
             <div><dt>开发团队</dt><dd>${esc(cleanDevs.join("、") || "未注明")}</dd></div>
             <div><dt>发行方</dt><dd>${esc(pres.pubs.join("、") || "未注明")}</dd></div>
+            ${edLineageCtx.kvRowsHtml}
             ${timelineRowHtml}
+            ${edDiffNote ? `<div style="grid-column: 1 / -1"><dt>与他版差异</dt><dd class="ver-diff-highlight">${esc(edDiffNote)}</dd></div>` : ""}
             ${refLinksHtml ? `<div style="grid-column: 1 / -1"><dt>官方网站与资料</dt><dd>${refLinksHtml}</dd></div>` : ""}
           </dl>
         </div>
@@ -10191,8 +10336,14 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
         ? `尚未拥有此版本 · 已拥有本作：${siblingOwnedSummary || "其他版本"}`
         : "尚未收藏";
 
-  const primaryMatchOff = primaryDetail?.offers?.find(o => o.rid === rel.id) || null;
+  const consolidatedPrimary = primaryDetail
+    ? collectConsolidatedWorkVersions({ ...primaryDetail, id: primaryWork?.id || primaryDetail.id })
+    : null;
+  const primaryMatchOff = consolidatedPrimary?.items?.find(it => it.type === "offer" && it.rid === rel.id)?.offer
+    || primaryDetail?.offers?.find(o => o.rid === rel.id)
+    || null;
   const primaryEdTuple = primaryMatchOff?.ed_id ? (primaryDetail?.editions ?? []).find(e => e[0] === primaryMatchOff.ed_id) : null;
+  const relDiffNote = primaryMatchOff?.diff || primaryEdTuple?.[7] || "";
   const swSiblingCount = (primaryDetail?.offers ?? []).filter(o => o.store === "nintendo_eshop" && o.role !== "included_work" && o.kind !== "bundle").length;
   const strictSwNsuids = rel.store === "nintendo_eshop" && swSiblingCount > 1;
 
@@ -10310,16 +10461,33 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       ? (String(rel.extId).startsWith("b:") ? `Bundle ${String(rel.extId).slice(2)}` : `AppID ${rel.extId}`)
       : (rel.store === "nintendo_eshop" && /^0[14]00[0-9a-f]{12}$/i.test(String(rel.extId)) ? `编号 ${String(rel.extId).toUpperCase()}` : rel.extId))
     : "";
+  const effRelYear = primaryMatchOff?.year || rel.year || null;
+  const rawPrimaryEdDate = primaryEdTuple?.[3] ? String(primaryEdTuple[3]).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "") : "";
+  const safePrimaryEdDate = rawPrimaryEdDate && (!effRelYear || (/^\d{4}/.test(rawPrimaryEdDate) && Number(rawPrimaryEdDate.slice(0, 4)) === Number(effRelYear)))
+    ? rawPrimaryEdDate
+    : "";
   const relDateShow = primaryMatchOff?.date
-    || (primaryEdTuple?.[3] ? String(primaryEdTuple[3]).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "") : "")
-    || (rel.year ? String(rel.year) : "年份不详");
+    || safePrimaryEdDate
+    || (effRelYear ? String(effRelYear) : "年份不详");
+  const relDevShow = dedupCaseInsensitiveList(primaryDetail?.devs).slice(0, 3).join("、");
   const relPubShow = primaryMatchOff?.pub || dedupCaseInsensitiveList(primaryDetail?.pubs).slice(0, 2).join("、") || "";
   const relLangShow = primaryMatchOff ? formatOfferLangSummary(primaryMatchOff) : "";
   const relMpLine = formatOfferMpLine(primaryMatchOff, rel.mpPacked);
+  const swHexTidCount = rel.store === "nintendo_eshop"
+    ? new Set(
+        (primaryDetail?.offers ?? [])
+          .filter(o => o.store === "nintendo_eshop" && o.role !== "included_work" && o.kind !== "bundle")
+          .map(o => String(o.ext || "").toLowerCase())
+          .filter(x => /^0[14]00[0-9a-f]{12}$/.test(x))
+      ).size
+    : 0;
   const relEdIdentity = [
     primaryMatchOff?.edition || "",
-    strictSwNsuids ? "区服独立编号版本（存档与 DLC 按编号区分）" : "",
+    swHexTidCount > 1 ? "多编号发行版本（各编号商店页与支持语言独立）" : "",
   ].filter(Boolean).join(" · ");
+  const relLineageCtx = primaryDetail
+    ? buildWorkLineageContextHtml(primaryDetail, primaryWork, primaryWork?.id || "", rel.kind)
+    : { topBadgesHtml: "", kvRowsHtml: "" };
 
   let swRegStoreLinksHtml = "";
   let swRegScopeLine = "";
@@ -10358,9 +10526,9 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       else missingRegs.push("港服");
       if (swHasJp) presentRegs.push("日本（日服）");
       else missingRegs.push("日服");
-      if (swHasUs) presentRegs.push("美国（美欧服）");
+      if (swHasUs) presentRegs.push("美国（美服）");
       else missingRegs.push("美服");
-      swRegScopeLine = presentRegs.join(" · ") + (missingRegs.length ? `（${missingRegs.join("、")}未上架此编号）` : "（港日美同版）");
+      swRegScopeLine = presentRegs.join(" · ") + (missingRegs.length ? `（${missingRegs.join("、")}商店链接暂未收录）` : "（港日美三服同编号）");
     }
   }
 
@@ -10377,6 +10545,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       <div class="detail-main-info">
         <div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           <span class="badge ${kindCls}">${esc(kindLbl)}</span>
+          ${relLineageCtx.topBadgesHtml}
           ${renderReleaseNaturePillsHtml(primaryMatchOff?.rtax || rel.rtaxMask || 0, false)}
           ${isComp && !((primaryMatchOff?.rtax || rel.rtaxMask || 0) & 16) ? `<span class="badge badge-lineage">多作品合集</span>` : ""}
           <span class="badge badge-subtle">${esc(storeName)}</span>
@@ -10396,12 +10565,15 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           <div><dt>发售商店</dt><dd>${esc(storeName)}${extIdLabel ? ` · ${esc(extIdLabel)}` : ""}</dd></div>
           <div><dt>发行日期</dt><dd>${esc(relDateShow)}</dd></div>
           <div><dt>支持系统</dt><dd>${esc(rel.systems.join(" · ") || "系统不详")}</dd></div>
+          ${relDevShow ? `<div><dt>开发团队</dt><dd>${esc(relDevShow)}</dd></div>` : ""}
           ${relPubShow ? `<div><dt>本版本发行方</dt><dd>${esc(relPubShow)}</dd></div>` : ""}
           ${relLangShow ? `<div><dt>语言支持</dt><dd>${esc(relLangShow)}</dd></div>` : ""}
-          ${swRegScopeLine ? `<div style="grid-column: 1 / -1"><dt>上架区服</dt><dd>${esc(swRegScopeLine)}</dd></div>` : ""}
+          ${relLineageCtx.kvRowsHtml}
+          ${swRegScopeLine ? `<div style="grid-column: 1 / -1"><dt>已收录区服</dt><dd>${esc(swRegScopeLine)}</dd></div>` : ""}
           ${relMpLine ? `<div style="grid-column: 1 / -1"><dt>游玩人数与联机</dt><dd>${esc(relMpLine)}</dd></div>` : ""}
           ${rel.store === "gog" ? `<div style="grid-column: 1 / -1"><dt>地区限制</dt><dd>${esc(MULTISTORE_PRICES?.gog?.[String(rel.extId)]?.[0] === 4 ? "中国大陆不可购买（GOG 锁区）· 其余地区见下方各地区价格" : "以下方各地区价格为准")}</dd></div>` : ""}
           <div style="grid-column: 1 / -1"><dt>版本与发售类型</dt><dd>${esc([pkgDesc, relEdIdentity].filter(Boolean).join(" · "))}</dd></div>
+          ${relDiffNote ? `<div style="grid-column: 1 / -1"><dt>与他版差异</dt><dd class="ver-diff-highlight">${esc(relDiffNote)}</dd></div>` : ""}
           <div style="grid-column: 1 / -1"><dt>收藏状态</dt><dd class="owned-kv-highlight">${esc(ownDetailLine)}</dd></div>
         </dl>
       </div>
@@ -11155,6 +11327,502 @@ async function renderTagDetailView(rawTaxId, params, seq) {
   }
 }
 
+/* ==================== GAME SERIES (#series) & BIDIRECTIONAL LINEAGE HELPERS ==================== */
+
+let GAME_SERIES_DATA = null;
+let GAME_SERIES_LIST = [];
+const GAME_SERIES_BY_ID = new Map();
+const WORK_SERIES_MAP = new Map();
+const WORK_ORIGIN_MAP = new Map();
+let GAME_SERIES_PROMISE = null;
+
+function initGameSeriesIndex(raw) {
+  if (!raw || typeof raw !== "object") return;
+  GAME_SERIES_DATA = raw;
+  GAME_SERIES_LIST = [];
+  GAME_SERIES_BY_ID.clear();
+  WORK_SERIES_MAP.clear();
+  WORK_ORIGIN_MAP.clear();
+
+  for (const s of (raw.series || [])) {
+    const disp = s.zh || s.orig || s.id;
+    const obj = {
+      id: s.id,
+      zh: s.zh || "",
+      orig: s.orig || "",
+      en: s.en || "",
+      ja: s.ja || "",
+      disp,
+      kind: s.kind || "game_series",
+      parent: s.parent || null,
+      children: Array.isArray(s.children) ? s.children : [],
+      sum: s.sum || "",
+      yr0: s.yr0 ?? null,
+      yr1: s.yr1 ?? null,
+      wins: s.wins ?? 0,
+      noms: s.noms ?? 0,
+      own: s.own ?? 0,
+      covs: Array.isArray(s.covs) ? s.covs : [],
+      works: Array.isArray(s.works) ? s.works : [],
+      directWorkSet: new Set((s.works || []).map(w => w[0])),
+      allWorkSet: new Set((s.works || []).map(w => w[0])),
+      _search: normSearch([disp, s.orig, s.en, s.ja].filter(Boolean).join(" ")),
+    };
+    GAME_SERIES_LIST.push(obj);
+    GAME_SERIES_BY_ID.set(obj.id, obj);
+  }
+
+  // Propagate child sub-series works into parent series `allWorkSet` for hierarchical filtering & counts
+  const collectDescendantWorks = (sid, seen = new Set()) => {
+    if (seen.has(sid)) return new Set();
+    seen.add(sid);
+    const s = GAME_SERIES_BY_ID.get(sid);
+    if (!s) return new Set();
+    const out = new Set(s.directWorkSet);
+    for (const cid of s.children) {
+      for (const wid of collectDescendantWorks(cid, seen)) out.add(wid);
+    }
+    return out;
+  };
+  for (const s of GAME_SERIES_LIST) {
+    if (s.children.length) {
+      s.allWorkSet = collectDescendantWorks(s.id);
+    }
+    for (const [wid] of s.works) {
+      if (!WORK_SERIES_MAP.has(wid)) WORK_SERIES_MAP.set(wid, []);
+      WORK_SERIES_MAP.get(wid).push(s);
+    }
+  }
+
+  for (const [wid, arr] of Object.entries(raw.origins || {})) {
+    if (Array.isArray(arr) && arr.length >= 3) {
+      WORK_ORIGIN_MAP.set(wid, {
+        rel: arr[0],
+        targetId: arr[1],
+        targetTitle: arr[2],
+        targetYear: arr[3] ?? null,
+      });
+    }
+  }
+}
+
+async function ensureSeriesLoaded(preloadedP = null) {
+  if (GAME_SERIES_DATA) return GAME_SERIES_DATA;
+  if (!GAME_SERIES_PROMISE) {
+    GAME_SERIES_PROMISE = (preloadedP || loadJson("./data/series.json", 12000))
+      .then(data => {
+        initGameSeriesIndex(data);
+        return GAME_SERIES_DATA;
+      })
+      .catch(() => null);
+  }
+  return GAME_SERIES_PROMISE;
+}
+
+function workMatchesGameSeries(workId, seriesId) {
+  const s = GAME_SERIES_BY_ID.get(seriesId);
+  if (!s) return false;
+  return s.allWorkSet.has(workId);
+}
+
+function findMatchingGameSeries(q, limit = 4) {
+  const nq = normSearch(q);
+  if (!nq || nq.length < 2 || !GAME_SERIES_LIST.length) return [];
+  const toks = nq.split(/\s+/).filter(Boolean);
+  const hits = [];
+  for (const s of GAME_SERIES_LIST) {
+    if (s.allWorkSet.size < 2) continue;
+    if (!toks.every(t => s._search.includes(t))) continue;
+    const exact = s._search === nq || normSearch(s.disp) === nq || normSearch(s.orig) === nq;
+    const starts = normSearch(s.disp).startsWith(nq) || normSearch(s.orig).startsWith(nq);
+    hits.push({ s, score: (exact ? 0 : starts ? 1 : 2), weight: s.wins * 5 + s.noms + s.own * 4 + s.allWorkSet.size });
+  }
+  hits.sort((a, b) => (a.score - b.score) || (b.weight - a.weight));
+  return hits.slice(0, limit).map(h => h.s);
+}
+
+function renderCardLineagePillHtml(workId) {
+  if (!workId) return "";
+  const org = WORK_ORIGIN_MAP.get(workId);
+  if (!org) return "";
+  const yrSuffix = org.targetYear ? ` · 原作 ${org.targetYear}` : "";
+  if (org.rel === "remake_of") {
+    return `<span class="badge badge-remake-card" title="重制自 ${esc(org.targetTitle)}${org.targetYear ? ` (${org.targetYear})` : ""}">完全重制版${esc(yrSuffix)}</span>`;
+  }
+  if (org.rel === "remaster_of") {
+    return `<span class="badge badge-remake-card" title="复刻自 ${esc(org.targetTitle)}${org.targetYear ? ` (${org.targetYear})` : ""}">高清复刻版${esc(yrSuffix)}</span>`;
+  }
+  if (org.rel === "expanded_edition_of") {
+    return `<span class="badge badge-expanded-card" title="扩充自 ${esc(org.targetTitle)}${org.targetYear ? ` (${org.targetYear})` : ""}">扩充加强版${esc(yrSuffix)}</span>`;
+  }
+  if (org.rel === "expansion_of" || org.rel === "fandisc_of") {
+    const lbl = org.rel === "fandisc_of" ? "粉丝盘" : "独立资料片";
+    return `<span class="badge badge-expanded-card" title="基于 ${esc(org.targetTitle)}">${esc(lbl)}</span>`;
+  }
+  return "";
+}
+
+function buildWorkLineageContextHtml(detail, summary, workId, releaseKind = "game") {
+  const topBadges = [];
+  const kvRows = [];
+  const rels = Array.isArray(detail?.rel_works) ? detail.rel_works : [];
+  const rawTax = Array.isArray(detail?.tax) ? detail.tax : [];
+  const taxIds = new Set(rawTax.map(it => TAXON_BY_NUM.get(it[0])?.id).filter(Boolean));
+  if (summary?.taxSet) for (const tid of summary.taxSet) taxIds.add(tid);
+
+  const findRels = (relType, invVal) => rels.filter(r => r.rel === relType && (r.inv ?? 0) === invVal);
+  const remakeOrigins = findRels("remake_of", 0);
+  const remasterOrigins = findRels("remaster_of", 0);
+  const expandedOrigins = findRels("expanded_edition_of", 0);
+  const expOrigins = findRels("expansion_of", 0);
+  const fanOrigins = findRels("fandisc_of", 0);
+  const spinoffOrigins = findRels("spinoff_of", 0);
+  const derivedRemakes = [...findRels("remake_of", 1), ...findRels("remaster_of", 1)];
+  const derivedExpanded = findRels("expanded_edition_of", 1);
+  const prevWorks = findRels("sequel_to", 0);
+  const nextWorks = findRels("sequel_to", 1);
+
+  const fmtWorkLink = rw => `<a href="#work?id=${encodeURIComponent(rw.id)}">《${esc(rw.t)}》</a>${rw.yr ? `（${rw.yr} 年）` : ""}`;
+
+  // 1. Nature badge & origin/derived callout
+  const isDlcRel = releaseKind && releaseKind !== "game" && releaseKind !== "bundle" && releaseKind !== "edition_bundle";
+  let natureSummaryHtml = "";
+  if (isDlcRel && summary) {
+    const dlcRoleLbl = releaseKind === "soundtrack" ? "游戏原声带" : "追加内容 (DLC)";
+    natureSummaryHtml = `${dlcRoleLbl} · 所属本体：<a href="#work?id=${encodeURIComponent(summary.id)}">《${esc(summary.title)}》</a>${summary.year ? `（${summary.year} 年）` : ""}`;
+  } else if (remakeOrigins.length || taxIds.has("form.remake_work")) {
+    topBadges.push(`<span class="badge badge-remake-card">完全重制版</span>`);
+    natureSummaryHtml = remakeOrigins.length
+      ? `<strong>完全重制版</strong> · 重制自 ${remakeOrigins.slice(0, 2).map(fmtWorkLink).join("、")}`
+      : `<strong>完全重制版</strong>（基于既有原作重新制作）`;
+  } else if (remasterOrigins.length) {
+    topBadges.push(`<span class="badge badge-remake-card">高清复刻版</span>`);
+    natureSummaryHtml = `<strong>高清复刻版</strong> · 复刻自 ${remasterOrigins.slice(0, 2).map(fmtWorkLink).join("、")}`;
+  } else if (expandedOrigins.length || taxIds.has("form.expanded_work")) {
+    topBadges.push(`<span class="badge badge-expanded-card">扩充加强版</span>`);
+    natureSummaryHtml = expandedOrigins.length
+      ? `<strong>扩充加强版</strong> · 扩充自 ${expandedOrigins.slice(0, 2).map(fmtWorkLink).join("、")}`
+      : `<strong>扩充加强版</strong>（在原作基础上新增重要剧情或系统内容）`;
+  } else if (expOrigins.length || fanOrigins.length || taxIds.has("form.standalone_expansion")) {
+    const lbl = fanOrigins.length ? "粉丝盘" : "独立资料片";
+    topBadges.push(`<span class="badge badge-expanded-card">${lbl}</span>`);
+    const baseList = expOrigins.length ? expOrigins : fanOrigins;
+    natureSummaryHtml = baseList.length
+      ? `<strong>${lbl}</strong> · 衍生自 ${baseList.slice(0, 2).map(fmtWorkLink).join("、")}`
+      : `<strong>${lbl}</strong>`;
+  } else if (spinoffOrigins.length) {
+    topBadges.push(`<span class="badge badge-lineage">衍生外传</span>`);
+    natureSummaryHtml = `<strong>衍生外传</strong> · 衍生自 ${spinoffOrigins.slice(0, 2).map(fmtWorkLink).join("、")}`;
+  } else if (derivedRemakes.length || derivedExpanded.length) {
+    const parts = [];
+    if (derivedRemakes.length) {
+      parts.push(`后续推出重制/复刻版：${derivedRemakes.slice(0, 3).map(fmtWorkLink).join("、")}`);
+    }
+    if (derivedExpanded.length) {
+      parts.push(`后续推出扩充加强版：${derivedExpanded.slice(0, 2).map(fmtWorkLink).join("、")}`);
+    }
+    natureSummaryHtml = `<strong>原作</strong> · ${parts.join("；")}`;
+  }
+
+  // 2. Game Series links (from detail.series first so zero flicker before series.json loads, falling back to WORK_SERIES_MAP)
+  const serEntries = [];
+  const seenSer = new Set();
+  for (const row of (detail?.series || [])) {
+    if (!row?.[0] || seenSer.has(row[0])) continue;
+    seenSer.add(row[0]);
+    const fullS = GAME_SERIES_BY_ID.get(row[0]);
+    serEntries.push({
+      id: row[0],
+      disp: fullS?.disp || row[1] || row[0],
+      parentId: row[3] || fullS?.parent || null,
+      parentDisp: row[4] || (fullS?.parent ? GAME_SERIES_BY_ID.get(fullS.parent)?.disp : null) || null,
+      count: fullS?.allWorkSet?.size || null,
+    });
+  }
+  if (!serEntries.length && workId && WORK_SERIES_MAP.has(workId)) {
+    for (const s of WORK_SERIES_MAP.get(workId)) {
+      if (seenSer.has(s.id)) continue;
+      seenSer.add(s.id);
+      serEntries.push({
+        id: s.id,
+        disp: s.disp,
+        parentId: s.parent,
+        parentDisp: s.parent ? GAME_SERIES_BY_ID.get(s.parent)?.disp || null : null,
+        count: s.allWorkSet.size,
+      });
+    }
+  }
+  if (serEntries.length) {
+    const s0 = serEntries[0];
+    if (GAME_SERIES_BY_ID.has(s0.id)) {
+      topBadges.push(`<a class="badge badge-series" href="#series?id=${encodeURIComponent(s0.id)}">《${esc(s0.disp)}》系列 →</a>`);
+    } else {
+      topBadges.push(`<span class="badge badge-series">《${esc(s0.disp)}》系列</span>`);
+    }
+  }
+
+  if (natureSummaryHtml) {
+    kvRows.push(`<div style="grid-column: 1 / -1"><dt>作品定位与原作</dt><dd class="lineage-kv-highlight">${natureSummaryHtml}</dd></div>`);
+  }
+
+  const serParts = [];
+  if (serEntries.length) {
+    const serLinks = serEntries.slice(0, 2).map(s => {
+      const cntTxt = s.count ? `（${s.count} 部）` : "";
+      const parTxt = s.parentId && s.parentDisp
+        ? (GAME_SERIES_BY_ID.has(s.parentId)
+          ? ` <span style="color:#64748b">（隶属 <a href="#series?id=${encodeURIComponent(s.parentId)}">《${esc(s.parentDisp)}》</a>）</span>`
+          : ` <span style="color:#64748b">（隶属《${esc(s.parentDisp)}》）</span>`)
+        : "";
+      return GAME_SERIES_BY_ID.has(s.id)
+        ? `<a href="#series?id=${encodeURIComponent(s.id)}">《${esc(s.disp)}》系列${cntTxt}</a>${parTxt}`
+        : `<span>《${esc(s.disp)}》系列${cntTxt}</span>${parTxt}`;
+    }).join(" · ");
+    serParts.push(`<span>${serLinks}</span>`);
+  }
+  if (prevWorks.length) {
+    serParts.push(`<span>前作：${prevWorks.slice(0, 2).map(fmtWorkLink).join("、")}</span>`);
+  }
+  if (nextWorks.length) {
+    serParts.push(`<span>续作：${nextWorks.slice(0, 2).map(fmtWorkLink).join("、")}</span>`);
+  }
+  if (serParts.length) {
+    kvRows.push(`<div style="grid-column: 1 / -1"><dt>所属系列与前后作</dt><dd class="series-kv-row">${serParts.join('<span style="color:#cbd5e1">|</span>')}</dd></div>`);
+  }
+
+  return { topBadgesHtml: topBadges.join(""), kvRowsHtml: kvRows.join("") };
+}
+
+function renderSeriesStripNavHtml(detail, workId) {
+  const sids = (detail?.series || []).map(r => r[0]).filter(Boolean);
+  const sObj = sids.map(id => GAME_SERIES_BY_ID.get(id)).find(s => s && s.works.length >= 2)
+    || (WORK_SERIES_MAP.get(workId) || []).find(s => s.works.length >= 2);
+  if (!sObj) return "";
+
+  const ordered = sObj.works
+    .map(([wid, ek]) => ({ wid, ek, w: WORK_BY_ID.get(wid) }))
+    .filter(x => x.w);
+  if (ordered.length < 2) return "";
+
+  // Prefer mainline sequence when current work is mainline; otherwise show chronological neighborhood
+  const curEntry = ordered.find(x => x.wid === workId);
+  const mainOnly = ordered.filter(x => x.ek === 0);
+  const seqPool = (curEntry?.ek === 0 && mainOnly.length >= 2) ? mainOnly : ordered;
+  const curIdx = seqPool.findIndex(x => x.wid === workId);
+  if (curIdx < 0) return "";
+  const start = Math.max(0, curIdx - 2);
+  const end = Math.min(seqPool.length, start + 5);
+  const win = seqPool.slice(Math.max(0, end - 5), end);
+
+  const pillsHtml = win.map((item, idx) => {
+    const isCur = item.wid === workId;
+    const arrow = idx > 0 ? `<span class="series-strip-arrow">→</span>` : "";
+    const ekLbl = item.ek === 1 ? "重制/复刻" : item.ek === 2 ? "扩充加强版" : item.ek === 3 ? "外传" : "";
+    const subTxt = [item.w.year ? `${item.w.year} 年` : "", ekLbl, item.w.ownVers?.length ? "✓ 已拥有" : ""].filter(Boolean).join(" · ");
+    return `${arrow}<a class="series-strip-pill${isCur ? " is-current" : ""}" href="#work?id=${encodeURIComponent(item.wid)}"${isCur ? ' aria-current="page"' : ""}>
+      <strong>${esc(item.w.title)}</strong>
+      <small>${esc(subTxt || "系列作品")}</small>
+    </a>`;
+  }).join("");
+
+  return `<div class="series-strip-nav">
+    <div class="series-strip-head">
+      <div class="series-strip-title">
+        <span class="badge badge-series">游戏系列时间线</span>
+        <strong>《${esc(sObj.disp)}》系列</strong>
+        <span style="color:#64748b;font-size:0.8rem">共收录 ${sObj.allWorkSet.size} 部${sObj.own ? ` · 已拥有 ${sObj.own} 部` : ""}</span>
+      </div>
+      <a class="release-detail-link" href="#series?id=${encodeURIComponent(sObj.id)}">查看完整系列页 →</a>
+    </div>
+    <div class="series-strip-items">${pillsHtml}</div>
+  </div>`;
+}
+
+async function renderSeriesView(params, seq = ROUTE_SEQ) {
+  const container = $("#series-container");
+  if (!container) return;
+  if (!GAME_SERIES_DATA) {
+    container.innerHTML = `<div class="empty-state">正在加载游戏系列目录…</div>`;
+    await ensureSeriesLoaded();
+    if (seq !== ROUTE_SEQ) return;
+  }
+  const sid = params.get("id") || "";
+  if (sid) {
+    await renderSeriesDetailView(sid, params, seq);
+  } else {
+    renderSeriesDirectoryView(params);
+  }
+}
+
+function renderSeriesDirectoryView(params) {
+  const container = $("#series-container");
+  const q = params.get("q") || "";
+  const scope = params.get("scope") || "game"; // game | owned | all
+  const sort = params.get("sort") || "prestige";
+  const pageNum = Number(params.get("page") || 1);
+  const toks = normSearch(q).split(/\s+/).filter(Boolean);
+
+  let list = GAME_SERIES_LIST.filter(s => {
+    if (scope === "game" && s.kind === "ip_umbrella") return false;
+    if (scope === "owned" && s.own <= 0) return false;
+    if (toks.length && !toks.every(t => s._search.includes(t))) return false;
+    return s.allWorkSet.size >= 1;
+  });
+
+  list = [...list].sort((a, b) => {
+    if (sort === "owned") return (b.own - a.own) || (b.allWorkSet.size - a.allWorkSet.size) || cmpZh(a.disp, b.disp);
+    if (sort === "count") return (b.allWorkSet.size - a.allWorkSet.size) || (b.wins - a.wins) || cmpZh(a.disp, b.disp);
+    if (sort === "oldest") return ((a.yr0 || 9999) - (b.yr0 || 9999)) || (b.allWorkSet.size - a.allWorkSet.size);
+    if (sort === "title") return cmpZh(a.disp, b.disp);
+    const pa = (a.kind === "ip_umbrella" ? -1000 : 0) + a.wins * 5 + a.noms + a.own * 4 + a.allWorkSet.size;
+    const pb = (b.kind === "ip_umbrella" ? -1000 : 0) + b.wins * 5 + b.noms + b.own * 4 + b.allWorkSet.size;
+    return (pb - pa) || cmpZh(a.disp, b.disp);
+  });
+
+  const pg = paginateList(list, pageNum, 36);
+  const cardsHtml = pg.slice.map(s => {
+    const thumbs = [0, 1, 2, 3].map(i => {
+      const cov = s.covs[i];
+      const u = cov ? coverUrl(cov, "card") : "";
+      if (u) {
+        return `<div class="gseries-card-thumb"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></div>`;
+      }
+      return `<div class="gseries-card-thumb">${i === 0 ? esc(monogramText(s.disp)) : ""}</div>`;
+    }).join("");
+    const spanTxt = s.yr0 ? (s.yr1 && s.yr1 !== s.yr0 ? `${s.yr0}–${s.yr1}` : `${s.yr0} 年`) : "";
+    const parObj = s.parent ? GAME_SERIES_BY_ID.get(s.parent) : null;
+    const subParts = [s.orig && s.orig !== s.disp ? s.orig : "", s.ja && s.ja !== s.disp ? s.ja : "", parObj ? `隶属《${parObj.disp}》` : ""].filter(Boolean);
+    return `<a class="gseries-card" href="#series?id=${encodeURIComponent(s.id)}">
+      <div class="gseries-card-covers">${thumbs}</div>
+      <div>
+        <div class="gseries-card-title">${esc(s.disp)}${s.kind === "ip_umbrella" ? ` <span class="badge badge-subtle" style="font-size:0.68rem">跨媒体 IP</span>` : ""}</div>
+        ${subParts.length ? `<div class="gseries-card-sub">${esc(subParts.join(" · "))}</div>` : ""}
+      </div>
+      <div class="gseries-card-meta">
+        <span class="badge badge-series">共 ${s.allWorkSet.size} 部</span>
+        ${s.own > 0 ? `<span class="badge badge-owned">已拥有 ${s.own} 部</span>` : ""}
+        ${s.wins > 0 ? `<span class="badge badge-gold">获奖 ×${s.wins}</span>` : s.noms > 0 ? `<span class="badge badge-nom">奖项记录 ×${s.noms}</span>` : ""}
+        ${spanTxt ? `<span>${esc(spanTxt)}</span>` : ""}
+      </div>
+    </a>`;
+  }).join("");
+
+  document.title = "游戏系列 · 游戏数据库";
+  container.innerHTML = `
+    <div class="gseries-dir-header">
+      <h1>游戏系列目录</h1>
+      <p style="margin:0;color:#475569;font-size:0.88rem">按系列梳理正传时间线、完全重制版、扩充加强版与衍生外传，共整理 <strong>${fmtNum(GAME_SERIES_LIST.length)}</strong> 个系列（当前匹配 <strong>${fmtNum(pg.total)}</strong> 个）。</p>
+      <div class="gseries-dir-controls">
+        <input id="gseries-q" type="search" value="${esc(q)}" placeholder="搜索系列名称（如：塞尔达、勇者斗恶龙、女神异闻录、Zelda…）" autocomplete="off">
+        <select id="gseries-scope" aria-label="系列范围">
+          <option value="game"${scope === "game" ? " selected" : ""}>游戏系列</option>
+          <option value="owned"${scope === "owned" ? " selected" : ""}>仅看我有藏品的系列</option>
+          <option value="all"${scope === "all" ? " selected" : ""}>全部（含跨媒体 IP）</option>
+        </select>
+        <select id="gseries-sort" aria-label="排序方式">
+          <option value="prestige"${sort === "prestige" ? " selected" : ""}>综合代表性优先</option>
+          <option value="owned"${sort === "owned" ? " selected" : ""}>按已拥有作品数</option>
+          <option value="count"${sort === "count" ? " selected" : ""}>按收录作品数</option>
+          <option value="oldest"${sort === "oldest" ? " selected" : ""}>按诞生年代</option>
+          <option value="title"${sort === "title" ? " selected" : ""}>按名称排序</option>
+        </select>
+      </div>
+    </div>
+    ${pg.slice.length ? `<div class="gseries-grid">${cardsHtml}</div>` : `<div class="empty-state">没有找到匹配的游戏系列。</div>`}
+    <div id="gseries-pagination" class="pagination"></div>
+  `;
+
+  const pushDir = (nextPage = 1) => {
+    const np = new URLSearchParams();
+    if (activeRegion !== "cn") np.set("reg", activeRegion);
+    const qv = $("#gseries-q")?.value.trim() || "";
+    const scv = $("#gseries-scope")?.value || "game";
+    const sv = $("#gseries-sort")?.value || "prestige";
+    if (qv) np.set("q", qv);
+    if (scv !== "game") np.set("scope", scv);
+    if (sv !== "prestige") np.set("sort", sv);
+    if (nextPage > 1) np.set("page", String(nextPage));
+    navigate("series", np, true);
+  };
+  let qTimer = null;
+  $("#gseries-q")?.addEventListener("input", () => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => pushDir(1), 200);
+  });
+  $("#gseries-scope")?.addEventListener("change", () => pushDir(1));
+  $("#gseries-sort")?.addEventListener("change", () => pushDir(1));
+  renderPagination($("#gseries-pagination"), pg.page, pg.totalPages, nextP => pushDir(nextP));
+}
+
+async function renderSeriesDetailView(seriesId, params, seq = ROUTE_SEQ) {
+  const container = $("#series-container");
+  const s = GAME_SERIES_BY_ID.get(seriesId);
+  if (!s) {
+    container.innerHTML = `<div class="detail-back-bar"><a href="#series">← 返回游戏系列目录</a></div><div class="empty-state">没有找到该游戏系列。</div>`;
+    return;
+  }
+
+  // Ensure VN works are loaded if any member isn't in mainstream WORK_BY_ID
+  if (!VN_LOADED && [...s.allWorkSet].some(wid => !WORK_BY_ID.has(wid))) {
+    await ensureVnLoaded();
+    if (seq !== ROUTE_SEQ) return;
+  }
+
+  const directMap = new Map(s.works.map(([wid, ek, ord]) => [wid, { ek, ord }]));
+  const allMemberRows = [];
+  for (const wid of s.allWorkSet) {
+    const w = WORK_BY_ID.get(wid);
+    if (!w) continue;
+    const dm = directMap.get(wid);
+    const ek = dm ? dm.ek : 3; // child sub-series entries default to spinoff/subseries bucket on parent
+    allMemberRows.push({ w, ek, ord: dm?.ord || "" });
+  }
+  allMemberRows.sort((a, b) => ((a.w.year || 9999) - (b.w.year || 9999)) || cmpZh(a.w.title, b.w.title));
+
+  const mainWorks = allMemberRows.filter(x => x.ek === 0).map(x => x.w);
+  const remakeExpWorks = allMemberRows.filter(x => x.ek === 1 || x.ek === 2).map(x => x.w);
+  const otherWorks = allMemberRows.filter(x => x.ek >= 3).map(x => x.w);
+
+  const parObj = s.parent ? GAME_SERIES_BY_ID.get(s.parent) : null;
+  const childObjs = s.children.map(cid => GAME_SERIES_BY_ID.get(cid)).filter(Boolean);
+  const spanTxt = s.yr0 ? (s.yr1 && s.yr1 !== s.yr0 ? `${s.yr0}–${s.yr1} 年` : `${s.yr0} 年`) : "";
+  const ownTotal = allMemberRows.filter(x => x.w.ownVers?.length > 0).length;
+
+  const renderBucket = (title, wList) => {
+    if (!wList.length) return "";
+    return `<section class="panel-box gseries-section-box">
+      <h2>${esc(title)} <span class="badge badge-subtle">${wList.length} 部</span></h2>
+      <div class="cards-grid">${wList.map(w => renderGameCard(w)).join("")}</div>
+    </section>`;
+  };
+
+  const altNames = [s.orig, s.en, s.ja].filter(x => x && x !== s.disp);
+  document.title = `《${s.disp}》系列 · 游戏数据库`;
+  container.innerHTML = `
+    <div class="detail-back-bar">
+      <a href="#series">← 返回游戏系列目录</a>
+      <span style="margin:0 8px;color:#cbd5e1">|</span>
+      <a href="#works?gseries=${encodeURIComponent(s.id)}">在作品库中筛选本系列 →</a>
+    </div>
+    <div class="gseries-detail-hero">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
+        <span class="badge badge-series">${s.kind === "subseries" ? "衍生子系列" : s.kind === "ip_umbrella" ? "跨媒体 IP 衍生游戏" : "游戏系列"}</span>
+        ${spanTxt ? `<span class="badge badge-subtle">${esc(spanTxt)}</span>` : ""}
+        <span class="badge badge-subtle">共收录 ${allMemberRows.length} 部</span>
+        ${ownTotal > 0 ? `<span class="badge badge-owned">已拥有 ${ownTotal} / ${allMemberRows.length} 部</span>` : ""}
+        ${s.wins > 0 ? `<span class="badge badge-gold">系列获奖 ×${s.wins}</span>` : ""}
+      </div>
+      <h1>《${esc(s.disp)}》系列</h1>
+      ${altNames.length ? `<p class="detail-subtitles">${esc([...new Set(altNames)].join(" / "))}</p>` : ""}
+      ${parObj ? `<div style="margin-top:8px;font-size:0.86rem;color:#475569">隶属主系列：<a href="#series?id=${encodeURIComponent(parObj.id)}"><strong>《${esc(parObj.disp)}》系列</strong></a></div>` : ""}
+      ${childObjs.length ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:0.84rem"><span style="color:#64748b">包含子系列：</span>${childObjs.map(c => `<a class="badge badge-series" href="#series?id=${encodeURIComponent(c.id)}">《${esc(c.disp)}》（${c.allWorkSet.size}）</a>`).join("")}</div>` : ""}
+    </div>
+    ${renderBucket("正传与核心作品（按首发年代排序）", mainWorks)}
+    ${renderBucket("重制版、复刻版与扩充加强版", remakeExpWorks)}
+    ${renderBucket("衍生外传、合集与资料片", otherWorks)}
+  `;
+}
+
 async function route(keepScroll = false) {
   const seq = ++ROUTE_SEQ;
   const curFullHash = location.hash || "#works";
@@ -11175,7 +11843,7 @@ async function route(keepScroll = false) {
   }
 
   let view = rawViewName;
-  if (!["works", "catalog", "releases", "taxonomy", "tag", "awards", "collection", "work", "release"].includes(view)) {
+  if (!["works", "catalog", "releases", "taxonomy", "tag", "series", "awards", "collection", "work", "release"].includes(view)) {
     view = "works";
   }
 
@@ -11192,6 +11860,7 @@ async function route(keepScroll = false) {
   $("#view-release").hidden = view !== "release";
   if ($("#view-taxonomy")) $("#view-taxonomy").hidden = view !== "taxonomy";
   if ($("#view-tag")) $("#view-tag").hidden = view !== "tag";
+  if ($("#view-series")) $("#view-series").hidden = view !== "series";
 
   $$(".main-nav a").forEach(a => {
     if (a.dataset.nav === activeNavKey) a.setAttribute("aria-current", "page");
@@ -11205,6 +11874,8 @@ async function route(keepScroll = false) {
       renderTaxonomyAtlasView(params);
     } else if (view === "tag") {
       await renderTagDetailView(params.get("id") || "", params, seq);
+    } else if (view === "series") {
+      await renderSeriesView(params, seq);
     } else if (view === "awards") {
       await ensureAwardsLoaded();
       if (seq !== ROUTE_SEQ) return;
@@ -11275,18 +11946,30 @@ async function boot() {
     const preloadPlP = needInitPools ? loadJson("./data/pools.json").catch(() => null) : null;
     const preloadResP = needInitResources ? loadJson("./data/resources.json").catch(() => null) : null;
     const preloadCollP = needInitColl ? loadJson("./data/collection.json").catch(() => null) : null;
+    const preloadSerP = loadJson("./data/series.json", 12000).catch(() => null);
 
     const liveP = loadJson(`./data/live.json?t=${Math.floor(Date.now() / 300000)}`, 12000).catch(() => null);
     const msP = loadJson("./data/multistore_prices.json", 12000).catch(() => ({ gog: {}, switch: {} }));
     const overlaysP = Promise.all([liveP, msP]);
 
-    const [catData, taxData, earlyOverlays] = await Promise.all([
+    const [catData, taxData, earlySeries, earlyOverlays] = await Promise.all([
       loadJson("./data/catalog.json"),
       loadJson("./data/taxonomy.json").catch(() => null),
+      Promise.race([preloadSerP, new Promise(resolve => setTimeout(() => resolve(null), 1500))]),
       Promise.race([overlaysP, new Promise(resolve => setTimeout(() => resolve(null), 2500))]),
     ]);
     CATALOG = catData;
     initTaxonomyIndex(taxData);
+    if (earlySeries) {
+      initGameSeriesIndex(earlySeries);
+      GAME_SERIES_PROMISE = Promise.resolve(GAME_SERIES_DATA);
+    } else {
+      void ensureSeriesLoaded(preloadSerP).then(serLoaded => {
+        if (serLoaded && ROUTE_SEQ > 0 && $("#view-series")?.hidden !== false) {
+          void route(true);
+        }
+      });
+    }
     LIVE = earlyOverlays ? earlyOverlays[0] : null;
     applyMultistorePricesOverlay(earlyOverlays ? earlyOverlays[1] : null);
     RES_SERIES_LIST = Array.isArray(CATALOG.res_series) ? CATALOG.res_series : [];
