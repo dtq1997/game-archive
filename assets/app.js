@@ -1,4 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
+import { initScoring, attachVnVotes, getWorkRankScore, getWorkRatingScore, computeCalibratedSteamScore } from "./scoring.js?v=20261206-23";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -2871,18 +2872,18 @@ function applyLiveToWork(w) {
   if (!LIVE || !w) return w;
   const lw = LIVE.works?.[w.id];
   if (lw) {
-    if (lw.mc != null) w.mc = lw.mc;
-    if (lw.oc != null) w.oc = lw.oc;
+    if (w.mc == null && lw.mc != null) w.mc = lw.mc;
+    if (w.oc == null && lw.oc != null) w.oc = lw.oc;
     if (lw.vn != null) {
-      w.vndb_v = lw.vnv ?? w.vndb_v;
-      if ((lw.vnv ?? 99) >= 15) w.vndb = lw.vn;
+      w.vndb_v = w.vndb_v ?? lw.vnv ?? null;
+      if (w.vndb == null && (lw.vnv ?? 99) >= 15) w.vndb = lw.vn;
     }
     if (lw.thinky != null) w.thinky = lw.thinky ? 1 : 0;
   }
   for (const sOff of w.stAll) {
     const inf = getSteamRegionInfo(sOff[0], "cn", sOff[1]);
     if (inf) {
-      if (inf.spct != null && (inf.scnt ?? 0) >= (w.scnt ?? 0)) {
+      if (inf.spct != null && (w.scnt == null || (inf.scnt ?? 0) > (w.scnt ?? 0) * 1.05)) {
         w.spct = inf.spct;
         w.scnt = inf.scnt;
       }
@@ -2890,6 +2891,7 @@ function applyLiveToWork(w) {
       else if (!w.deck && inf.deck === "playable") w.deck = "playable";
     }
   }
+  w._ebScore = null;
   return w;
 }
 
@@ -4766,8 +4768,16 @@ function versionAcqSortTuple(vers, direction = "desc", useHardwareFloor = false)
 
 async function ensureVnLoaded() {
   if (VN_LOADED || !CATALOG?.vn_chunks?.length) return;
-  const chunks = await Promise.all(CATALOG.vn_chunks.map(p => loadJson(`./${p}`)));
-  const vnItems = chunks.flat().map(r => applyLiveToWork(hydrateWork(r, true)));
+  const [vnVotes, ...chunks] = await Promise.all([
+    loadJson("./data/vn_votes.json", 10000).catch(() => null),
+    ...CATALOG.vn_chunks.map(p => loadJson(`./${p}`)),
+  ]);
+  if (vnVotes) attachVnVotes(vnVotes);
+  const vnItems = chunks.flat().map(r => {
+    const w = hydrateWork(r, true);
+    if (w.vndb_v == null && vnVotes?.[w.id] != null) w.vndb_v = vnVotes[w.id];
+    return applyLiveToWork(w);
+  });
   ALL_WORKS = [...MAINSTREAM_WORKS, ...vnItems];
   for (const w of vnItems) indexWorkIntoLookupMaps(w);
   VN_LOADED = true;
@@ -5879,8 +5889,8 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
       const db = ib?.status === "live" ? (ib.discPct ?? 0) : 0;
       if ((db > 0) !== (da > 0)) return (db > 0 ? 1 : 0) - (da > 0 ? 1 : 0);
       if (db !== da) return db - da;
-      const pa = a.wins * 5 + a.noms;
-      const pb = b.wins * 5 + b.noms;
+      const pa = getWorkRankScore(a);
+      const pb = getWorkRankScore(b);
       if (pb !== pa) return pb - pa;
       return (approxCnyComparable(ia) ?? 9e12) - (approxCnyComparable(ib) ?? 9e12);
     });
@@ -5903,7 +5913,7 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
       const vb = useHomogeneous ? regComparableVal(ib) : approxCnyComparable(ib);
       if ((va !== null) !== (vb !== null)) return (va !== null ? 0 : 1) - (vb !== null ? 0 : 1);
       if (va !== vb) return dir * ((va ?? 0) - (vb ?? 0));
-      return (b.wins * 5 + b.noms) - (a.wins * 5 + a.noms);
+      return getWorkRankScore(b) - getWorkRankScore(a);
     });
   } else if (mode === "acq_desc" || mode === "acq_asc") {
     const dir = mode === "acq_desc" ? "desc" : "asc";
@@ -5924,13 +5934,9 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
   } else if (mode === "oldest") {
     copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (a.year ?? 0) - (b.year ?? 0) || cmpZh(a.title, b.title));
   } else if (mode === "rating") {
-    const scoreOf = w => Math.max(
-      w.mc ?? -1,
-      w.oc ?? -1,
-      w.vndb ? w.vndb / 10 : -1,
-      (w.scnt ?? 0) >= 50 ? (w.spct ?? -1) : -1,
-    );
-    copy.sort((a, b) => scoreOf(b) - scoreOf(a) || b.wins - a.wins || (b.scnt ?? 0) - (a.scnt ?? 0));
+    copy.sort((a, b) => getWorkRatingScore(b) - getWorkRatingScore(a) || getWorkRankScore(b) - getWorkRankScore(a) || cmpZh(a.title, b.title));
+  } else if (mode === "awards") {
+    copy.sort((a, b) => (b.wins * 5 + b.noms) - (a.wins * 5 + a.noms) || (b.ownVers.length ? 1 : 0) - (a.ownVers.length ? 1 : 0) || getWorkRankScore(b) - getWorkRankScore(a) || cmpZh(a.title, b.title));
   } else if (mode === "consensus") {
     const consScore = w => {
       const craftMax = w.domCounts ? Math.max(...[1, 2, 3, 4, 5, 6].map(i => w.domCounts[i] ?? 0)) : 0;
@@ -5945,7 +5951,7 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
   } else if (mode === "title") {
     copy.sort((a, b) => cmpZh(a.title, b.title));
   } else {
-    copy.sort((a, b) => (b.wins * 5 + b.noms) - (a.wins * 5 + a.noms) || (b.ownVers.length ? 1 : 0) - (a.ownVers.length ? 1 : 0) || (b.spct ?? 0) - (a.spct ?? 0));
+    copy.sort((a, b) => getWorkRankScore(b) - getWorkRankScore(a) || (b.wins * 5 + b.noms) - (a.wins * 5 + a.noms) || cmpZh(a.title, b.title));
   }
   return copy;
 }
@@ -5961,8 +5967,8 @@ function sortReleases(list, mode) {
       const db = ib?.status === "live" ? (ib.discPct ?? 0) : 0;
       if ((db > 0) !== (da > 0)) return (db > 0 ? 1 : 0) - (da > 0 ? 1 : 0);
       if (db !== da) return db - da;
-      const pa = (a.primaryWork?.wins ?? 0) * 5 + (a.primaryWork?.noms ?? 0);
-      const pb = (b.primaryWork?.wins ?? 0) * 5 + (b.primaryWork?.noms ?? 0);
+      const pa = a.primaryWork ? getWorkRankScore(a.primaryWork) : -1;
+      const pb = b.primaryWork ? getWorkRankScore(b.primaryWork) : -1;
       return pb - pa || (approxCnyComparable(ia) ?? 9e12) - (approxCnyComparable(ib) ?? 9e12);
     });
   } else if (mode === "price_asc" || mode === "price_desc") {
@@ -5987,8 +5993,20 @@ function sortReleases(list, mode) {
       return cmpZh(a.name, b.name);
     });
   } else if (mode === "rating") {
-    const scoreOf = r => (r.scnt ?? 0) >= 15 ? (r.spct ?? -1) : (r.primaryWork?.mc ?? r.primaryWork?.oc ?? -1);
-    copy.sort((a, b) => scoreOf(b) - scoreOf(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
+    const relRatingOf = r => {
+      const st = (r.scnt ?? 0) >= 15 ? computeCalibratedSteamScore(r.spct, r.scnt) : null;
+      const pw = r.primaryWork ? getWorkRatingScore(r.primaryWork) : -1;
+      if (st && pw >= 0) return 0.55 * st.y + 0.45 * pw;
+      if (st) return st.y;
+      return pw;
+    };
+    copy.sort((a, b) => relRatingOf(b) - relRatingOf(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
+  } else if (mode === "awards") {
+    copy.sort((a, b) => {
+      const pa = (a.primaryWork?.wins ?? 0) * 5 + (a.primaryWork?.noms ?? 0);
+      const pb = (b.primaryWork?.wins ?? 0) * 5 + (b.primaryWork?.noms ?? 0);
+      return (kindPrio[a.kind] ?? 9) - (kindPrio[b.kind] ?? 9) || pb - pa || (b.ownSt === "owned" ? 1 : 0) - (a.ownSt === "owned" ? 1 : 0) || (b.year ?? 0) - (a.year ?? 0);
+    });
   } else if (mode === "acq_desc" || mode === "acq_asc") {
     const isDesc = mode === "acq_desc";
     const dir = isDesc ? -1 : 1;
@@ -6027,8 +6045,8 @@ function sortReleases(list, mode) {
     copy.sort((a, b) => cmpZh(a.name, b.name));
   } else {
     copy.sort((a, b) => {
-      const pa = (a.primaryWork?.wins ?? 0) * 5 + (a.primaryWork?.noms ?? 0);
-      const pb = (b.primaryWork?.wins ?? 0) * 5 + (b.primaryWork?.noms ?? 0);
+      const pa = a.primaryWork ? getWorkRankScore(a.primaryWork) : -1;
+      const pb = b.primaryWork ? getWorkRankScore(b.primaryWork) : -1;
       return (kindPrio[a.kind] ?? 9) - (kindPrio[b.kind] ?? 9) || pb - pa || (b.ownSt === "owned" ? 1 : 0) - (a.ownSt === "owned" ? 1 : 0) || (b.year ?? 0) - (a.year ?? 0);
     });
   }
@@ -7949,6 +7967,28 @@ function renderCollectionView(params) {
     matchedOffers.sort((a, b) => Number(!a[4]) - Number(!b[4]) || (b[4] ?? 0) - (a[4] ?? 0) || cmpZh(a[2], b[2]));
   } else if (sort === "title") {
     matchedOffers.sort((a, b) => cmpZh(a[2], b[2]));
+  } else if (sort === "prestige") {
+    const offerScore = o => {
+      const wids = Array.isArray(o[17]) && o[17].length ? o[17] : (o[11] ? [o[11]] : []);
+      let best = -1;
+      for (const id of wids) {
+        const w = WORK_BY_ID.get(id);
+        if (w) best = Math.max(best, getWorkRankScore(w));
+      }
+      return best;
+    };
+    matchedOffers.sort((a, b) => offerScore(b) - offerScore(a) || cmpZh(a[2], b[2]));
+  } else if (sort === "awards") {
+    const offerAwards = o => {
+      const wids = Array.isArray(o[17]) && o[17].length ? o[17] : (o[11] ? [o[11]] : []);
+      let best = 0;
+      for (const id of wids) {
+        const w = WORK_BY_ID.get(id);
+        if (w) best = Math.max(best, w.wins * 5 + w.noms);
+      }
+      return best;
+    };
+    matchedOffers.sort((a, b) => offerAwards(b) - offerAwards(a) || cmpZh(a[2], b[2]));
   }
 
   const pg = paginateList(matchedOffers, params.get("page"), 50);
@@ -12442,9 +12482,10 @@ async function boot() {
     const msP = loadJson("./data/multistore_prices.json", 12000).catch(() => ({ gog: {}, switch: {} }));
     const overlaysP = Promise.all([liveP, msP]);
 
-    const [catData, taxData, earlySeries, earlyOverlays] = await Promise.all([
+    const [catData, taxData, scoringCfg, earlySeries, earlyOverlays] = await Promise.all([
       loadJson("./data/catalog.json"),
       loadJson("./data/taxonomy.json").catch(() => null),
+      loadJson("./data/scoring_config.json", 10000).catch(() => null),
       Promise.race([preloadSerP, new Promise(resolve => setTimeout(() => resolve(null), 4000))]),
       Promise.race([overlaysP, new Promise(resolve => setTimeout(() => resolve(null), 4500))]),
     ]);
@@ -12452,6 +12493,7 @@ async function boot() {
     SW2_NS_EXT_SET = new Set(Array.isArray(catData?.sw2_ns) ? catData.sw2_ns : []);
     DESC_WID_SET = new Set(Array.isArray(catData?.desc_wids) ? catData.desc_wids : []);
     initTaxonomyIndex(taxData);
+    initScoring(scoringCfg);
     if (earlySeries) {
       initGameSeriesIndex(earlySeries);
       GAME_SERIES_PROMISE = Promise.resolve(GAME_SERIES_DATA);
@@ -12467,7 +12509,11 @@ async function boot() {
     applyMultistorePricesOverlay(earlyOverlays ? earlyOverlays[1] : null);
     RES_SERIES_LIST = Array.isArray(CATALOG.res_series) ? CATALOG.res_series : [];
     RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
-    MAINSTREAM_WORKS = CATALOG.works.map(r => applyLiveToWork(hydrateWork(r, false)));
+    MAINSTREAM_WORKS = CATALOG.works.map(r => {
+      const w = hydrateWork(r, false);
+      if (w.vndb_v == null && scoringCfg?.main_vn_v?.[w.id] != null) w.vndb_v = scoringCfg.main_vn_v[w.id];
+      return applyLiveToWork(w);
+    });
     ALL_WORKS = MAINSTREAM_WORKS;
     for (const w of MAINSTREAM_WORKS) {
       indexWorkIntoLookupMaps(w);

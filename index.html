@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261206-22">
-  <script type="module" src="./assets/app.js?v=20261206-22"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261206-23">
+  <script type="module" src="./assets/app.js?v=20261206-23"></script>
 </head>
 <body>
   <header class="topbar">
@@ -76,12 +76,13 @@
           <div class="control-bar-right">
             <span id="cat-count" class="result-count">正在加载…</span>
             <select id="cat-sort" aria-label="排序方式">
-              <option value="prestige">默认排序（荣誉评价优先）</option>
+              <option value="prestige">默认排序（综合口碑优先）</option>
+              <option value="awards">获奖与提名较多优先</option>
               <option value="consensus">同类奖项记录较多优先</option>
+              <option value="rating">高评分优先</option>
               <option value="disc_desc">折扣力度：从大到小</option>
               <option value="price_asc">当前地区价格：从低到高</option>
               <option value="price_desc">当前地区价格：从高到低</option>
-              <option value="rating">高评分优先</option>
               <option value="acq_desc">收藏时间：从新到旧</option>
               <option value="acq_asc">收藏时间：从旧到新</option>
               <option value="newest">发行年份：从新到旧</option>
@@ -588,7 +589,8 @@
             <select id="coll-sort" aria-label="个人收藏排序">
               <option value="acq_desc">收藏时间：从新到旧</option>
               <option value="acq_asc">收藏时间：从旧到新</option>
-              <option value="prestige">荣誉评价优先</option>
+              <option value="prestige">综合口碑优先</option>
+              <option value="awards">获奖与提名较多优先</option>
               <option value="newest">发行年份：从新到旧</option>
               <option value="title">按名称排序</option>
             </select>
