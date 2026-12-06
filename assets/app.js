@@ -307,6 +307,7 @@ const FACET_CHIP_LABELS = {
     ...Object.fromEntries(SPEC_TAG_DEFS.map(([k, v]) => [`tag:${k}`, `方向：${v}`])),
   },
   qual: {
+    has_desc: "有作品介绍",
     thinky: "Thinky 解谜",
     steam_overwhelming: "Steam 好评如潮",
     mc_90: "Metacritic ≥ 90",
@@ -353,9 +354,10 @@ const FACET_CHIP_LABELS = {
     "grp:design_essay": "GMTK 等视频拆解",
     "grp:monograph_canon": "专著与正典书单",
     "grp:som": "谜之声",
-    "grp:connoisseur_pick": "名家鉴赏引荐",
+    "grp:dunkey": "游戏驴子",
+    "grp:connoisseur_pick": "播主视频推荐",
     "grp:showcase_direct": "官方独立直面会",
-    "grp:any": "任一专题、书单或鉴赏收录",
+    "grp:any": "任一专题、书单或视频收录",
   },
   mp: {
     couch: "同屏本地多人",
@@ -647,7 +649,7 @@ const RES_GROUP_LABELS = {
   dev_talk: "开发者复盘与行业报告",
   design_essay: "深度机制与文化视频拆解",
   monograph_canon: "专著、正典书单与满分殿堂",
-  connoisseur_pick: "独立鉴赏与播主引荐",
+  connoisseur_pick: "播主实况与评测推荐",
   showcase_direct: "官方独立直面会",
 };
 const RES_GROUP_BITS = {
@@ -658,8 +660,9 @@ const RES_GROUP_BITS = {
   showcase_direct: 16,
   som: 32,
   study: 64,
+  dunkey: 128,
 };
-const RES_ROLE_LABELS = ["专篇主讲", "重点案例", "正典收录", "实况或鉴赏引荐", "片段提及"];
+const RES_ROLE_LABELS = ["专篇主讲", "重点案例", "正典收录", "实况或评测推荐", "片段提及"];
 
 let CATALOG = null;
 let LIVE = null;
@@ -681,6 +684,7 @@ let WORK_BY_NORM_TITLE = new Map();
 let AMBIGUOUS_NORM_TITLES = new Set();
 let WORK_NORM_TITLE_BUILT = false;
 let SWITCH_EXT_BY_NSUID = new Map();
+let DESC_WID_SET = new Set();
 let RELEASE_BY_ID = new Map();
 let RELEASES_BY_STORE = new Map();
 let RELEASES_PROMISE = null;
@@ -3017,7 +3021,8 @@ function hydrateWork(row, isVnSpecialist = false) {
       resSeriesIds.push(rSer.id);
       const gBit = RES_GROUP_BITS[rSer.group] || 0;
       resGroupMask |= gBit;
-      if (rSer.id === "som-video" || rSer.id === "som-curator") resGroupMask |= RES_GROUP_BITS.som;
+      if (rSer.id === "som-video") resGroupMask |= RES_GROUP_BITS.som;
+      if (rSer.id === "videogamedunkey") resGroupMask |= RES_GROUP_BITS.dunkey;
       if (rSer.group === "dev_talk" || rSer.group === "design_essay" || (rSer.group === "monograph_canon" && (rbits & 1))) {
         resGroupMask |= RES_GROUP_BITS.study;
       }
@@ -3030,6 +3035,7 @@ function hydrateWork(row, isVnSpecialist = false) {
     vers: vList, ownVers, borrowedVers,
     deck, spct, scnt: scnt ?? null, mc, oc: ocStatic ?? null,
     vndb: vndb ?? null, vndb_v: null, thinky: thinky ? 1 : 0,
+    hasDesc: DESC_WID_SET.has(id),
     shard, st: st ?? null, stAll, msAll, nso,
     awMask: awMask ?? 0,
     awBrk: Array.isArray(awBrk) ? awBrk : null,
@@ -3172,6 +3178,7 @@ function matchesDomVal(w, domVal) {
 }
 
 function matchesQualVal(w, q) {
+  if (q === "has_desc") return Boolean(w.hasDesc);
   if (q === "thinky") return Boolean(w.thinky);
   if (q === "steam_overwhelming") return (w.spct ?? 0) >= 95 && (w.scnt ?? 0) >= 500;
   if (q === "mc_90") return (w.mc ?? 0) >= 90;
@@ -5259,7 +5266,8 @@ function formatWorkResHighlight(w) {
     const s = RES_SERIES_BY_ID.get(id);
     if (!s) return 9;
     if (ACTIVE_FACETS?.resSet?.has(id)) return -1;
-    if (ACTIVE_FACETS?.resSet?.has("grp:som") && (id === "som-video" || id === "som-curator")) return -1;
+    if (ACTIVE_FACETS?.resSet?.has("grp:som") && id === "som-video") return -1;
+    if (ACTIVE_FACETS?.resSet?.has("grp:dunkey") && id === "videogamedunkey") return -1;
     if (s.group === "dev_talk") return 0;
     if (s.group === "design_essay") return 1;
     if (s.group === "monograph_canon") return 2;
@@ -6028,7 +6036,7 @@ function syncFacetControlsUI(f, mode) {
       else applyPillAria(b, posSet.has(v), negSet.has(v));
     });
   }
-  $$("#f-qual-pills .fpill").forEach(b => {
+  $$("#facet-drawer .fpill[data-qual]").forEach(b => {
     const qk = b.dataset.qual;
     applyPillAria(b, f.quals.has(qk), f.xquals.has(qk));
   });
@@ -6427,7 +6435,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
 
   // Works Mode ("作品")
   const needVnByTag = [...f.genres].some(t => t === "visual_novel" || t.startsWith("vn."));
-  const effIncVn = Boolean(f.incVn || needVnByTag);
+  const effIncVn = Boolean(f.incVn || needVnByTag || f.quals.has("has_desc"));
   if (effIncVn && !VN_LOADED) {
     $("#cat-count").textContent = "正在加载更多视觉小说…";
     await ensureVnLoaded();
@@ -8073,12 +8081,33 @@ function shortChannelPillName(lbl) {
     .trim();
 }
 
-function storeMinLaunchYearForEditionId(eid) {
+let SW2_NS_EXT_SET = new Set();
+
+function isSwitch2OnlyNsExt(extPart) {
+  const s = String(extPart || "");
+  if (!s) return false;
+  if (/^0400/i.test(s)) return true;
+  if (SW2_NS_EXT_SET.has(s)) return true;
+  if (Array.isArray(CATALOG?.sw2_ns) && CATALOG.sw2_ns.includes(s)) {
+    SW2_NS_EXT_SET.add(s);
+    return true;
+  }
+  if (typeof RELEASE_BY_ID !== "undefined" && RELEASE_BY_ID instanceof Map) {
+    const rel = RELEASE_BY_ID.get(makeReleaseId("nintendo_eshop", s));
+    if (rel?.systems?.includes("Nintendo Switch 2") && !rel.systems.includes("Nintendo Switch")) return true;
+  }
+  return false;
+}
+
+function storeMinLaunchYearForEditionId(eid, plats = null) {
   const s = String(eid || "");
+  if (Array.isArray(plats) && plats.includes("Nintendo Switch 2") && !plats.includes("Nintendo Switch")) return 2025;
   if (/:gog-[^:]+$/.test(s)) return STORE_MIN_LAUNCH_YEAR.gog;
   if (/:(?:stcat|steam-comp|steam|stbun)-[^:]+$/.test(s)) return STORE_MIN_LAUNCH_YEAR.steam;
-  if (/:ns-0400[^:]*$/i.test(s)) return 2025;
-  if (/:ns-[^:]+$/.test(s)) return STORE_MIN_LAUNCH_YEAR.nintendo_eshop;
+  const nsMatch = s.match(/:ns-([^:]+)$/);
+  if (nsMatch) {
+    return isSwitch2OnlyNsExt(nsMatch[1]) ? 2025 : STORE_MIN_LAUNCH_YEAR.nintendo_eshop;
+  }
   if (/:epic-[^:]+$/.test(s)) return STORE_MIN_LAUNCH_YEAR.epic;
   return 0;
 }
@@ -8117,7 +8146,7 @@ function resolveEditionPresentation(edTuple, detail, context = {}) {
   const relRowsForPlats = uniqPlats.length ? allRelRows.filter(r => platSet.has(normSys(r[0]))) : allRelRows;
   const isNarrowedPlats = Boolean(rawPlatsArr?.length && detail?.plats?.length && uniqPlats.length < detail.plats.length);
   const relRows = relRowsForPlats.length ? relRowsForPlats : (isNarrowedPlats ? [] : allRelRows);
-  const minEdStoreYr = storeMinLaunchYearForEditionId(eid);
+  const minEdStoreYr = storeMinLaunchYearForEditionId(eid, uniqPlats);
   const rawCleanEdDate0 = edate ? String(edate).replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, "") : "";
   const rawCleanEdDate = (minEdStoreYr && rawCleanEdDate0 && Number(rawCleanEdDate0.slice(0, 4)) < minEdStoreYr) ? "" : rawCleanEdDate0;
   const earliestPlatDate0 = isNarrowedPlats ? (relRowsForPlats.map(r => r[1]).filter(Boolean).sort()[0] || "") : "";
@@ -8967,6 +8996,14 @@ function renderDetailBackBarHtml(fallbackHash) {
   </div>`;
 }
 
+function setDetailContainerHtml(container, nextHtml, idKey, idVal) {
+  if (container.dataset[idKey] === idVal && container._lastRenderedHtml === nextHtml) return false;
+  container.innerHTML = nextHtml;
+  container._lastRenderedHtml = nextHtml;
+  container.dataset[idKey] = idVal;
+  return true;
+}
+
 async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const container = $("#work-detail-container");
   if (container.dataset.renderedWorkId !== workId) {
@@ -9239,7 +9276,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     const resSections = [
       { key: "study", title: "开发者报告与深度视频拆解", groups: new Set(["dev_talk", "design_essay"]), rows: [] },
       { key: "canon", title: "游戏专著、正典书单与满分殿堂", groups: new Set(["monograph_canon"]), rows: [] },
-      { key: "pick", title: "独立鉴赏与直面会引荐", groups: new Set(["connoisseur_pick", "showcase_direct"]), rows: [] },
+      { key: "pick", title: "播主推荐与官方直面会", groups: new Set(["connoisseur_pick", "showcase_direct"]), rows: [] },
     ];
     for (const rRow of detail.resources) {
       const rs = RES_SERIES_LIST[rRow[0]];
@@ -9319,7 +9356,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const workLineageCtx = buildWorkLineageContextHtml(detail, summary, workId);
   const seriesStripHtml = renderSeriesStripNavHtml(detail, workId);
   document.title = `${detail.t} · 游戏数据库`;
-  container.innerHTML = `
+  const nextWorkHtml = `
     ${renderDetailBackBarHtml(lastListHash)}
     <div class="detail-hero${mpSideHtml ? " has-mp-side" : ""}">
       ${renderHeroCoverBoxHtml(detail.cov || summary.cov, detail.t, { ...detail, year: summary.year, acq: summary.acq })}
@@ -9354,7 +9391,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       ${extHtml}
     </div>
   `;
-  container.dataset.renderedWorkId = workId;
+  setDetailContainerHtml(container, nextWorkHtml, "renderedWorkId", workId);
   if (!needBlockingSteam && workSteamAids.length && primaryWorkAid) {
     void fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedWorkId !== workId) return;
@@ -10286,7 +10323,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
     const edTargetBack = ROUTE_STACK.length >= 2 ? ROUTE_STACK[ROUTE_STACK.length - 2] : edFallbackList;
     document.title = `${pres.displayTitle}（${pres.posLabel}） · 游戏数据库`;
 
-    container.innerHTML = `
+    const nextEdRelHtml = `
       <div class="detail-back-bar">
         <a href="${esc(edTargetBack)}">← 返回上一页</a>
         <span style="margin:0 8px;color:#cbd5e1">|</span>
@@ -10331,7 +10368,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
         ${otherAwardsHtml}
       </div>
     `;
-    container.dataset.renderedReleaseId = releaseId;
+    setDetailContainerHtml(container, nextEdRelHtml, "renderedReleaseId", releaseId);
     return;
   }
 
@@ -10720,7 +10757,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   document.title = `${rel.name} · 游戏数据库`;
   const relFallbackList = lastListHash.startsWith("#release") ? "#releases" : lastListHash;
   const relTargetBack = ROUTE_STACK.length >= 2 ? ROUTE_STACK[ROUTE_STACK.length - 2] : relFallbackList;
-  container.innerHTML = `
+  const nextRelHtml = `
     <div class="detail-back-bar">
       <a href="${esc(relTargetBack)}">← 返回上一页</a>
       ${primaryWork ? `<span style="margin:0 8px;color:#cbd5e1">|</span><a href="#work?id=${encodeURIComponent(primaryWork.id)}">查看《${esc(primaryWork.title)}》作品页 →</a>` : ""}
@@ -10773,8 +10810,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       ${relAwardsHtml}
     </div>
   `;
-
-  container.dataset.renderedReleaseId = releaseId;
+  setDetailContainerHtml(container, nextRelHtml, "renderedReleaseId", releaseId);
 
   if (needBgSteamRelCcu && relSteamAid) {
     void fetchEdgeLiveItems([relSteamAid], true, false).then(() => {
@@ -12179,6 +12215,8 @@ async function boot() {
       Promise.race([overlaysP, new Promise(resolve => setTimeout(() => resolve(null), 4500))]),
     ]);
     CATALOG = catData;
+    SW2_NS_EXT_SET = new Set(Array.isArray(catData?.sw2_ns) ? catData.sw2_ns : []);
+    DESC_WID_SET = new Set(Array.isArray(catData?.desc_wids) ? catData.desc_wids : []);
     initTaxonomyIndex(taxData);
     if (earlySeries) {
       initGameSeriesIndex(earlySeries);
@@ -12203,14 +12241,22 @@ async function boot() {
     if (!earlyOverlays) {
       void overlaysP.then(([lateLive, lateMs]) => {
         let overlayChanged = false;
-        if (lateLive && typeof lateLive === "object") {
+        const hasLiveData = Boolean(
+          lateLive && typeof lateLive === "object"
+          && (Object.keys(lateLive.steam || {}).length || Object.keys(lateLive.oc || {}).length || Object.keys(lateLive.mc || {}).length)
+        );
+        if (hasLiveData) {
           const existingSteam = LIVE?.steam || {};
           LIVE = { ...lateLive, steam: { ...(lateLive.steam || {}), ...existingSteam } };
           for (const w of ALL_WORKS) applyLiveToWork(w);
           LIVE_SALE_VER += 1;
           overlayChanged = true;
         }
-        if (lateMs && typeof lateMs === "object") {
+        const hasMsData = Boolean(
+          lateMs && typeof lateMs === "object"
+          && (Object.keys(lateMs.gog || {}).length || Object.keys(lateMs.switch || {}).length)
+        );
+        if (hasMsData) {
           applyMultistorePricesOverlay(lateMs);
           overlayChanged = true;
         }

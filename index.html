@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261206-17">
-  <script type="module" src="./assets/app.js?v=20261206-17"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261206-19">
+  <script type="module" src="./assets/app.js?v=20261206-19"></script>
 </head>
 <body>
   <header class="topbar">
@@ -200,7 +200,8 @@
                     <button type="button" data-val="grp:design_essay" class="fpill">GMTK 等视频拆解</button>
                     <button type="button" data-val="grp:monograph_canon" class="fpill">专著与正典书单</button>
                     <button type="button" data-val="grp:som" class="fpill">谜之声</button>
-                    <button type="button" data-val="grp:connoisseur_pick" class="fpill">名家鉴赏引荐</button>
+                    <button type="button" data-val="grp:dunkey" class="fpill">游戏驴子</button>
+                    <button type="button" data-val="grp:connoisseur_pick" class="fpill">播主视频推荐</button>
                   </div>
                   <div class="facet-inline-selects" style="margin-top:6px">
                     <select id="f-resource" aria-label="专题来源"><option value="">全部专题来源</option></select>
@@ -213,6 +214,13 @@
                 <div class="facet-inline-selects">
                   <select id="f-genre" aria-label="游戏分类"><option value="">全部分类</option></select>
                   <select id="f-year" aria-label="发行年份"><option value="">全部发行年份</option></select>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">内容筛选</span>
+                <div class="facet-pills">
+                  <button type="button" id="f-has-desc" data-qual="has_desc" class="fpill">有作品介绍</button>
                   <button type="button" id="f-include-vn" class="fpill">显示更多视觉小说</button>
                 </div>
               </div>
@@ -505,7 +513,7 @@
       <div id="awards-resources" hidden>
         <form id="res-form" class="filter-panel" role="search">
           <div class="control-bar">
-            <input id="res-q" name="q" type="search" aria-label="搜索专题解析、书单或鉴赏记录" placeholder="搜索游戏名、报告标题、频道、主讲人或备注…" autocomplete="off">
+            <input id="res-q" name="q" type="search" aria-label="搜索专题解析、书单或视频记录" placeholder="搜索游戏名、报告标题、频道、主讲人或备注…" autocomplete="off">
             <div class="control-bar-right">
               <span id="res-count" class="result-count"></span>
               <button type="reset" id="res-reset" class="btn-ghost" hidden>重置</button>
@@ -518,7 +526,7 @@
                 <option value="dev_talk">开发者复盘与行业报告</option>
                 <option value="design_essay">深度机制与文化视频拆解</option>
                 <option value="monograph_canon">专著、正典书单与满分殿堂</option>
-                <option value="connoisseur_pick">独立鉴赏与播主引荐</option>
+                <option value="connoisseur_pick">播主实况与评测推荐</option>
                 <option value="showcase_direct">官方独立直面会</option>
               </select>
             </label>
@@ -531,7 +539,7 @@
                 <option value="0">专篇主讲</option>
                 <option value="1">重点案例</option>
                 <option value="2">正典收录</option>
-                <option value="3">实况或鉴赏引荐</option>
+                <option value="3">实况或评测推荐</option>
                 <option value="4">片段提及</option>
               </select>
             </label>
