@@ -666,6 +666,7 @@ const RES_ROLE_LABELS = ["专篇主讲", "重点案例", "正典收录", "实况
 
 let CATALOG = null;
 let LIVE = null;
+let OVERLAYS_SETTLED = false;
 let MULTISTORE_PRICES = { gog: {}, switch: {} };
 let AWARDS = null;
 let POOLS = null;
@@ -5128,6 +5129,7 @@ document.addEventListener("load", e => {
     if (cardBox.classList.contains("is-portrait") !== wantPortrait) {
       cardBox.classList.toggle("is-portrait", wantPortrait);
     }
+    cardBox.dataset.ratioLocked = "1";
     return;
   }
   const heroBox = img.closest(".detail-cover-box");
@@ -5136,12 +5138,14 @@ document.addEventListener("load", e => {
     if (heroBox.classList.contains("is-landscape") && ratio <= 1.15) {
       img.style.objectFit = "contain";
     }
+    heroBox.dataset.ratioLocked = "1";
   }
 }, true);
 
 document.addEventListener("error", e => {
   const img = e.target;
   if (!(img instanceof HTMLImageElement)) return;
+  if (!img.dataset.origSrc) img.dataset.origSrc = img.getAttribute("src") || "";
   const fbRaw = img.dataset.fb || "";
   if (fbRaw) {
     const parts = fbRaw.split("|").filter(Boolean);
@@ -5154,6 +5158,7 @@ document.addEventListener("error", e => {
   }
   const parent = img.parentElement;
   if (parent) {
+    parent.dataset.imgFallback = img.dataset.origSrc || img.getAttribute("src") || "1";
     const staleRole = parent.querySelector(".cover-role-tag");
     if (staleRole) staleRole.remove();
   }
@@ -5443,7 +5448,7 @@ function renderGameTable(items, getVers = w => w.ownVers, getSteamOff = () => nu
         : borrowedOnly
           ? shareBadgeFromVers([], true)
           : `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`;
-    return `<tr>
+    return `<tr data-wid="${esc(w.id)}">
       <td>
         <a href="#work?id=${encodeURIComponent(w.id)}" class="table-work-cell">
           ${thumb ? `<img class="table-thumb" src="${esc(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
@@ -5523,7 +5528,7 @@ function renderReleaseCard(rel) {
     : (rel.secName || (p?.dev ? `开发：${p.dev}` : ""));
   const showDirectWorkAwards = Boolean(p && rel.kind === "game");
 
-  return `<article class="game-card">
+  return `<article class="game-card" data-rid="${esc(rel.id)}">
     <a href="${esc(href)}" class="card-cover-link" aria-label="${esc(rel.name)}">
       ${renderCoverHtml(rel.cov, rel.name, "card", p, p?.cov)}
       <div class="cover-badges"><span>${topLeft}</span><span>${topRight}</span></div>
@@ -5559,7 +5564,7 @@ function renderReleaseTable(items) {
     const stBadge = releaseStoreBadgeHtml(rel, false);
     const ownBadge = releaseOwnedBadgeHtml(rel, `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`);
     const relHref = `#release?id=${encodeURIComponent(rel.id)}`;
-    return `<tr>
+    return `<tr data-rid="${esc(rel.id)}">
       <td>
         <div class="table-work-cell">
           ${thumb ? `<img class="table-thumb" src="${esc(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
@@ -5651,24 +5656,42 @@ function getDetailPanelKey(el) {
   if (!el || el.nodeType !== 1) return null;
   if (el.classList?.contains("work-desc-panel")) return "panel:desc";
   if (el.classList?.contains("series-strip-nav")) return "panel:series";
+  if (el.classList?.contains("ver-web-box")) return "panel:ver-web";
   const h2 = el.querySelector?.("h2");
-  if (h2?.textContent) return `h2:${h2.textContent.replace(/\s*\(\d+.*?\)\s*$/, "").trim()}`;
+  if (h2?.textContent) return `h2:${h2.textContent.replace(/\s*[（(]\d+.*?[）)]\s*$/, "").trim()}`;
+  return null;
+}
+
+function getKeyedChildMatcher(oldParent, newParent) {
+  if (oldParent.nodeType !== 1 || newParent.nodeType !== 1) return null;
+  if (oldParent.classList?.contains("detail-panels")) return getDetailPanelKey;
+  if (oldParent.classList?.contains("cards-grid") && newParent.classList?.contains("cards-grid")) {
+    return el => (el?.dataset?.wid ? `w:${el.dataset.wid}` : (el?.dataset?.rid ? `r:${el.dataset.rid}` : null));
+  }
+  if (oldParent.tagName === "TBODY" && newParent.tagName === "TBODY") {
+    const hasKey = Array.from(oldParent.children || []).some(c => c?.dataset?.wid || c?.dataset?.rid)
+      || Array.from(newParent.children || []).some(c => c?.dataset?.wid || c?.dataset?.rid);
+    if (hasKey) {
+      return el => (el?.dataset?.wid ? `w:${el.dataset.wid}` : (el?.dataset?.rid ? `r:${el.dataset.rid}` : null));
+    }
+  }
   return null;
 }
 
 function syncDomChildren(oldParent, newParent) {
-  if (oldParent.nodeType === 1 && oldParent.classList?.contains("detail-panels")) {
+  const keyFn = getKeyedChildMatcher(oldParent, newParent);
+  if (keyFn) {
     const oldKids = Array.from(oldParent.children || []);
     const newKids = Array.from(newParent.children || []);
     const oldByKey = new Map();
     for (const ok of oldKids) {
-      const k = getDetailPanelKey(ok);
+      const k = keyFn(ok);
       if (k && !oldByKey.has(k)) oldByKey.set(k, ok);
     }
     const usedOld = new Set();
     let cursor = oldParent.firstElementChild || null;
     for (const nk of newKids) {
-      const k = getDetailPanelKey(nk);
+      const k = keyFn(nk);
       const matched = (k && oldByKey.has(k) && !usedOld.has(oldByKey.get(k))) ? oldByKey.get(k) : null;
       if (matched) {
         usedOld.add(matched);
@@ -5719,7 +5742,7 @@ function syncDomChildren(oldParent, newParent) {
 
 function syncDomElement(oldEl, newEl) {
   if (oldEl.tagName === "DETAILS" && newEl.tagName === "DETAILS") {
-    if (oldEl.classList?.contains("allreg-fold") && oldEl.dataset?.loaded === "1") {
+    if ((oldEl.classList?.contains("all-regions-fold") || oldEl.classList?.contains("allreg-fold")) && oldEl.dataset?.loaded === "1") {
       return;
     }
     const wasOpen = Boolean(oldEl.open || oldEl.hasAttribute?.("open"));
@@ -5731,8 +5754,44 @@ function syncDomElement(oldEl, newEl) {
     }
     return;
   }
-  if (oldEl.tagName === "IMG" && newEl.tagName === "IMG" && oldEl.getAttribute("src") === newEl.getAttribute("src")) {
-    syncElementAttrs(oldEl, newEl, false);
+  if (
+    oldEl.classList?.contains("edition-allreg-group")
+    && newEl.classList?.contains("edition-allreg-group")
+    && oldEl.querySelector?.('.all-regions-fold[data-loaded="1"]')
+  ) {
+    return;
+  }
+  if (
+    (oldEl.classList?.contains("card-cover") && newEl.classList?.contains("card-cover"))
+    || (oldEl.classList?.contains("detail-cover-box") && newEl.classList?.contains("detail-cover-box"))
+  ) {
+    const newSrc = newEl.querySelector?.("img")?.getAttribute("src") || "";
+    const oldImg = oldEl.querySelector?.("img");
+    const oldSrc = oldEl.dataset?.imgFallback || oldImg?.dataset?.origSrc || oldImg?.getAttribute("src") || "";
+    if (newSrc && oldSrc === newSrc) {
+      return;
+    }
+  }
+  if (
+    oldEl.classList?.contains("card-title-row")
+    && newEl.classList?.contains("card-title-row")
+    && oldEl.dataset?.imgFallback
+  ) {
+    const oldA = oldEl.querySelector?.("a.card-title");
+    const newA = newEl.querySelector?.("a.card-title");
+    if (oldA && newA) {
+      syncDomElement(oldA, newA);
+      return;
+    }
+  }
+  if (
+    oldEl.tagName === "IMG"
+    && newEl.tagName === "IMG"
+    && (
+      oldEl.getAttribute("src") === newEl.getAttribute("src")
+      || (oldEl.dataset?.origSrc && oldEl.dataset.origSrc === newEl.getAttribute("src"))
+    )
+  ) {
     return;
   }
   if (typeof oldEl.outerHTML === "string" && typeof newEl.outerHTML === "string" && oldEl.outerHTML === newEl.outerHTML) {
@@ -5763,14 +5822,17 @@ function setCatalogCountHtml(nextHtml) {
 function setCatalogResultsHtml(nextHtml, sig) {
   const el = $("#cat-results");
   if (!el) return;
-  if (sig && el._renderedSig === sig && (el.children?.length || 0) > 0) {
+  const layoutKey = sig ? sig.split("|").slice(0, 3).join("|") : "";
+  if (layoutKey && el._renderedLayoutKey === layoutKey && (el.children?.length || 0) > 0) {
     if (el._lastResultsHtml === nextHtml) return;
     patchDomChildrenInPlace(el, nextHtml);
+    el._renderedSig = sig;
     el._lastResultsHtml = nextHtml;
     return;
   }
   el.innerHTML = nextHtml;
   el._renderedSig = sig || "";
+  el._renderedLayoutKey = layoutKey;
   el._lastResultsHtml = nextHtml;
 }
 
@@ -6519,7 +6581,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
           ? `<div class="cards-grid">${pg.slice.map(renderReleaseCard).join("")}</div>`
           : renderReleaseTable(pg.slice))
         : `<div class="empty-state">没有找到符合条件的发行版本。</div>`;
-      const relListSig = pg.slice.length ? `rel|${currentLayout}|${pg.slice.map(r => r.id).join(",")}` : "";
+      const relListSig = pg.slice.length ? `rel|${currentLayout}|0|${pg.slice.map(r => r.id).join(",")}` : "";
       setCatalogResultsHtml(nextRelListHtml, relListSig);
       renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
         const next = facetsToParams(f, "releases");
@@ -6565,15 +6627,15 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
           f.deals = savedDeals; f.xdeals = savedXDeals; f.avails = savedAvails; f.xavails = savedXAvails;
         }
       }
-      const effSRegRel = effSteamLiveReg(activeRegion);
-      const isCoreSteamRel = REGION_KEYS.includes(effSRegRel);
-      const hasStaticLiveRel = Boolean(LIVE?.steam && Object.keys(LIVE.steam).length);
-      const needEdgeSteamRel = visSteamIds.filter(id => !isCoreSteamRel || !hasStaticLiveRel || String(id).startsWith("b:") || !LIVE?.steam?.[String(id)]);
-      if (needEdgeSteamRel.length) {
-        void fetchEdgeLiveItems(needEdgeSteamRel, false, false);
-      }
-      const needEdgeSwRel = !["cn", "hk", "jp", "us"].includes(activeRegion) || !(MULTISTORE_PRICES?.switch && Object.keys(MULTISTORE_PRICES.switch).length);
-      const needEdgeGogRel = !["cn", "us"].includes(activeRegion) || !(MULTISTORE_PRICES?.gog && Object.keys(MULTISTORE_PRICES.gog).length);
+  const effSRegRel = effSteamLiveReg(activeRegion);
+  const isCoreSteamRel = REGION_KEYS.includes(effSRegRel);
+  const hasStaticLiveRel = Boolean(LIVE?.steam && Object.keys(LIVE.steam).length);
+  const needEdgeSteamRel = visSteamIds.filter(id => !isCoreSteamRel || String(id).startsWith("b:") || (OVERLAYS_SETTLED && (!hasStaticLiveRel || !LIVE?.steam?.[String(id)])));
+  if (needEdgeSteamRel.length) {
+    void fetchEdgeLiveItems(needEdgeSteamRel, false, false);
+  }
+  const needEdgeSwRel = !["cn", "hk", "jp", "us"].includes(activeRegion) || (OVERLAYS_SETTLED && !(MULTISTORE_PRICES?.switch && Object.keys(MULTISTORE_PRICES.switch).length));
+  const needEdgeGogRel = !["cn", "us"].includes(activeRegion) || (OVERLAYS_SETTLED && !(MULTISTORE_PRICES?.gog && Object.keys(MULTISTORE_PRICES.gog).length));
       if (visSwitchIds.length && needEdgeSwRel) void fetchEdgeMultiStoreItems("nintendo_eshop", visSwitchIds, false);
       if (visGogIds.length && needEdgeGogRel) void fetchEdgeMultiStoreItems("gog", visGogIds, false);
     };
@@ -6722,12 +6784,12 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const effSRegWork = effSteamLiveReg(activeRegion);
   const isCoreSteamWork = REGION_KEYS.includes(effSRegWork);
   const hasStaticLiveWork = Boolean(LIVE?.steam && Object.keys(LIVE.steam).length);
-  const needEdgeSteamWork = visWorkSteamIds.filter(id => !isCoreSteamWork || !hasStaticLiveWork || String(id).startsWith("b:") || !LIVE?.steam?.[String(id)]);
+  const needEdgeSteamWork = visWorkSteamIds.filter(id => !isCoreSteamWork || String(id).startsWith("b:") || (OVERLAYS_SETTLED && (!hasStaticLiveWork || !LIVE?.steam?.[String(id)])));
   if (needEdgeSteamWork.length) {
     void fetchEdgeLiveItems(needEdgeSteamWork, false, false);
   }
-  const needEdgeSwWork = !["cn", "hk", "jp", "us"].includes(activeRegion) || !(MULTISTORE_PRICES?.switch && Object.keys(MULTISTORE_PRICES.switch).length);
-  const needEdgeGogWork = !["cn", "us"].includes(activeRegion) || !(MULTISTORE_PRICES?.gog && Object.keys(MULTISTORE_PRICES.gog).length);
+  const needEdgeSwWork = !["cn", "hk", "jp", "us"].includes(activeRegion) || (OVERLAYS_SETTLED && !(MULTISTORE_PRICES?.switch && Object.keys(MULTISTORE_PRICES.switch).length));
+  const needEdgeGogWork = !["cn", "us"].includes(activeRegion) || (OVERLAYS_SETTLED && !(MULTISTORE_PRICES?.gog && Object.keys(MULTISTORE_PRICES.gog).length));
   if (visSwIds.length && needEdgeSwWork) void fetchEdgeMultiStoreItems("nintendo_eshop", visSwIds, false);
   if (visGgIds.length && needEdgeGogWork) void fetchEdgeMultiStoreItems("gog", visGgIds, false);
 
@@ -12401,6 +12463,7 @@ async function boot() {
       });
     }
     LIVE = earlyOverlays ? earlyOverlays[0] : null;
+    OVERLAYS_SETTLED = Boolean(earlyOverlays);
     applyMultistorePricesOverlay(earlyOverlays ? earlyOverlays[1] : null);
     RES_SERIES_LIST = Array.isArray(CATALOG.res_series) ? CATALOG.res_series : [];
     RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
@@ -12412,6 +12475,7 @@ async function boot() {
     rebuildSwitchOrdAnchors();
     if (!earlyOverlays) {
       void overlaysP.then(([lateLive, lateMs]) => {
+        OVERLAYS_SETTLED = true;
         let overlayChanged = false;
         const hasLiveData = Boolean(
           lateLive && typeof lateLive === "object"
