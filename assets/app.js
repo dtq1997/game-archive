@@ -2958,6 +2958,7 @@ function hydrateWork(row, isVnSpecialist = false) {
       plats: plats ?? [], dev,
       wins: 0, noms: 0, vers: [], ownVers: [], borrowedVers: [],
       deck: null, spct: null, scnt: null, mc: null, oc: null, vndb: vndb ?? null, vndb_v: null, thinky: 0,
+      hasDesc: DESC_WID_SET.has(id),
       shard, st: null, stAll: [], msAll: [], nso: [], awMask: 0, seriesIds: [], domCounts: null, maxDomOrgs: 0, hl: [],
       specMask: 0, specHl: null, poolMask: 0, poolTags: [],
       resSeriesIds: [], resGroupMask: 0,
@@ -5593,7 +5594,10 @@ function paginateList(list, page, perPage = 36) {
 
 function renderPagination(el, page, totalPages, onPage) {
   if (totalPages <= 1) {
-    el.innerHTML = "";
+    if (el._lastPagHtml !== "") {
+      el.innerHTML = "";
+      el._lastPagHtml = "";
+    }
     return;
   }
   const nums = new Set([1, totalPages, page - 1, page, page + 1].filter(n => n >= 1 && n <= totalPages));
@@ -5606,11 +5610,168 @@ function renderPagination(el, page, totalPages, onPage) {
     prev = n;
   }
   html += `<button type="button" class="page-btn" data-p="${page + 1}" ${page >= totalPages ? "disabled" : ""}>下一页</button>`;
-  el.innerHTML = html;
+  if (el._lastPagHtml !== html) {
+    el.innerHTML = html;
+    el._lastPagHtml = html;
+  }
   el.onclick = e => {
     const btn = e.target.closest("button[data-p]");
     if (btn && !btn.disabled) onPage(Number(btn.dataset.p));
   };
+}
+
+function parseHtmlToContainer(html) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  if (tpl.content && (tpl.content.childNodes?.length || !String(html || "").trim())) {
+    return tpl.content;
+  }
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  return div;
+}
+
+function syncElementAttrs(oldEl, newEl, preserveOpen = false) {
+  const newAttrs = newEl.attributes ? Array.from(newEl.attributes) : [];
+  const oldAttrs = oldEl.attributes ? Array.from(oldEl.attributes) : [];
+  const newMap = new Map(newAttrs.map(a => [a.name, a.value]));
+  for (const a of oldAttrs) {
+    if (preserveOpen && a.name === "open") continue;
+    if (a.name === "data-rendered-work-id" || a.name === "data-rendered-release-id" || a.name === "data-loaded" || a.name === "data-req-seq") continue;
+    if (!newMap.has(a.name)) oldEl.removeAttribute(a.name);
+  }
+  for (const [k, v] of newMap) {
+    if (preserveOpen && k === "open") continue;
+    if (oldEl.tagName === "IMG" && k === "src" && oldEl.getAttribute("src") === v) continue;
+    if (oldEl.getAttribute(k) !== v) oldEl.setAttribute(k, v);
+  }
+}
+
+function getDetailPanelKey(el) {
+  if (!el || el.nodeType !== 1) return null;
+  if (el.classList?.contains("work-desc-panel")) return "panel:desc";
+  if (el.classList?.contains("series-strip-nav")) return "panel:series";
+  const h2 = el.querySelector?.("h2");
+  if (h2?.textContent) return `h2:${h2.textContent.replace(/\s*\(\d+.*?\)\s*$/, "").trim()}`;
+  return null;
+}
+
+function syncDomChildren(oldParent, newParent) {
+  if (oldParent.nodeType === 1 && oldParent.classList?.contains("detail-panels")) {
+    const oldKids = Array.from(oldParent.children || []);
+    const newKids = Array.from(newParent.children || []);
+    const oldByKey = new Map();
+    for (const ok of oldKids) {
+      const k = getDetailPanelKey(ok);
+      if (k && !oldByKey.has(k)) oldByKey.set(k, ok);
+    }
+    const usedOld = new Set();
+    let cursor = oldParent.firstElementChild || null;
+    for (const nk of newKids) {
+      const k = getDetailPanelKey(nk);
+      const matched = (k && oldByKey.has(k) && !usedOld.has(oldByKey.get(k))) ? oldByKey.get(k) : null;
+      if (matched) {
+        usedOld.add(matched);
+        if (matched !== cursor) {
+          oldParent.insertBefore(matched, cursor);
+        } else {
+          cursor = matched.nextElementSibling || null;
+        }
+        syncDomElement(matched, nk);
+      } else {
+        const clone = nk.cloneNode(true);
+        oldParent.insertBefore(clone, cursor);
+      }
+    }
+    for (const ok of oldKids) {
+      if (!usedOld.has(ok) && ok.parentNode === oldParent) {
+        oldParent.removeChild(ok);
+      }
+    }
+    return;
+  }
+
+  const oldNodes = Array.from(oldParent.childNodes || []);
+  const newNodes = Array.from(newParent.childNodes || []);
+  const maxLen = Math.max(oldNodes.length, newNodes.length);
+  for (let i = 0; i < maxLen; i++) {
+    const oldN = oldNodes[i];
+    const newN = newNodes[i];
+    if (!newN) {
+      if (oldN && oldN.parentNode === oldParent) oldParent.removeChild(oldN);
+      continue;
+    }
+    if (!oldN) {
+      oldParent.appendChild(newN.cloneNode(true));
+      continue;
+    }
+    if (oldN.nodeType === 3 && newN.nodeType === 3) {
+      if (oldN.nodeValue !== newN.nodeValue) oldN.nodeValue = newN.nodeValue;
+      continue;
+    }
+    if (oldN.nodeType === 1 && newN.nodeType === 1 && oldN.tagName === newN.tagName) {
+      syncDomElement(oldN, newN);
+      continue;
+    }
+    oldParent.replaceChild(newN.cloneNode(true), oldN);
+  }
+}
+
+function syncDomElement(oldEl, newEl) {
+  if (oldEl.tagName === "DETAILS" && newEl.tagName === "DETAILS") {
+    if (oldEl.classList?.contains("allreg-fold") && oldEl.dataset?.loaded === "1") {
+      return;
+    }
+    const wasOpen = Boolean(oldEl.open || oldEl.hasAttribute?.("open"));
+    syncElementAttrs(oldEl, newEl, wasOpen);
+    syncDomChildren(oldEl, newEl);
+    if (wasOpen) {
+      oldEl.open = true;
+      if (!oldEl.hasAttribute?.("open")) oldEl.setAttribute?.("open", "");
+    }
+    return;
+  }
+  if (oldEl.tagName === "IMG" && newEl.tagName === "IMG" && oldEl.getAttribute("src") === newEl.getAttribute("src")) {
+    syncElementAttrs(oldEl, newEl, false);
+    return;
+  }
+  if (typeof oldEl.outerHTML === "string" && typeof newEl.outerHTML === "string" && oldEl.outerHTML === newEl.outerHTML) {
+    return;
+  }
+  syncElementAttrs(oldEl, newEl, false);
+  const oldKids = oldEl.children || [];
+  const newKids = newEl.children || [];
+  if (oldKids.length === 0 && newKids.length === 0) {
+    if (oldEl.textContent !== newEl.textContent) oldEl.textContent = newEl.textContent;
+    return;
+  }
+  syncDomChildren(oldEl, newEl);
+}
+
+function patchDomChildrenInPlace(liveRoot, nextHtml) {
+  const frag = parseHtmlToContainer(nextHtml);
+  syncDomChildren(liveRoot, frag);
+}
+
+function setCatalogCountHtml(nextHtml) {
+  const el = $("#cat-count");
+  if (!el || el._lastCountHtml === nextHtml) return;
+  el.innerHTML = nextHtml;
+  el._lastCountHtml = nextHtml;
+}
+
+function setCatalogResultsHtml(nextHtml, sig) {
+  const el = $("#cat-results");
+  if (!el) return;
+  if (sig && el._renderedSig === sig && (el.children?.length || 0) > 0) {
+    if (el._lastResultsHtml === nextHtml) return;
+    patchDomChildrenInPlace(el, nextHtml);
+    el._lastResultsHtml = nextHtml;
+    return;
+  }
+  el.innerHTML = nextHtml;
+  el._renderedSig = sig || "";
+  el._lastResultsHtml = nextHtml;
 }
 
 /* ==================== STRICT REGIONAL SORTING (WORKS & RELEASES) ==================== */
@@ -6352,12 +6513,14 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
     const paintReleases = (filteredRel) => {
       const sortedRel = sortReleases(filteredRel, f.sort);
       const pg = paginateList(sortedRel, params.get("page"), currentLayout === "grid" ? 36 : 50);
-      $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 项发行版本`;
-      $("#cat-results").innerHTML = pg.slice.length
+      setCatalogCountHtml(`共 <strong>${fmtNum(pg.total)}</strong> 项发行版本`);
+      const nextRelListHtml = pg.slice.length
         ? (currentLayout === "grid"
           ? `<div class="cards-grid">${pg.slice.map(renderReleaseCard).join("")}</div>`
           : renderReleaseTable(pg.slice))
         : `<div class="empty-state">没有找到符合条件的发行版本。</div>`;
+      const relListSig = pg.slice.length ? `rel|${currentLayout}|${pg.slice.map(r => r.id).join(",")}` : "";
+      setCatalogResultsHtml(nextRelListHtml, relListSig);
       renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
         const next = facetsToParams(f, "releases");
         next.set("page", String(nextP));
@@ -6496,12 +6659,16 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
         ${matchedSeriesHits.map(s => `<a class="series-match-chip" href="#series?id=${encodeURIComponent(s.id)}">《${esc(s.disp)}》系列（${s.allWorkSet.size} 部）→</a>`).join("")}
       </div>`
     : "";
-  $("#cat-count").innerHTML = `共 <strong>${fmtNum(pg.total)}</strong> 部作品`;
-  $("#cat-results").innerHTML = seriesBannerHtml + (pg.slice.length
+  setCatalogCountHtml(`共 <strong>${fmtNum(pg.total)}</strong> 部作品`);
+  const nextWorksListHtml = seriesBannerHtml + (pg.slice.length
     ? (currentLayout === "grid"
       ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.has(w.id) ? matchedVersMap.get(w.id) : null, showAcqOnCards, showOwnedPrice, getSteamOff(w), getMsOff(w), f.sort === "acq_asc" ? "asc" : "desc")).join("")}</div>`
       : renderGameTable(pg.slice, getVers, getSteamOff, getMsOff))
     : `<div class="empty-state">没有找到符合条件的作品。</div>`);
+  const worksListSig = pg.slice.length
+    ? `works|${currentLayout}|${seriesBannerHtml ? "1" : "0"}|${pg.slice.map(w => w.id).join(",")}`
+    : "";
+  setCatalogResultsHtml(nextWorksListHtml, worksListSig);
 
   renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
     const next = facetsToParams(f, "works");
@@ -8997,7 +9164,12 @@ function renderDetailBackBarHtml(fallbackHash) {
 }
 
 function setDetailContainerHtml(container, nextHtml, idKey, idVal) {
-  if (container.dataset[idKey] === idVal && container._lastRenderedHtml === nextHtml) return false;
+  if (container.dataset[idKey] === idVal) {
+    if (container._lastRenderedHtml === nextHtml) return false;
+    patchDomChildrenInPlace(container, nextHtml);
+    container._lastRenderedHtml = nextHtml;
+    return true;
+  }
   container.innerHTML = nextHtml;
   container._lastRenderedHtml = nextHtml;
   container.dataset[idKey] = idVal;
