@@ -370,7 +370,7 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 .btn-facets:hover { background: var(--surface-alt); }
-.btn-facets[aria-expanded="true"], .btn-facets.has-active {
+.btn-facets[aria-expanded="true"], .btn-facets[aria-pressed="true"], .btn-facets.has-active {
   border-color: #3b82f6;
   background: var(--accent-soft);
   color: var(--accent);

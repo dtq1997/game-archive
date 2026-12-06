@@ -1,5 +1,13 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, attachVnVotes, getWorkRankScore, getWorkRatingScore, computeCalibratedSteamScore } from "./scoring.js?v=20261206-23";
+import { initScoring, attachVnVotes, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-24";
+
+const ASSET_VER = (() => {
+  try {
+    return new URL(import.meta.url).searchParams.get("v") || "";
+  } catch {
+    return "";
+  }
+})();
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -832,9 +840,56 @@ let lastListHash = "#works";
 const ROUTE_STACK = [];
 
 async function loadJson(path, timeoutMs = 15000) {
-  const res = await fetch(path, { signal: AbortSignal.timeout(timeoutMs) });
+  let url = path;
+  if (ASSET_VER && typeof url === "string" && url.startsWith("./data/") && !/[?&](?:v|t)=/.test(url)) {
+    url += (url.includes("?") ? "&" : "?") + `v=${encodeURIComponent(ASSET_VER)}`;
+  }
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`HTTP ${res.status} loading ${path}`);
   return res.json();
+}
+
+function initGithubPagesAutoUpgrade() {
+  if (typeof window === "undefined" || typeof location === "undefined" || !ASSET_VER) return;
+  if (!/\.github\.io$/i.test(location.hostname)) return;
+  let lastCheckTs = 0;
+  let checking = false;
+  const checkRemoteVersion = async () => {
+    if (checking || document.visibilityState === "hidden") return;
+    const now = Date.now();
+    if (now - lastCheckTs < 30000) return;
+    lastCheckTs = now;
+    checking = true;
+    try {
+      const res = await fetch(`./index.html?_=${now}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) return;
+      const html = await res.text();
+      const m = /assets\/app\.js\?v=([A-Za-z0-9._-]+)/.exec(html);
+      const remoteVer = m?.[1] || "";
+      if (remoteVer && remoteVer !== ASSET_VER) {
+        try {
+          if (sessionStorage.getItem("ga_upgraded_ver") === remoteVer) return;
+          sessionStorage.setItem("ga_upgraded_ver", remoteVer);
+        } catch {
+          // sessionStorage unavailable in restricted privacy mode
+        }
+        const nextUrl = new URL(location.href);
+        nextUrl.searchParams.set("v", remoteVer);
+        location.replace(nextUrl.toString());
+      }
+    } catch {
+      // Offline or transient network error
+    } finally {
+      checking = false;
+    }
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void checkRemoteVersion();
+  });
+  window.addEventListener("focus", () => void checkRemoteVersion());
 }
 
 function extractSteamAid(url) {
@@ -2871,28 +2926,33 @@ function renderMultiStoreRegionMatrixHtml(store, extId, fallbackStCode = 1, nsui
 function applyLiveToWork(w) {
   if (!LIVE || !w) return w;
   const lw = LIVE.works?.[w.id];
-  if (lw) {
-    if (w.mc == null && lw.mc != null) w.mc = lw.mc;
-    if (w.oc == null && lw.oc != null) w.oc = lw.oc;
-    if (lw.vn != null) {
-      w.vndb_v = w.vndb_v ?? lw.vnv ?? null;
-      if (w.vndb == null && (lw.vnv ?? 99) >= 15) w.vndb = lw.vn;
-    }
-    if (lw.thinky != null) w.thinky = lw.thinky ? 1 : 0;
+  if (lw && w.thinky == null && lw.thinky != null) {
+    w.thinky = lw.thinky ? 1 : 0;
   }
   for (const sOff of w.stAll) {
     const inf = getSteamRegionInfo(sOff[0], "cn", sOff[1]);
     if (inf) {
-      if (inf.spct != null && (w.scnt == null || (inf.scnt ?? 0) > (w.scnt ?? 0) * 1.05)) {
-        w.spct = inf.spct;
-        w.scnt = inf.scnt;
-      }
       if (inf.deck === "verified") w.deck = "verified";
       else if (!w.deck && inf.deck === "playable") w.deck = "playable";
     }
   }
-  w._ebScore = null;
   return w;
+}
+
+function applyLiveToRelease(r) {
+  if (!r || r.store !== "steam" || !r.extId || String(r.extId).startsWith("b:")) return r;
+  if ((LIVE?.v ?? 1) >= 3) {
+    const lRow = LIVE?.steam?.[String(r.extId)];
+    if (Array.isArray(lRow)) {
+      if (lRow[1] > 0) {
+        r.spct = lRow[1];
+        r.scnt = lRow[2] ?? 0;
+      }
+      if (lRow[3] === 2) r.deck = "verified";
+      else if (lRow[3] === 1 && r.deck !== "verified") r.deck = "playable";
+    }
+  }
+  return r;
 }
 
 function hydrateWork(row, isVnSpecialist = false) {
@@ -3098,27 +3158,12 @@ function hydrateRelease(row, meta) {
   const mpPacked = row[17] ?? 0;
   const rtaxMask = row[18] ?? 0;
   const editionId = row[19] || null;
-  let spct = null;
-  let scnt = null;
-  let liveDeck = null;
-  if (store === "steam" && extId && !isStBundle && (LIVE?.v ?? 1) >= 3) {
-    const lRow = LIVE?.steam?.[String(extId)];
-    if (Array.isArray(lRow)) {
-      if (lRow[1] > 0) {
-        spct = lRow[1];
-        scnt = lRow[2] ?? 0;
-      }
-      if (lRow[3] === 2) liveDeck = "verified";
-      else if (lRow[3] === 1) liveDeck = "playable";
-    }
-  }
-
   const isSw2Rel = store === "nintendo_eshop" && (/^0400[0-9a-f]{12}$/i.test(String(extId ?? "")) || (systems || []).includes("Nintendo Switch 2"));
   const minRelStoreYr = isSw2Rel ? 2025 : (STORE_MIN_LAUNCH_YEAR[store] || 0);
   const safeRowYr = (row[5] != null && (!minRelStoreYr || Number(row[5]) >= minRelStoreYr)) ? Number(row[5]) : null;
   const safeWorkYr = (primaryWork?.year != null && (!minRelStoreYr || Number(primaryWork.year) >= minRelStoreYr)) ? Number(primaryWork.year) : null;
 
-  return {
+  const rel = {
     id: makeReleaseId(store, extId),
     store, extId, kind, prodFlags, mpPacked, rtaxMask, editionId, name, secName,
     year: safeRowYr ?? safeWorkYr ?? null,
@@ -3127,13 +3172,14 @@ function hydrateRelease(row, meta) {
     acqPrec: acqOrd != null && !acqAt ? "purchase_order" : (acqAt ? "day" : "unknown"),
     systems,
     workIds, primaryWork, allWorks,
-    deck: store === "steam" ? (liveDeck || rawDeck || primaryWork?.deck || null) : null,
-    spct,
-    scnt,
+    deck: store === "steam" ? (rawDeck || primaryWork?.deck || null) : null,
+    spct: null,
+    scnt: null,
     cov: row[14] || primaryWork?.cov || null,
     url,
     _search: null,
   };
+  return applyLiveToRelease(rel);
 }
 
 /* ==================== ORTHOGONAL + INCLUDE/EXCLUDE PREDICATE ENGINE ==================== */
@@ -5726,27 +5772,54 @@ function syncDomChildren(oldParent, newParent) {
 
   const oldNodes = Array.from(oldParent.childNodes || []);
   const newNodes = Array.from(newParent.childNodes || []);
-  const maxLen = Math.max(oldNodes.length, newNodes.length);
-  for (let i = 0; i < maxLen; i++) {
-    const oldN = oldNodes[i];
-    const newN = newNodes[i];
-    if (!newN) {
-      if (oldN && oldN.parentNode === oldParent) oldParent.removeChild(oldN);
-      continue;
+  const oldTexts = oldNodes.filter(n => n.nodeType === 3);
+  const oldElems = oldNodes.filter(n => n.nodeType === 1);
+  let textIdx = 0;
+  let elemIdx = 0;
+  const kept = new Set();
+  const desired = [];
+  for (const newN of newNodes) {
+    if (newN.nodeType === 3) {
+      if (textIdx < oldTexts.length) {
+        const reuseT = oldTexts[textIdx++];
+        if (reuseT.nodeValue !== newN.nodeValue) reuseT.nodeValue = newN.nodeValue;
+        kept.add(reuseT);
+        desired.push(reuseT);
+      } else {
+        desired.push(newN.cloneNode(true));
+      }
+    } else if (newN.nodeType === 1) {
+      let matched = null;
+      for (let j = elemIdx; j < oldElems.length; j++) {
+        if (oldElems[j].tagName === newN.tagName) {
+          matched = oldElems[j];
+          elemIdx = j + 1;
+          break;
+        }
+      }
+      if (matched) {
+        syncDomElement(matched, newN);
+        kept.add(matched);
+        desired.push(matched);
+      } else {
+        desired.push(newN.cloneNode(true));
+      }
+    } else {
+      desired.push(newN.cloneNode(true));
     }
-    if (!oldN) {
-      oldParent.appendChild(newN.cloneNode(true));
-      continue;
+  }
+  for (const oldN of oldNodes) {
+    if (!kept.has(oldN) && oldN.parentNode === oldParent) {
+      oldParent.removeChild(oldN);
     }
-    if (oldN.nodeType === 3 && newN.nodeType === 3) {
-      if (oldN.nodeValue !== newN.nodeValue) oldN.nodeValue = newN.nodeValue;
-      continue;
+  }
+  let cursor = oldParent.firstChild;
+  for (const node of desired) {
+    if (node === cursor) {
+      cursor = cursor.nextSibling;
+    } else {
+      oldParent.insertBefore(node, cursor);
     }
-    if (oldN.nodeType === 1 && newN.nodeType === 1 && oldN.tagName === newN.tagName) {
-      syncDomElement(oldN, newN);
-      continue;
-    }
-    oldParent.replaceChild(newN.cloneNode(true), oldN);
   }
 }
 
@@ -5811,7 +5884,12 @@ function syncDomElement(oldEl, newEl) {
   const oldKids = oldEl.children || [];
   const newKids = newEl.children || [];
   if (oldKids.length === 0 && newKids.length === 0) {
-    if (oldEl.textContent !== newEl.textContent) oldEl.textContent = newEl.textContent;
+    const nextTxt = newEl.textContent ?? "";
+    if (oldEl.childNodes.length === 1 && oldEl.firstChild.nodeType === 3) {
+      if (oldEl.firstChild.nodeValue !== nextTxt) oldEl.firstChild.nodeValue = nextTxt;
+    } else if (oldEl.textContent !== nextTxt) {
+      oldEl.textContent = nextTxt;
+    }
     return;
   }
   syncDomChildren(oldEl, newEl);
@@ -5993,14 +6071,7 @@ function sortReleases(list, mode) {
       return cmpZh(a.name, b.name);
     });
   } else if (mode === "rating") {
-    const relRatingOf = r => {
-      const st = (r.scnt ?? 0) >= 15 ? computeCalibratedSteamScore(r.spct, r.scnt) : null;
-      const pw = r.primaryWork ? getWorkRatingScore(r.primaryWork) : -1;
-      if (st && pw >= 0) return 0.55 * st.y + 0.45 * pw;
-      if (st) return st.y;
-      return pw;
-    };
-    copy.sort((a, b) => relRatingOf(b) - relRatingOf(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
+    copy.sort((a, b) => computeReleaseRatingScore(b) - computeReleaseRatingScore(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
   } else if (mode === "awards") {
     copy.sort((a, b) => {
       const pa = (a.primaryWork?.wins ?? 0) * 5 + (a.primaryWork?.noms ?? 0);
@@ -6362,6 +6433,10 @@ function syncFacetControlsUI(f, mode) {
   badgeEl.textContent = String(chips.length);
   $("#btn-toggle-facets").classList.toggle("has-active", chips.length > 0);
   $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
+  const quickDescBtn = $("#btn-quick-has-desc");
+  if (quickDescBtn) {
+    quickDescBtn.setAttribute("aria-pressed", String(f.quals.has("has_desc")));
+  }
   $("#facet-drawer").hidden = !facetDrawerOpen;
 
   const chipsBar = $("#active-chips-bar");
@@ -7860,7 +7935,12 @@ function renderCollectionView(params) {
   const honor = params.get("honor") || (params.get("awarded") === "1" ? "any_award" : "");
   const mp = params.get("mp") ?? "";
   const xmps = splitCsvSet(params.get("xmp"));
-  const sort = params.get("sort") || "acq_desc";
+  const VALID_COLL_SORTS = new Set([
+    "acq_desc", "acq_asc", "prestige", "awards", "consensus", "rating",
+    "disc_desc", "price_asc", "price_desc", "newest", "oldest", "title",
+  ]);
+  const rawSort = params.get("sort") || "acq_desc";
+  const sort = VALID_COLL_SORTS.has(rawSort) ? rawSort : "acq_desc";
 
   form.elements.q.value = q;
   form.elements.store.value = store;
@@ -7947,6 +8027,25 @@ function renderCollectionView(params) {
     return true;
   });
 
+  const collOfferExtId = (oStore, oRid) => {
+    if (!oRid) return null;
+    if (oStore === "steam") {
+      if (oRid.startsWith("steam:app:")) return oRid.slice(10);
+      if (oRid.startsWith("steam:bundle:")) return "b:" + oRid.slice(13);
+      return null;
+    }
+    const pref = `${oStore}:`;
+    return oRid.startsWith(pref) ? oRid.slice(pref.length) : null;
+  };
+  const collOfferPriceInfo = o => {
+    const oStore = o[0];
+    const extId = collOfferExtId(oStore, o[16]);
+    if (!extId) return null;
+    return oStore === "steam"
+      ? getSteamRegionInfo(extId, activeRegion, 1)
+      : getMultiStoreOfferInfo(oStore, extId, activeRegion, 1);
+  };
+
   if (sort === "acq_desc" || sort === "acq_asc") {
     const isDesc = sort === "acq_desc";
     const dir = isDesc ? 1 : -1;
@@ -7965,6 +8064,8 @@ function renderCollectionView(params) {
     });
   } else if (sort === "newest") {
     matchedOffers.sort((a, b) => Number(!a[4]) - Number(!b[4]) || (b[4] ?? 0) - (a[4] ?? 0) || cmpZh(a[2], b[2]));
+  } else if (sort === "oldest") {
+    matchedOffers.sort((a, b) => Number(!a[4]) - Number(!b[4]) || (a[4] ?? 0) - (b[4] ?? 0) || cmpZh(a[2], b[2]));
   } else if (sort === "title") {
     matchedOffers.sort((a, b) => cmpZh(a[2], b[2]));
   } else if (sort === "prestige") {
@@ -7989,6 +8090,92 @@ function renderCollectionView(params) {
       return best;
     };
     matchedOffers.sort((a, b) => offerAwards(b) - offerAwards(a) || cmpZh(a[2], b[2]));
+  } else if (sort === "consensus") {
+    const offerCons = o => {
+      const wids = Array.isArray(o[17]) && o[17].length ? o[17] : (o[11] ? [o[11]] : []);
+      let best = [-1, 0, 0, 0, 0];
+      for (const id of wids) {
+        const w = WORK_BY_ID.get(id);
+        if (!w) continue;
+        const craftMax = w.domCounts ? Math.max(...[1, 2, 3, 4, 5, 6].map(i => w.domCounts[i] ?? 0)) : 0;
+        const multiCnt = w.domCounts ? w.domCounts.filter(c => c >= 2).length : 0;
+        const cur = [craftMax >= 2 ? 1 : (w.maxDomOrgs >= 2 ? 0 : -1), Math.max(craftMax, w.maxDomOrgs ?? 0), multiCnt, w.seriesIds.length, w.wins * 5 + w.noms];
+        for (let i = 0; i < cur.length; i++) {
+          if (cur[i] !== best[i]) {
+            if (cur[i] > best[i]) best = cur;
+            break;
+          }
+        }
+      }
+      return best;
+    };
+    matchedOffers.sort((a, b) => {
+      const sa = offerCons(a), sb = offerCons(b);
+      for (let i = 0; i < sa.length; i++) if (sb[i] !== sa[i]) return sb[i] - sa[i];
+      return cmpZh(a[2], b[2]);
+    });
+  } else if (sort === "rating") {
+    const offerRating = o => {
+      const oStore = o[0];
+      const oKind = o[1] || "game";
+      const extId = collOfferExtId(oStore, o[16]);
+      let spct = null;
+      let scnt = null;
+      if (oStore === "steam" && extId && !extId.startsWith("b:") && (LIVE?.v ?? 1) >= 3) {
+        const lRow = LIVE?.steam?.[extId];
+        if (Array.isArray(lRow) && lRow[1] > 0) {
+          spct = lRow[1];
+          scnt = lRow[2] ?? 0;
+        }
+      }
+      const wids = Array.isArray(o[17]) && o[17].length ? o[17] : (o[11] ? [o[11]] : []);
+      let primaryWork = null;
+      let bestWr = -2;
+      for (const id of wids) {
+        const w = WORK_BY_ID.get(id);
+        if (w) {
+          const wr = getWorkRatingScore(w);
+          if (!primaryWork || wr > bestWr) {
+            primaryWork = w;
+            bestWr = wr;
+          }
+        }
+      }
+      return computeReleaseRatingScore({ store: oStore, kind: oKind, spct, scnt, primaryWork });
+    };
+    matchedOffers.sort((a, b) => offerRating(b) - offerRating(a) || cmpZh(a[2], b[2]));
+  } else if (sort === "disc_desc") {
+    const infos = new Map(matchedOffers.map(o => [o, collOfferPriceInfo(o)]));
+    matchedOffers.sort((a, b) => {
+      const ia = infos.get(a);
+      const ib = infos.get(b);
+      const da = ia?.status === "live" ? (ia.discPct ?? 0) : 0;
+      const db = ib?.status === "live" ? (ib.discPct ?? 0) : 0;
+      if ((db > 0) !== (da > 0)) return (db > 0 ? 1 : 0) - (da > 0 ? 1 : 0);
+      if (db !== da) return db - da;
+      return (approxCnyComparable(ia) ?? 9e12) - (approxCnyComparable(ib) ?? 9e12) || cmpZh(a[2], b[2]);
+    });
+  } else if (sort === "price_asc" || sort === "price_desc") {
+    const dir = sort === "price_asc" ? 1 : -1;
+    const infos = new Map(matchedOffers.map(o => [o, collOfferPriceInfo(o)]));
+    const curScales = new Set(
+      [...infos.values()]
+        .filter(i => regComparableVal(i) !== null && i?.priceKind !== "free")
+        .map(i => {
+          const u = resolvePriceUnitMeta(i);
+          return `${u.curCode}:${u.whole ? 1 : 0}`;
+        })
+    );
+    const useHomogeneous = curScales.size <= 1;
+    matchedOffers.sort((a, b) => {
+      const ia = infos.get(a);
+      const ib = infos.get(b);
+      const va = useHomogeneous ? regComparableVal(ia) : approxCnyComparable(ia);
+      const vb = useHomogeneous ? regComparableVal(ib) : approxCnyComparable(ib);
+      if ((va !== null) !== (vb !== null)) return (va !== null ? 0 : 1) - (vb !== null ? 0 : 1);
+      if (va !== vb) return dir * ((va ?? 0) - (vb ?? 0));
+      return cmpZh(a[2], b[2]);
+    });
   }
 
   const pg = paginateList(matchedOffers, params.get("page"), 50);
@@ -12531,6 +12718,9 @@ async function boot() {
           const existingSteam = LIVE?.steam || {};
           LIVE = { ...lateLive, steam: { ...(lateLive.steam || {}), ...existingSteam } };
           for (const w of ALL_WORKS) applyLiveToWork(w);
+          if (RELEASES) {
+            for (const r of RELEASES) applyLiveToRelease(r);
+          }
           LIVE_SALE_VER += 1;
           overlayChanged = true;
         }
@@ -12684,6 +12874,17 @@ async function boot() {
       facetDrawerOpen = !facetDrawerOpen;
       $("#facet-drawer").hidden = !facetDrawerOpen;
       $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
+    });
+
+    $("#btn-quick-has-desc")?.addEventListener("click", () => {
+      if (!ACTIVE_FACETS) return;
+      ACTIVE_FACETS.xquals.delete("has_desc");
+      if (ACTIVE_FACETS.quals.has("has_desc")) {
+        ACTIVE_FACETS.quals.delete("has_desc");
+      } else {
+        ACTIVE_FACETS.quals.add("has_desc");
+      }
+      pushFacetState();
     });
 
     const cycleTriStateFacet = (posSet, negSet, val, forceExclude = false, exclusiveFamPrefix = "") => {
@@ -12880,6 +13081,7 @@ async function boot() {
     window.addEventListener("hashchange", () => void route(false));
     await route(false);
     void initEdgeBootstrap();
+    initGithubPagesAutoUpgrade();
   } catch {
     $("#cat-results").innerHTML = `<div class="empty-state">暂时无法加载页面数据，请刷新重试。</div>`;
   }
