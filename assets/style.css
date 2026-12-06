@@ -370,7 +370,7 @@ a:hover { text-decoration: underline; }
   white-space: nowrap;
 }
 .btn-facets:hover { background: var(--surface-alt); }
-.btn-facets[aria-expanded="true"], .btn-facets[aria-pressed="true"], .btn-facets.has-active {
+.btn-facets[aria-expanded="true"], .btn-facets.has-active {
   border-color: #3b82f6;
   background: var(--accent-soft);
   color: var(--accent);
@@ -955,6 +955,9 @@ a:hover { text-decoration: underline; }
   object-fit: cover;
   margin-top: 1px;
 }
+.game-icon[hidden] {
+  display: none !important;
+}
 .card-title {
   font-size: 0.95rem;
   font-weight: 650;
@@ -987,7 +990,16 @@ a:hover { text-decoration: underline; }
   display: flex;
   gap: 4px;
   flex-wrap: wrap;
+  align-content: flex-start;
   margin-top: 3px;
+}
+.cards-grid .game-card .card-tags {
+  min-height: 46px;
+}
+@media (min-width: 640px) {
+  .cards-grid .game-card .card-tags {
+    min-height: 72px;
+  }
 }
 .card-award-box {
   display: flex;

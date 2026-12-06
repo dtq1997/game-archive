@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, attachVnVotes, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-24";
+import { initScoring, seedBootScores, attachVnVotes, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-25";
 
 const ASSET_VER = (() => {
   try {
@@ -32,8 +32,14 @@ function workSearchText(w) {
     return w._search;
   }
   const parts = w._searchParts
-    ? w._searchParts
+    ? [...w._searchParts]
     : [w.title, w.subtitle, w.dev, ...(w.hl ?? []), ...(w.poolTags ?? []), ...(w.genres ?? []), ...(w.plats ?? [])];
+  if (w.taxSet?.size && TAXON_BY_ID.size) {
+    for (const tid of w.taxSet) {
+      const n = TAXON_BY_ID.get(tid);
+      if (n && n.facet !== "device") parts.push(n.nameZh, n.shortZh, n.nameEn);
+    }
+  }
   w._search = normSearch(parts.filter(Boolean).join(" "));
   return w._search;
 }
@@ -674,6 +680,9 @@ const RES_GROUP_BITS = {
 const RES_ROLE_LABELS = ["专篇主讲", "重点案例", "正典收录", "实况或评测推荐", "片段提及"];
 
 let CATALOG = null;
+let CATALOG_PARTIAL = false;
+let FULL_CATALOG_PROMISE = null;
+let OVERLAYS_PROMISE = null;
 let LIVE = null;
 let OVERLAYS_SETTLED = false;
 let MULTISTORE_PRICES = { gog: {}, switch: {} };
@@ -839,14 +848,24 @@ let collMode = "works";
 let lastListHash = "#works";
 const ROUTE_STACK = [];
 
-async function loadJson(path, timeoutMs = 15000) {
+function resolveDataUrl(path) {
   let url = path;
   if (ASSET_VER && typeof url === "string" && url.startsWith("./data/") && !/[?&](?:v|t)=/.test(url)) {
     url += (url.includes("?") ? "&" : "?") + `v=${encodeURIComponent(ASSET_VER)}`;
   }
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  return url;
+}
+
+async function loadJson(path, timeoutMs = 45000) {
+  const res = await fetch(resolveDataUrl(path), { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`HTTP ${res.status} loading ${path}`);
   return res.json();
+}
+
+async function loadText(path, timeoutMs = 45000) {
+  const res = await fetch(resolveDataUrl(path), { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} loading ${path}`);
+  return res.text();
 }
 
 function initGithubPagesAutoUpgrade() {
@@ -854,6 +873,7 @@ function initGithubPagesAutoUpgrade() {
   if (!/\.github\.io$/i.test(location.hostname)) return;
   let lastCheckTs = 0;
   let checking = false;
+  let attemptedUpgradeVer = "";
   const checkRemoteVersion = async () => {
     if (checking || document.visibilityState === "hidden") return;
     const now = Date.now();
@@ -870,13 +890,16 @@ function initGithubPagesAutoUpgrade() {
       const m = /assets\/app\.js\?v=([A-Za-z0-9._-]+)/.exec(html);
       const remoteVer = m?.[1] || "";
       if (remoteVer && remoteVer !== ASSET_VER) {
+        const nextUrl = new URL(location.href);
+        if (nextUrl.searchParams.get("v") === remoteVer) return;
+        if (attemptedUpgradeVer === remoteVer) return;
+        attemptedUpgradeVer = remoteVer;
         try {
           if (sessionStorage.getItem("ga_upgraded_ver") === remoteVer) return;
           sessionStorage.setItem("ga_upgraded_ver", remoteVer);
         } catch {
-          // sessionStorage unavailable in restricted privacy mode
+          // sessionStorage unavailable; in-memory attemptedUpgradeVer + URL ?v= check still prevent loops
         }
-        const nextUrl = new URL(location.href);
         nextUrl.searchParams.set("v", remoteVer);
         location.replace(nextUrl.toString());
       }
@@ -2944,7 +2967,7 @@ function applyLiveToRelease(r) {
   if ((LIVE?.v ?? 1) >= 3) {
     const lRow = LIVE?.steam?.[String(r.extId)];
     if (Array.isArray(lRow)) {
-      if (lRow[1] > 0) {
+      if (lRow[1] != null && (lRow[2] ?? 0) > 0) {
         r.spct = lRow[1];
         r.scnt = lRow[2] ?? 0;
       }
@@ -2966,7 +2989,6 @@ function hydrateWork(row, isVnSpecialist = false) {
         taxSet,
         primaryPlay,
         displayGenres: isVnSpec ? ["视觉小说"] : [],
-        taxSearch: [],
       };
     }
     let hasExplicitPrimary = false;
@@ -3000,20 +3022,13 @@ function hydrateWork(row, isVnSpecialist = false) {
     if (mpBits & MP_BITS.COOP_MANDATORY) taxSet.add("dev.coop_mandatory");
 
     const displayGenres = primaryPlay.map(n => n.shortZh);
-    const taxSearch = [];
-    for (const tid of taxSet) {
-      const n = TAXON_BY_ID.get(tid);
-      if (n && n.facet !== "device") {
-        taxSearch.push(n.nameZh, n.shortZh, n.nameEn);
-      }
-    }
-    return { taxSet, primaryPlay, displayGenres, taxSearch };
+    return { taxSet, primaryPlay, displayGenres };
   };
 
   if (isVnSpecialist) {
     const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw, taxNumsRaw] = row;
     const mpPacked = mpPackedRaw ?? 0;
-    const { taxSet, displayGenres, taxSearch } = reconstructTax(taxNumsRaw, mpPacked, true);
+    const { taxSet, displayGenres } = reconstructTax(taxNumsRaw, mpPacked, true);
     return {
       id, title, subtitle, year, cov, icon: null,
       genres: displayGenres.length ? displayGenres : ["视觉小说"],
@@ -3029,15 +3044,16 @@ function hydrateWork(row, isVnSpecialist = false) {
       acq: acq ?? null, acqMask: acqMask ?? 0,
       tier: "specialist_vn",
       _search: null,
-      _searchParts: [title, subtitle, dev, acq?.[1], ...taxSearch],
+      _searchParts: [title, subtitle, dev, acq?.[1]],
     };
   }
   const [id, title, subtitle, year, cov, icon, taxOrGenresRaw, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic, mpPackedRaw] = row;
   const mpPacked = mpPackedRaw ?? 0;
   const isTaxNums = Array.isArray(taxOrGenresRaw) && (taxOrGenresRaw.length === 0 || typeof taxOrGenresRaw[0] === "number");
-  const { taxSet, displayGenres, taxSearch } = isTaxNums
+  const { taxSet, displayGenres } = isTaxNums
     ? reconstructTax(taxOrGenresRaw, mpPacked, false)
-    : { taxSet: new Set(), displayGenres: taxOrGenresRaw ?? [], taxSearch: taxOrGenresRaw ?? [] };
+    : { taxSet: new Set(), displayGenres: taxOrGenresRaw ?? [] };
+  const legacyGenreSearch = isTaxNums ? [] : (taxOrGenresRaw ?? []);
   const genres = displayGenres;
   const vList = vers ?? [];
   const ownVers = vList.filter(v => v[8] === "owned");
@@ -3119,7 +3135,7 @@ function hydrateWork(row, isVnSpecialist = false) {
     acqMask: acqMask ?? 0,
     tier: "mainstream",
     _search: null,
-    _searchParts: [title, subtitle, dev, ...stNotes, ...hlList, ...specHlVals, ...pTags, ...acqSearchBits, ...nsoSearchBits, ...taxSearch, ...(plats ?? [])],
+    _searchParts: [title, subtitle, dev, ...stNotes, ...hlList, ...specHlVals, ...pTags, ...acqSearchBits, ...nsoSearchBits, ...legacyGenreSearch, ...(plats ?? [])],
   };
 }
 
@@ -4814,8 +4830,9 @@ function versionAcqSortTuple(vers, direction = "desc", useHardwareFloor = false)
 
 async function ensureVnLoaded() {
   if (VN_LOADED || !CATALOG?.vn_chunks?.length) return;
+  if (CATALOG_PARTIAL) await ensureFullCatalogLoaded();
   const [vnVotes, ...chunks] = await Promise.all([
-    loadJson("./data/vn_votes.json", 10000).catch(() => null),
+    loadJson("./data/vn_votes.json", 20000).catch(() => null),
     ...CATALOG.vn_chunks.map(p => loadJson(`./${p}`)),
   ]);
   if (vnVotes) attachVnVotes(vnVotes);
@@ -4842,7 +4859,13 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
   if (RELEASES) return;
   if (!RELEASES_PROMISE) {
     RELEASES_PROMISE = (async () => {
-      const raw = (preloadedRawPromise ? await preloadedRawPromise : null) || await loadJson("./data/releases.json");
+      const rawP = preloadedRawPromise
+        ? preloadedRawPromise.then(d => d || loadJson("./data/releases.json"))
+        : loadJson("./data/releases.json");
+      const [raw] = await Promise.all([
+        rawP,
+        CATALOG_PARTIAL ? ensureFullCatalogLoaded() : Promise.resolve(),
+      ]);
       const rawItems = raw.items ?? [];
       RELEASES = new Array(rawItems.length);
       RELEASE_BY_ID = new Map();
@@ -5227,7 +5250,8 @@ document.addEventListener("error", e => {
     parent.classList.remove("is-portrait");
     img.replaceWith(Object.assign(document.createElement("span"), { className: "monogram", textContent: mono }));
   } else {
-    img.remove();
+    img.hidden = true;
+    img.dataset.failedIcon = "1";
   }
 }, true);
 
@@ -5873,6 +5897,7 @@ function syncDomElement(oldEl, newEl) {
     && (
       oldEl.getAttribute("src") === newEl.getAttribute("src")
       || (oldEl.dataset?.origSrc && oldEl.dataset.origSrc === newEl.getAttribute("src"))
+      || (oldEl.dataset?.failedIcon === "1" && oldEl.getAttribute("src") === newEl.getAttribute("src"))
     )
   ) {
     return;
@@ -6220,7 +6245,7 @@ function updateRegionUI() {
   if (CATALOG) {
     const s = CATALOG.stats;
     let unownedAwardedSaleCnt = null;
-    if (LIVE?.steam && MAINSTREAM_WORKS.length && REGION_KEYS.includes(activeRegion)) {
+    if (!CATALOG_PARTIAL && LIVE?.steam && MAINSTREAM_WORKS.length && REGION_KEYS.includes(activeRegion)) {
       const cacheKey = `${activeRegion}:${LIVE_SALE_VER}`;
       if (UNOWNED_SALE_CNT_CACHE.key === cacheKey) {
         unownedAwardedSaleCnt = UNOWNED_SALE_CNT_CACHE.val;
@@ -6268,18 +6293,26 @@ function initCatalogFilters() {
       }).join("");
   }
 
-  const platCounts = new Map();
-  const genreCounts = new Map();
-  const years = new Set();
-  for (const w of MAINSTREAM_WORKS) {
-    for (const p of w.plats) platCounts.set(p, (platCounts.get(p) ?? 0) + 1);
-    for (const g of w.genres) genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1);
-    if (w.year) years.add(w.year);
-  }
+  const platEntries = Array.isArray(CATALOG.plat_counts) && CATALOG.plat_counts.length
+    ? CATALOG.plat_counts
+    : (() => {
+        const m = new Map();
+        for (const w of MAINSTREAM_WORKS) {
+          for (const p of w.plats) m.set(p, (m.get(p) ?? 0) + 1);
+        }
+        return [...m.entries()].sort((a, b) => b[1] - a[1]);
+      })();
+  const sortedYears = Array.isArray(CATALOG.years) && CATALOG.years.length
+    ? CATALOG.years
+    : (() => {
+        const ys = new Set();
+        for (const w of MAINSTREAM_WORKS) if (w.year) ys.add(w.year);
+        return [...ys].sort((a, b) => b - a);
+      })();
 
   $("#f-system").innerHTML = `<option value="">全部系统</option>` +
     `<option value="__deck">Steam Deck 验证 / 可玩</option>` +
-    [...platCounts.entries()].sort((a, b) => b[1] - a[1]).map(([p, c]) => `<option value="${esc(p)}">${esc(p)} (${fmtNum(c)})</option>`).join("");
+    platEntries.map(([p, c]) => `<option value="${esc(p)}">${esc(p)} (${fmtNum(c)})</option>`).join("");
 
   $("#f-genre").innerHTML = buildTaxonSelectOptionsHtml("main_cnt", "全部分类");
   const collTagSel = $("#coll-tag");
@@ -6293,7 +6326,7 @@ function initCatalogFilters() {
     `<option value="decade:1990s">1990 年代 (1990–1999)</option>` +
     `<option value="decade:classic">1980 年代及更早</option>` +
     `</optgroup><optgroup label="具体年份">` +
-    [...years].sort((a, b) => b - a).map(y => `<option value="${y}">${y} 年</option>`).join("") +
+    sortedYears.map(y => `<option value="${y}">${y} 年</option>`).join("") +
     `</optgroup>`;
 
   updateRegionUI();
@@ -6433,10 +6466,6 @@ function syncFacetControlsUI(f, mode) {
   badgeEl.textContent = String(chips.length);
   $("#btn-toggle-facets").classList.toggle("has-active", chips.length > 0);
   $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
-  const quickDescBtn = $("#btn-quick-has-desc");
-  if (quickDescBtn) {
-    quickDescBtn.setAttribute("aria-pressed", String(f.quals.has("has_desc")));
-  }
   $("#facet-drawer").hidden = !facetDrawerOpen;
 
   const chipsBar = $("#active-chips-bar");
@@ -6480,6 +6509,29 @@ function syncFacetControlsUI(f, mode) {
 function pushFacetState() {
   if (!ACTIVE_FACETS) return;
   navigate(objMode, facetsToParams(ACTIVE_FACETS, objMode), true);
+}
+
+function isBootableWorksView(f, rawPage) {
+  if (!CATALOG_PARTIAL) return false;
+  if (f.incVn || f.q.trim()) return false;
+  if (
+    f.awards.size || f.xawards.size || f.seriesSet.size || f.xseries.size
+    || f.gseriesSet.size || f.xgseries.size || f.doms.size || f.xdoms.size
+    || f.resSet.size || f.xres.size || f.genres.size || f.xgenres.size
+    || f.years.size || f.xyears.size || f.stores.size || f.xstores.size
+    || f.prods.size || f.xprods.size || f.avails.size || f.xavails.size
+    || f.deals.size || f.xdeals.size || f.owns.size || f.xowns.size
+    || f.systems.size || f.xsystems.size || f.mps.size || f.xmps.size
+    || f.xquals.size
+  ) return false;
+  if (f.quals.size === 1 && f.quals.has("has_desc")) {
+    return DESC_WID_SET.size > 0 && [...DESC_WID_SET].every(id => WORK_BY_ID.has(id));
+  }
+  if (f.quals.size > 0) return false;
+  const perPage = currentLayout === "grid" ? 36 : 50;
+  const pNum = Math.max(1, Number(rawPage) || 1);
+  const bootLimit = f.sort === "prestige" ? 120 : (["awards", "rating", "consensus", "newest", "oldest"].includes(f.sort) ? 72 : 0);
+  return bootLimit > 0 && pNum * perPage <= bootLimit;
 }
 
 async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
@@ -6752,8 +6804,15 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   }
 
   // Works Mode ("作品")
+  const usingBootSubset = CATALOG_PARTIAL && isBootableWorksView(f, params.get("page"));
+  if (CATALOG_PARTIAL && !usingBootSubset) {
+    $("#cat-count").textContent = "正在加载完整作品目录…";
+    await ensureFullCatalogLoaded();
+    if (seq !== ROUTE_SEQ) return;
+  }
   const needVnByTag = [...f.genres].some(t => t === "visual_novel" || t.startsWith("vn."));
-  const effIncVn = Boolean(f.incVn || needVnByTag || f.quals.has("has_desc"));
+  const hasUnloadedDescWork = f.quals.has("has_desc") && !CATALOG_PARTIAL && [...DESC_WID_SET].some(id => !WORK_BY_ID.has(id));
+  const effIncVn = Boolean(f.incVn || needVnByTag || hasUnloadedDescWork);
   if (effIncVn && !VN_LOADED) {
     $("#cat-count").textContent = "正在加载更多视觉小说…";
     await ensureVnLoaded();
@@ -6806,7 +6865,12 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const showOwnedPrice = Boolean(f.deals.size || f.avails.size || f.sort === "disc_desc" || f.sort === "price_asc" || f.sort === "price_desc");
 
   const sortedWorks = sortWorks(filteredWorks, f.sort, getVers, getSteamOff, getMsOff);
-  const pg = paginateList(sortedWorks, params.get("page"), currentLayout === "grid" ? 36 : 50);
+  const perPage = currentLayout === "grid" ? 36 : 50;
+  const pg = paginateList(sortedWorks, params.get("page"), perPage);
+  const displayTotal = (usingBootSubset && f.quals.size === 0 && CATALOG?.stats?.mainstream_works)
+    ? CATALOG.stats.mainstream_works
+    : pg.total;
+  const displayTotalPages = Math.max(1, Math.ceil(displayTotal / perPage));
   const matchedSeriesHits = f.q.trim() ? findMatchingGameSeries(f.q.trim(), 4) : [];
   const seriesBannerHtml = matchedSeriesHits.length
     ? `<div class="series-match-banner">
@@ -6814,7 +6878,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
         ${matchedSeriesHits.map(s => `<a class="series-match-chip" href="#series?id=${encodeURIComponent(s.id)}">《${esc(s.disp)}》系列（${s.allWorkSet.size} 部）→</a>`).join("")}
       </div>`
     : "";
-  setCatalogCountHtml(`共 <strong>${fmtNum(pg.total)}</strong> 部作品`);
+  setCatalogCountHtml(`共 <strong>${fmtNum(displayTotal)}</strong> 部作品`);
   const nextWorksListHtml = seriesBannerHtml + (pg.slice.length
     ? (currentLayout === "grid"
       ? `<div class="cards-grid">${pg.slice.map(w => renderGameCard(w, matchedVersMap.has(w.id) ? matchedVersMap.get(w.id) : null, showAcqOnCards, showOwnedPrice, getSteamOff(w), getMsOff(w), f.sort === "acq_asc" ? "asc" : "desc")).join("")}</div>`
@@ -6825,7 +6889,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
     : "";
   setCatalogResultsHtml(nextWorksListHtml, worksListSig);
 
-  renderPagination($("#cat-pagination"), pg.page, pg.totalPages, nextP => {
+  renderPagination($("#cat-pagination"), pg.page, displayTotalPages, nextP => {
     const next = facetsToParams(f, "works");
     next.set("page", String(nextP));
     navigate("works", next, false);
@@ -8123,7 +8187,7 @@ function renderCollectionView(params) {
       let scnt = null;
       if (oStore === "steam" && extId && !extId.startsWith("b:") && (LIVE?.v ?? 1) >= 3) {
         const lRow = LIVE?.steam?.[extId];
-        if (Array.isArray(lRow) && lRow[1] > 0) {
+        if (Array.isArray(lRow) && lRow[1] != null && (lRow[2] ?? 0) > 0) {
           spct = lRow[1];
           scnt = lRow[2] ?? 0;
         }
@@ -9476,6 +9540,11 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   let summary = WORK_BY_ID.get(workId);
   let needBlockingSteam = false;
   try {
+    if (!summary && CATALOG_PARTIAL) {
+      await ensureFullCatalogLoaded();
+      if (seq !== ROUTE_SEQ) return;
+      summary = WORK_BY_ID.get(workId);
+    }
     if (!summary && !VN_LOADED) {
       await ensureVnLoaded();
       if (seq !== ROUTE_SEQ) return;
@@ -9506,11 +9575,12 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       ...(detail.offers ?? []).filter(o => o.store === "gog" && (o.ext || o.rid)).map(o => o.ext || extractStoreExtFromRid("gog", o.rid)),
     ].filter(Boolean))];
     const effSteamRegD = effSteamLiveReg(activeRegion);
-    needBlockingSteam = workSteamAids.length > 0 && (!REGION_KEYS.includes(effSteamRegD) || !(LIVE?.steam && Object.keys(LIVE.steam).length));
-    const needBlockingSwitch = workSwitchIds.length > 0 && (!["cn", "hk", "jp", "us"].includes(activeRegion) || !(MULTISTORE_PRICES?.switch && Object.keys(MULTISTORE_PRICES.switch).length));
-    const needBlockingGog = workGogIds.length > 0 && (!["cn", "us"].includes(activeRegion) || !(MULTISTORE_PRICES?.gog && Object.keys(MULTISTORE_PRICES.gog).length));
+    needBlockingSteam = workSteamAids.length > 0 && (!REGION_KEYS.includes(effSteamRegD) || (OVERLAYS_SETTLED && !(LIVE?.steam && Object.keys(LIVE.steam).length)));
+    const needBlockingSwitch = workSwitchIds.length > 0 && (!["cn", "hk", "jp", "us"].includes(activeRegion) || (OVERLAYS_SETTLED && !(MULTISTORE_PRICES?.switch && Object.keys(MULTISTORE_PRICES.switch).length)));
+    const needBlockingGog = workGogIds.length > 0 && (!["cn", "us"].includes(activeRegion) || (OVERLAYS_SETTLED && !(MULTISTORE_PRICES?.gog && Object.keys(MULTISTORE_PRICES.gog).length)));
     await Promise.all([
       needsAwards ? ensureAwardsLoaded() : Promise.resolve(),
+      !GAME_SERIES_DATA ? ensureSeriesLoaded() : Promise.resolve(),
       workSteamAids.length ? ensurePriceLowsLoaded() : Promise.resolve(),
       needBlockingSteam ? fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false) : Promise.resolve(),
       needBlockingSwitch ? fetchEdgeMultiStoreItems("nintendo_eshop", workSwitchIds.slice(0, 6), false) : Promise.resolve(),
@@ -10633,6 +10703,11 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
     const lastColon = releaseId.lastIndexOf(":");
     const parentWid = CATALOG?.ed_wids?.[releaseId] || (lastColon > 3 ? releaseId.slice(3, lastColon) : "");
     let wSum = WORK_BY_ID.get(parentWid);
+    if (!wSum && CATALOG_PARTIAL) {
+      await ensureFullCatalogLoaded();
+      if (seq !== ROUTE_SEQ) return;
+      wSum = WORK_BY_ID.get(parentWid);
+    }
     if (!wSum && !VN_LOADED) {
       await ensureVnLoaded();
       if (seq !== ROUTE_SEQ) return;
@@ -11825,10 +11900,17 @@ async function renderTagDetailView(rawTaxId, params, seq) {
       await ensureReleasesLoaded();
       if (seq !== ROUTE_SEQ) return;
     }
-  } else if (needsVnPool && !VN_LOADED) {
-    container.innerHTML = `<div class="empty-state">正在加载完整作品数据…</div>`;
-    await ensureVnLoaded();
-    if (seq !== ROUTE_SEQ) return;
+  } else {
+    if (CATALOG_PARTIAL) {
+      container.innerHTML = `<div class="empty-state">正在加载完整作品数据…</div>`;
+      await ensureFullCatalogLoaded();
+      if (seq !== ROUTE_SEQ) return;
+    }
+    if (needsVnPool && !VN_LOADED) {
+      container.innerHTML = `<div class="empty-state">正在加载完整作品数据…</div>`;
+      await ensureVnLoaded();
+      if (seq !== ROUTE_SEQ) return;
+    }
   }
 
   const facetDisp = facetMeta?.name_zh || node.facet;
@@ -12477,6 +12559,11 @@ async function renderSeriesDetailView(seriesId, params, seq = ROUTE_SEQ) {
     return;
   }
 
+  // Ensure full mainstream catalog is loaded before checking if specialist VN chunks are needed
+  if (CATALOG_PARTIAL && [...s.allWorkSet].some(wid => !WORK_BY_ID.has(wid))) {
+    await ensureFullCatalogLoaded();
+    if (seq !== ROUTE_SEQ) return;
+  }
   // Ensure VN works are loaded if any member isn't in mainstream WORK_BY_ID
   if (!VN_LOADED && [...s.allWorkSet].some(wid => !WORK_BY_ID.has(wid))) {
     await ensureVnLoaded();
@@ -12592,7 +12679,10 @@ async function route(keepScroll = false) {
     } else if (view === "series") {
       await renderSeriesView(params, seq);
     } else if (view === "awards") {
-      await ensureAwardsLoaded();
+      await Promise.all([
+        CATALOG_PARTIAL ? ensureFullCatalogLoaded() : Promise.resolve(),
+        ensureAwardsLoaded(),
+      ]);
       if (seq !== ROUTE_SEQ) return;
       if (params.get("mode") === "resources" || params.get("rseries")) {
         await ensureResourcesLoaded();
@@ -12603,7 +12693,10 @@ async function route(keepScroll = false) {
       }
       renderAwardsView(params);
     } else if (view === "collection") {
-      await ensureCollectionLoaded();
+      await Promise.all([
+        CATALOG_PARTIAL ? ensureFullCatalogLoaded() : Promise.resolve(),
+        ensureCollectionLoaded(),
+      ]);
       if (seq !== ROUTE_SEQ) return;
       renderCollectionView(params);
     } else if (view === "work") {
@@ -12647,102 +12740,278 @@ function applyMultistorePricesOverlay(msData) {
   }
 }
 
+function hydrateOrReuseMainstreamRow(r, scoringCfg) {
+  const prev = WORK_BY_ID.get(r[0]);
+  if (prev && !prev._edgeSynthesized) {
+    prev.hasDesc = DESC_WID_SET.has(prev.id);
+    if (prev.vndb_v == null && scoringCfg?.main_vn_v?.[prev.id] != null) {
+      prev.vndb_v = scoringCfg.main_vn_v[prev.id];
+    }
+    applyLiveToWork(prev);
+    return prev;
+  }
+  const w = hydrateWork(r, false);
+  if (w.vndb_v == null && scoringCfg?.main_vn_v?.[w.id] != null) {
+    w.vndb_v = scoringCfg.main_vn_v[w.id];
+  }
+  applyLiveToWork(w);
+  indexWorkIntoLookupMaps(w);
+  return w;
+}
+
+async function hydrateMainstreamChunked(rawRows, scoringCfg) {
+  const CHUNK = 6500;
+  const out = new Array(rawRows.length);
+  for (let i = 0; i < rawRows.length; i += CHUNK) {
+    const end = Math.min(rawRows.length, i + CHUNK);
+    for (let j = i; j < end; j++) {
+      out[j] = hydrateOrReuseMainstreamRow(rawRows[j], scoringCfg);
+    }
+    if (end < rawRows.length) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  }
+  return out;
+}
+
+async function fetchAndHydrateFullCatalog(scoringCfgP) {
+  const [txt, scoringCfg] = await Promise.all([
+    loadText("./data/catalog.json"),
+    scoringCfgP,
+  ]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const applyMeta = fullCat => {
+    const prevDescSize = DESC_WID_SET.size;
+    const nextDescList = Array.isArray(fullCat?.desc_wids) ? fullCat.desc_wids : [];
+    const descWidsChanged = nextDescList.length !== prevDescSize || nextDescList.some(id => !DESC_WID_SET.has(id));
+    SW2_NS_EXT_SET = new Set(Array.isArray(fullCat?.sw2_ns) ? fullCat.sw2_ns : []);
+    DESC_WID_SET = new Set(nextDescList);
+    RES_SERIES_LIST = Array.isArray(fullCat?.res_series) ? fullCat.res_series : RES_SERIES_LIST;
+    RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
+    initScoring(scoringCfg);
+    return descWidsChanged;
+  };
+
+  const marker = '"works":[[';
+  const mIdx = txt.lastIndexOf(marker);
+  const endIdx = txt.lastIndexOf("]}");
+  if (mIdx > 0 && endIdx > mIdx) {
+    try {
+      const fullCat = JSON.parse(txt.slice(0, mIdx) + '"works":[]}');
+      const descWidsChanged = applyMeta(fullCat);
+      const body = txt.slice(mIdx + '"works":['.length, endIdx);
+      const CHUNKS = 14;
+      const step = Math.floor(body.length / CHUNKS);
+      const hydratedMain = [];
+      let cur = 0;
+      let splitOk = true;
+      for (let c = 1; c <= CHUNKS; c++) {
+        let arr = null;
+        if (c < CHUNKS) {
+          let cand = body.indexOf('],["work:', Math.max(cur + 1, c * step));
+          while (cand >= 0) {
+            try {
+              arr = JSON.parse("[" + body.slice(cur, cand + 1) + "]");
+              cur = cand + 2;
+              break;
+            } catch {
+              cand = body.indexOf('],["work:', cand + 9);
+            }
+          }
+          if (!arr && cur < body.length) {
+            try {
+              arr = JSON.parse("[" + body.slice(cur) + "]");
+              cur = body.length;
+            } catch {
+              splitOk = false;
+              break;
+            }
+          }
+        } else if (cur < body.length) {
+          try {
+            arr = JSON.parse("[" + body.slice(cur) + "]");
+            cur = body.length;
+          } catch {
+            splitOk = false;
+            break;
+          }
+        }
+        if (arr) {
+          for (let j = 0; j < arr.length; j++) {
+            hydratedMain.push(hydrateOrReuseMainstreamRow(arr[j], scoringCfg));
+          }
+        }
+        if (cur >= body.length) break;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      if (splitOk && hydratedMain.length > 0) {
+        return { fullCat, hydratedMain, descWidsChanged };
+      }
+    } catch {
+      // Fall through to full JSON.parse fallback
+    }
+  }
+  const fullCat = JSON.parse(txt);
+  const descWidsChanged = applyMeta(fullCat);
+  const hydratedMain = await hydrateMainstreamChunked(fullCat.works || [], scoringCfg);
+  return { fullCat, hydratedMain, descWidsChanged };
+}
+
+async function ensureFullCatalogLoaded() {
+  if (!CATALOG_PARTIAL && CATALOG) return CATALOG;
+  if (!FULL_CATALOG_PROMISE) {
+    FULL_CATALOG_PROMISE = (async () => {
+      const { fullCat, hydratedMain, descWidsChanged } = await fetchAndHydrateFullCatalog(
+        loadJson("./data/scoring_config.json", 30000).catch(() => null),
+      );
+      const synthWorks = MAINSTREAM_WORKS.filter(w => w._edgeSynthesized && !WORK_BY_ID.has(w.id));
+      MAINSTREAM_WORKS = synthWorks.length ? [...synthWorks, ...hydratedMain] : hydratedMain;
+      if (VN_LOADED) {
+        const prevVn = ALL_WORKS.filter(w => w.tier === "specialist_vn");
+        ALL_WORKS = [...MAINSTREAM_WORKS, ...prevVn];
+      } else {
+        ALL_WORKS = MAINSTREAM_WORKS;
+      }
+      CATALOG = fullCat;
+      CATALOG_PARTIAL = false;
+      rebuildSwitchOrdAnchors();
+      LIVE_SALE_VER += 1;
+      updateRegionUI();
+      if (descWidsChanged && ROUTE_SEQ > 0) {
+        void route(true);
+      }
+      return CATALOG;
+    })().catch(err => {
+      FULL_CATALOG_PROMISE = null;
+      throw err;
+    });
+  }
+  return FULL_CATALOG_PROMISE;
+}
+
+function startBackgroundOverlays() {
+  if (OVERLAYS_PROMISE) return OVERLAYS_PROMISE;
+  const liveP = loadJson(`./data/live.json?t=${Math.floor(Date.now() / 300000)}`, 30000).catch(() => null);
+  const msP = loadJson("./data/multistore_prices.json", 30000).catch(() => ({ gog: {}, switch: {} }));
+  OVERLAYS_PROMISE = Promise.all([liveP, msP]).then(([lateLive, lateMs]) => {
+    OVERLAYS_SETTLED = true;
+    let overlayChanged = false;
+    const hasLiveData = Boolean(
+      lateLive && typeof lateLive === "object"
+      && (Object.keys(lateLive.steam || {}).length || Object.keys(lateLive.oc || {}).length || Object.keys(lateLive.mc || {}).length)
+    );
+    if (hasLiveData) {
+      const existingSteam = LIVE?.steam || {};
+      LIVE = { ...lateLive, steam: { ...(lateLive.steam || {}), ...existingSteam } };
+      for (const w of ALL_WORKS) applyLiveToWork(w);
+      if (RELEASES) {
+        for (const r of RELEASES) applyLiveToRelease(r);
+      }
+      LIVE_SALE_VER += 1;
+      overlayChanged = true;
+    }
+    const hasMsData = Boolean(
+      lateMs && typeof lateMs === "object"
+      && (Object.keys(lateMs.gog || {}).length || Object.keys(lateMs.switch || {}).length)
+    );
+    if (hasMsData) {
+      applyMultistorePricesOverlay(lateMs);
+      overlayChanged = true;
+    }
+    if (overlayChanged && ROUTE_SEQ > 0) {
+      updateRegionUI();
+      void route(true);
+    }
+  });
+  return OVERLAYS_PROMISE;
+}
+
 async function boot() {
   try {
     const initRawHash = (location.hash || "#works").slice(1);
     const [initViewRaw, initQs = ""] = initRawHash.split("?");
     const initParams = new URLSearchParams(initQs);
-    const needInitReleases = initViewRaw === "releases" || initViewRaw === "release";
-    const needInitAwards = initViewRaw === "awards" || initViewRaw === "release" || initViewRaw === "work";
-    const needInitPools = initViewRaw === "awards" && (initParams.get("mode") === "pools" || Boolean(initParams.get("pool")));
-    const needInitResources = initViewRaw === "awards" && (initParams.get("mode") === "resources" || Boolean(initParams.get("rseries")));
-    const needInitColl = initViewRaw === "collection";
+    const initView = ["works", "catalog", "releases", "taxonomy", "tag", "series", "awards", "collection", "work", "release"].includes(initViewRaw)
+      ? initViewRaw
+      : "works";
+    const needInitReleases = initView === "releases" || initView === "release";
+    const needInitAwards = initView === "awards" || initView === "release" || initView === "work";
+    const needInitPools = initView === "awards" && (initParams.get("mode") === "pools" || Boolean(initParams.get("pool")));
+    const needInitResources = initView === "awards" && (initParams.get("mode") === "resources" || Boolean(initParams.get("rseries")));
+    const needInitColl = initView === "collection";
+    const needInitSeries = initView === "series";
+    if (initView === "work" || initView === "release") {
+      void ensureAwardsLoaded().catch(() => {});
+      void ensurePriceLowsLoaded().catch(() => {});
+      if (initView === "work") void ensureSeriesLoaded().catch(() => {});
+    }
 
-    const preloadRelP = needInitReleases ? loadJson("./data/releases.json").catch(() => null) : null;
-    const preloadAwP = needInitAwards ? loadJson("./data/awards.json").catch(() => null) : null;
-    const preloadPlP = needInitPools ? loadJson("./data/pools.json").catch(() => null) : null;
-    const preloadResP = needInitResources ? loadJson("./data/resources.json").catch(() => null) : null;
-    const preloadCollP = needInitColl ? loadJson("./data/collection.json").catch(() => null) : null;
-    const preloadSerP = loadJson("./data/series.json", 12000).catch(() => null);
-
-    const liveP = loadJson(`./data/live.json?t=${Math.floor(Date.now() / 300000)}`, 12000).catch(() => null);
-    const msP = loadJson("./data/multistore_prices.json", 12000).catch(() => ({ gog: {}, switch: {} }));
-    const overlaysP = Promise.all([liveP, msP]);
-
-    const [catData, taxData, scoringCfg, earlySeries, earlyOverlays] = await Promise.all([
-      loadJson("./data/catalog.json"),
-      loadJson("./data/taxonomy.json").catch(() => null),
-      loadJson("./data/scoring_config.json", 10000).catch(() => null),
-      Promise.race([preloadSerP, new Promise(resolve => setTimeout(() => resolve(null), 4000))]),
-      Promise.race([overlaysP, new Promise(resolve => setTimeout(() => resolve(null), 4500))]),
+    // Stage 1: tiny critical-path boot (~85 KB gz) so first cards paint immediately even on slow links
+    const [bootData, taxData] = await Promise.all([
+      loadJson("./data/boot_catalog.json", 15000).catch(() => null),
+      loadJson("./data/taxonomy.json", 15000).catch(() => null),
     ]);
-    CATALOG = catData;
-    SW2_NS_EXT_SET = new Set(Array.isArray(catData?.sw2_ns) ? catData.sw2_ns : []);
-    DESC_WID_SET = new Set(Array.isArray(catData?.desc_wids) ? catData.desc_wids : []);
     initTaxonomyIndex(taxData);
-    initScoring(scoringCfg);
-    if (earlySeries) {
-      initGameSeriesIndex(earlySeries);
-      GAME_SERIES_PROMISE = Promise.resolve(GAME_SERIES_DATA);
+
+    if (bootData && Array.isArray(bootData.works) && bootData.works.length) {
+      CATALOG = bootData;
+      CATALOG_PARTIAL = true;
+      SW2_NS_EXT_SET = new Set(Array.isArray(bootData.sw2_ns) ? bootData.sw2_ns : []);
+      DESC_WID_SET = new Set(Array.isArray(bootData.desc_wids) ? bootData.desc_wids : []);
+      RES_SERIES_LIST = Array.isArray(bootData.res_series) ? bootData.res_series : [];
+      RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
+      seedBootScores(bootData.boot_scores);
+      MAINSTREAM_WORKS = bootData.works.map(r => hydrateWork(r, false));
+      ALL_WORKS = MAINSTREAM_WORKS;
+      for (const w of MAINSTREAM_WORKS) indexWorkIntoLookupMaps(w);
     } else {
-      void ensureSeriesLoaded(preloadSerP).then(serLoaded => {
+      const { fullCat, hydratedMain } = await fetchAndHydrateFullCatalog(
+        loadJson("./data/scoring_config.json", 30000).catch(() => null),
+      );
+      CATALOG = fullCat;
+      CATALOG_PARTIAL = false;
+      MAINSTREAM_WORKS = hydratedMain;
+      ALL_WORKS = MAINSTREAM_WORKS;
+      rebuildSwitchOrdAnchors();
+    }
+
+    const initNeedsImmediateFull = CATALOG_PARTIAL && (() => {
+      if (initView === "works" || initView === "catalog") {
+        const parsed = parseFacetsFromParams(initView, initParams);
+        return parsed.mode !== "works" || !isBootableWorksView(parsed.f, initParams.get("page"));
+      }
+      if (initView === "work") return !WORK_BY_ID.has(initParams.get("id") || "");
+      if (initView === "taxonomy") return false;
+      if (initView === "series" && !initParams.get("id")) return false;
+      return true;
+    })();
+
+    const kickStage2 = () => {
+      startBackgroundOverlays();
+      if (CATALOG_PARTIAL) {
+        void ensureFullCatalogLoaded().then(() => initEdgeBootstrap()).catch(() => {});
+      } else {
+        void initEdgeBootstrap();
+      }
+      void ensureSeriesLoaded().then(serLoaded => {
         if (serLoaded && ROUTE_SEQ > 0 && ($("#view-series")?.hidden === false || ($("#view-work")?.hidden === false && !$("#work-detail-container .series-strip-nav")))) {
           void route(true);
         }
       });
+    };
+
+    if (initNeedsImmediateFull) {
+      if (needInitReleases) void ensureReleasesLoaded(loadJson("./data/releases.json").catch(() => null)).catch(() => {});
+      if (needInitAwards) void ensureAwardsLoaded(loadJson("./data/awards.json").catch(() => null)).catch(() => {});
+      if (needInitPools) void ensurePoolsLoaded(loadJson("./data/pools.json").catch(() => null)).catch(() => {});
+      if (needInitResources) void ensureResourcesLoaded(loadJson("./data/resources.json").catch(() => null)).catch(() => {});
+      if (needInitColl) void ensureCollectionLoaded(loadJson("./data/collection.json").catch(() => null)).catch(() => {});
+      if (needInitSeries) void ensureSeriesLoaded(loadJson("./data/series.json", 20000).catch(() => null)).catch(() => {});
+      void ensureFullCatalogLoaded().catch(() => {});
+      startBackgroundOverlays();
+    } else if (needInitSeries) {
+      void ensureSeriesLoaded(loadJson("./data/series.json", 20000).catch(() => null)).catch(() => {});
     }
-    LIVE = earlyOverlays ? earlyOverlays[0] : null;
-    OVERLAYS_SETTLED = Boolean(earlyOverlays);
-    applyMultistorePricesOverlay(earlyOverlays ? earlyOverlays[1] : null);
-    RES_SERIES_LIST = Array.isArray(CATALOG.res_series) ? CATALOG.res_series : [];
-    RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
-    MAINSTREAM_WORKS = CATALOG.works.map(r => {
-      const w = hydrateWork(r, false);
-      if (w.vndb_v == null && scoringCfg?.main_vn_v?.[w.id] != null) w.vndb_v = scoringCfg.main_vn_v[w.id];
-      return applyLiveToWork(w);
-    });
-    ALL_WORKS = MAINSTREAM_WORKS;
-    for (const w of MAINSTREAM_WORKS) {
-      indexWorkIntoLookupMaps(w);
-    }
-    rebuildSwitchOrdAnchors();
-    if (!earlyOverlays) {
-      void overlaysP.then(([lateLive, lateMs]) => {
-        OVERLAYS_SETTLED = true;
-        let overlayChanged = false;
-        const hasLiveData = Boolean(
-          lateLive && typeof lateLive === "object"
-          && (Object.keys(lateLive.steam || {}).length || Object.keys(lateLive.oc || {}).length || Object.keys(lateLive.mc || {}).length)
-        );
-        if (hasLiveData) {
-          const existingSteam = LIVE?.steam || {};
-          LIVE = { ...lateLive, steam: { ...(lateLive.steam || {}), ...existingSteam } };
-          for (const w of ALL_WORKS) applyLiveToWork(w);
-          if (RELEASES) {
-            for (const r of RELEASES) applyLiveToRelease(r);
-          }
-          LIVE_SALE_VER += 1;
-          overlayChanged = true;
-        }
-        const hasMsData = Boolean(
-          lateMs && typeof lateMs === "object"
-          && (Object.keys(lateMs.gog || {}).length || Object.keys(lateMs.switch || {}).length)
-        );
-        if (hasMsData) {
-          applyMultistorePricesOverlay(lateMs);
-          overlayChanged = true;
-        }
-        if (overlayChanged && ROUTE_SEQ > 0) {
-          updateRegionUI();
-          void route(true);
-        }
-      });
-    }
-    if (preloadRelP) void ensureReleasesLoaded(preloadRelP).catch(() => {});
-    if (preloadAwP) void ensureAwardsLoaded(preloadAwP).catch(() => {});
-    if (preloadPlP) void ensurePoolsLoaded(preloadPlP).catch(() => {});
-    if (preloadResP) void ensureResourcesLoaded(preloadResP).catch(() => {});
-    if (preloadCollP) void ensureCollectionLoaded(preloadCollP).catch(() => {});
     initCatalogFilters();
     $("#btn-live-sync")?.addEventListener("click", () => void triggerManualLiveSync());
 
@@ -12874,17 +13143,6 @@ async function boot() {
       facetDrawerOpen = !facetDrawerOpen;
       $("#facet-drawer").hidden = !facetDrawerOpen;
       $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
-    });
-
-    $("#btn-quick-has-desc")?.addEventListener("click", () => {
-      if (!ACTIVE_FACETS) return;
-      ACTIVE_FACETS.xquals.delete("has_desc");
-      if (ACTIVE_FACETS.quals.has("has_desc")) {
-        ACTIVE_FACETS.quals.delete("has_desc");
-      } else {
-        ACTIVE_FACETS.quals.add("has_desc");
-      }
-      pushFacetState();
     });
 
     const cycleTriStateFacet = (posSet, negSet, val, forceExclude = false, exclusiveFamPrefix = "") => {
@@ -13079,8 +13337,32 @@ async function boot() {
     $("#coll-sort").addEventListener("change", () => syncCollFromForm("sort"));
 
     window.addEventListener("hashchange", () => void route(false));
+    $("#cat-q")?.addEventListener("focus", () => {
+      if (CATALOG_PARTIAL) void ensureFullCatalogLoaded().catch(() => {});
+    }, { once: true });
+    $("#btn-toggle-facets")?.addEventListener("pointerdown", () => {
+      if (CATALOG_PARTIAL) void ensureFullCatalogLoaded().catch(() => {});
+    }, { once: true });
     await route(false);
-    void initEdgeBootstrap();
+    if (initNeedsImmediateFull) {
+      kickStage2();
+    } else {
+      setTimeout(() => {
+        startBackgroundOverlays();
+        void ensureSeriesLoaded().then(serLoaded => {
+          if (serLoaded && ROUTE_SEQ > 0 && ($("#view-series")?.hidden === false || ($("#view-work")?.hidden === false && !$("#work-detail-container .series-strip-nav")))) {
+            void route(true);
+          }
+        });
+      }, 120);
+      setTimeout(() => {
+        if (CATALOG_PARTIAL) {
+          void ensureFullCatalogLoaded().then(() => initEdgeBootstrap()).catch(() => {});
+        } else {
+          void initEdgeBootstrap();
+        }
+      }, 750);
+    }
     initGithubPagesAutoUpgrade();
   } catch {
     $("#cat-results").innerHTML = `<div class="empty-state">暂时无法加载页面数据，请刷新重试。</div>`;

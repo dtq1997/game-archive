@@ -7,10 +7,11 @@
  *   3. Heterogeneous channels (MC, OC, Steam %, VNDB, decorrelated honors/canon) are mapped
  *      monotonically onto an empirically calibrated Metacritic-anchored latent scale with
  *      two-component variance: tau_{i,k} = 1 / (sigma_sys_k^2 + sigma_samp_k^2 / n_eff(n_{i,k})).
- *   4. Strictly convex Huber M-estimation solves:
- *      tau0 * (theta - mu0) + sum_j tau_j * clamp(theta - y_j, -delta, +delta) = 0,
- *      guaranteeing uniqueness, C^0 continuity, strict monotonicity in every observation,
- *      zero median-switch jumps, and bounded outlier resistance.
+ *   4. Strictly convex two-slope (leaky) Huber M-estimation solves one unified equation for ALL m >= 1:
+ *      tau0 * psi(theta - mu0; priorDelta, priorBeta) + sum_j tau_j * psi(theta - y_j; delta, beta) = 0,
+ *      where psi(u; d, b) = u for |u| <= d and sign(u) * (d + b * (|u| - d)) for |u| > d,
+ *      guaranteeing uniqueness, C^0 continuity, strict monotonicity (zero plateaus) in every
+ *      observation, zero median-switch jumps, and bounded outlier resistance.
  */
 
 export const DEFAULT_SCORING_CONFIG = {
@@ -21,6 +22,9 @@ export const DEFAULT_SCORING_CONFIG = {
     tau0: 0.68,
     kappa: 0.30,
     huberDelta: 7.0,
+    huberBeta: 0.08,
+    priorDelta: 8.5,
+    priorBeta: 0.18,
   },
   knots: {
     theta: [55.0, 63.0, 69.0, 75.0, 80.0, 82.0, 85.0, 87.0, 89.0, 91.0, 93.0, 96.0, 97.0],
@@ -89,7 +93,38 @@ let MAIN_VN_VOTES = null;
 let SPEC_VN_VOTES = null;
 let PORT_LAG_SET = new Set();
 let HONOR_SIG_MAP = null;
+let BOOT_SCORE_MAP = null;
 let SCORING_EPOCH = 1;
+const EMPTY_TERMS = Object.freeze([]);
+let ZERO_OBS_CACHE = null;
+
+function getZeroObsScore(cfg) {
+  if (ZERO_OBS_CACHE && ZERO_OBS_CACHE.epoch === SCORING_EPOCH && ZERO_OBS_CACHE._cfg === cfg) {
+    return ZERO_OBS_CACHE;
+  }
+  const sigma0 = 1.0 / Math.sqrt(cfg.prior.tau0);
+  const obj = {
+    epoch: SCORING_EPOCH,
+    _cfg: cfg,
+    theta: cfg.prior.mu0,
+    sigma: sigma0,
+    rankScore: -1,
+    ratingTheta: cfg.prior.mu0,
+    ratingSigma: sigma0,
+    ratingScore: -1,
+    obsCount: 0,
+    ratingObsCount: 0,
+    nonSteamRatingTerms: EMPTY_TERMS,
+    nonSteamObsCount: 0,
+  };
+  if (cfg === ACTIVE_CFG) ZERO_OBS_CACHE = obj;
+  return obj;
+}
+
+export function seedBootScores(bootScoresMap) {
+  BOOT_SCORE_MAP = bootScoresMap && typeof bootScoresMap === "object" ? bootScoresMap : null;
+  SCORING_EPOCH += 1;
+}
 
 function mergeSection(base, override) {
   return override && typeof override === "object" ? { ...base, ...override } : { ...base };
@@ -113,15 +148,18 @@ export function initScoring(config = null, vnVotesMap = null) {
     MAIN_VN_VOTES = config.main_vn_v && typeof config.main_vn_v === "object" ? config.main_vn_v : null;
     PORT_LAG_SET = new Set(Array.isArray(config.port_lag) ? config.port_lag : []);
     HONOR_SIG_MAP = config.honor_sig && typeof config.honor_sig === "object" ? config.honor_sig : null;
+    BOOT_SCORE_MAP = null;
   } else {
     ACTIVE_CFG = DEFAULT_SCORING_CONFIG;
     MAIN_VN_VOTES = null;
     PORT_LAG_SET = new Set();
     HONOR_SIG_MAP = null;
+    BOOT_SCORE_MAP = null;
   }
   if (vnVotesMap && typeof vnVotesMap === "object") {
     SPEC_VN_VOTES = vnVotesMap;
   }
+  ZERO_OBS_CACHE = null;
   SCORING_EPOCH += 1;
 }
 
@@ -248,11 +286,19 @@ function buildHonorChannel(w, cfg) {
   return { name: "honor", y: yHonor, tau: tauHonor };
 }
 
+function psiLeaky(u, delta, beta) {
+  if (u > delta) return delta + beta * (u - delta);
+  if (u < -delta) return -delta + beta * (u + delta);
+  return u;
+}
+
 /**
- * Solve the strictly convex Huber M-estimation optimality equation:
- *   F(theta) = tau0 * (theta - mu0) + sum_j tau_j * clamp(theta - y_j, -delta, +delta) = 0.
- * Since F is strictly increasing and continuous (slope >= tau0 > 0 a.e.), the root is unique,
- * globally continuous, and monotonically non-decreasing in every y_j.
+ * Solve the unified strictly convex two-slope (leaky) Huber M-estimation equation for ALL m >= 1:
+ *   F(theta) = tau0 * psiLeaky(theta - mu0, priorDelta, priorBeta)
+ *            + sum_j tau_j * psiLeaky(theta - y_j, delta, beta) = 0.
+ * Since F is strictly increasing and continuous (slope >= tau0 * priorBeta + beta * sum tau_j > 0
+ * everywhere), the root is unique, globally continuous, and strictly increasing in every y_j
+ * with zero flat plateaus and no single-observation branch divergence.
  * Nominal posterior SD sigma = (tau0 + sum_j tau_j)^(-1/2) depends strictly on sample sizes,
  * never on residual agreement/disagreement.
  */
@@ -268,32 +314,45 @@ function solveHuberTerms(terms, obsCount, prior) {
   }
   const sigma = 1.0 / Math.sqrt(totTau);
 
-  let theta;
-  if (terms.length === 1) {
-    theta = (tau0 * mu0 + terms[0].tau * terms[0].y) / totTau;
-  } else {
-    const delta = prior.huberDelta ?? 7.0;
-    let lo = mu0;
-    let hi = mu0;
-    for (let i = 0; i < terms.length; i++) {
-      const y = terms[i].y;
-      if (y < lo) lo = y;
-      if (y > hi) hi = y;
-    }
-    for (let iter = 0; iter < 54; iter++) {
-      const mid = 0.5 * (lo + hi);
-      let f = tau0 * (mid - mu0);
-      for (let i = 0; i < terms.length; i++) {
-        let u = mid - terms[i].y;
-        if (u > delta) u = delta;
-        else if (u < -delta) u = -delta;
-        f += terms[i].tau * u;
-      }
-      if (f < 0) lo = mid;
-      else hi = mid;
-    }
-    theta = 0.5 * (lo + hi);
+  const delta = prior.huberDelta ?? 7.0;
+  const beta = prior.huberBeta ?? 0.08;
+  const pDelta = prior.priorDelta ?? 8.5;
+  const pBeta = prior.priorBeta ?? 0.18;
+  let lo = mu0;
+  let hi = mu0;
+  for (let i = 0; i < terms.length; i++) {
+    const y = terms[i].y;
+    if (y < lo) lo = y;
+    if (y > hi) hi = y;
   }
+  let x = 0.5 * (lo + hi);
+  if (lo < hi) {
+    for (let iter = 0; iter < 12; iter++) {
+      const u0 = x - mu0;
+      let f = tau0 * (u0 > pDelta ? pDelta + pBeta * (u0 - pDelta) : u0 < -pDelta ? -pDelta + pBeta * (u0 + pDelta) : u0);
+      let df = tau0 * (u0 > pDelta || u0 < -pDelta ? pBeta : 1.0);
+      for (let i = 0; i < terms.length; i++) {
+        const t = terms[i].tau;
+        const u = x - terms[i].y;
+        if (u > delta) {
+          f += t * (delta + beta * (u - delta));
+          df += t * beta;
+        } else if (u < -delta) {
+          f += t * (-delta + beta * (u + delta));
+          df += t * beta;
+        } else {
+          f += t * u;
+          df += t;
+        }
+      }
+      if (Math.abs(f) <= 1e-13) break;
+      if (f < 0) lo = x;
+      else hi = x;
+      const nx = x - f / df;
+      x = (nx > lo && nx < hi) ? nx : 0.5 * (lo + hi);
+    }
+  }
+  const theta = x;
 
   const rankScore = theta - prior.kappa * sigma;
   return { theta, sigma, rankScore, obsCount };
@@ -317,7 +376,46 @@ export function computeWorkScore(w, overrideCfg = null) {
   if (!overrideCfg && w._ebScore && w._ebScore.epoch === SCORING_EPOCH) {
     return w._ebScore;
   }
+  if (!overrideCfg && BOOT_SCORE_MAP) {
+    const pair = BOOT_SCORE_MAP[w.id];
+    if (Array.isArray(pair)) {
+      const bOut = {
+        epoch: SCORING_EPOCH,
+        theta: pair[0],
+        sigma: 0.5,
+        rankScore: pair[0],
+        ratingTheta: pair[1],
+        ratingSigma: 0.5,
+        ratingScore: pair[1],
+        obsCount: pair[0] >= 0 ? 1 : 0,
+        ratingObsCount: pair[1] >= 0 ? 1 : 0,
+        nonSteamRatingTerms: EMPTY_TERMS,
+        nonSteamObsCount: 0,
+      };
+      w._ebScore = bOut;
+      w._rk = pair[0];
+      w._rt = pair[1];
+      w._rkEpoch = SCORING_EPOCH;
+      return bOut;
+    }
+  }
   const cfg = overrideCfg || ACTIVE_CFG;
+  // Zero-allocation fast path for the ~55k mainstream works with no ratings and no honors
+  if (
+    w.mc == null && w.oc == null && w.spct == null && w.vndb == null
+    && !(HONOR_SIG_MAP && HONOR_SIG_MAP[w.id])
+    && !(w.noms > 0) && !w.thinky && !((w.poolMask || 0) & 640)
+    && !(w.resSeriesIds && w.resSeriesIds.length)
+  ) {
+    const zOut = getZeroObsScore(cfg);
+    if (!overrideCfg) {
+      w._ebScore = zOut;
+      w._rk = -1;
+      w._rt = -1;
+      w._rkEpoch = SCORING_EPOCH;
+    }
+    return zOut;
+  }
   const nonSteamTerms = [];
   let nonSteamObsCount = 0;
 
@@ -406,6 +504,9 @@ export function computeWorkScore(w, overrideCfg = null) {
   };
   if (!overrideCfg) {
     w._ebScore = out;
+    w._rk = out.rankScore;
+    w._rt = out.ratingScore;
+    w._rkEpoch = SCORING_EPOCH;
   }
   return out;
 }
@@ -453,9 +554,11 @@ export function computeReleaseRatingScore(r, overrideCfg = null) {
 }
 
 export function getWorkRankScore(w) {
+  if (w && w._rkEpoch === SCORING_EPOCH) return w._rk;
   return computeWorkScore(w).rankScore;
 }
 
 export function getWorkRatingScore(w) {
+  if (w && w._rkEpoch === SCORING_EPOCH) return w._rt;
   return computeWorkScore(w).ratingScore;
 }
