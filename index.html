@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261206-8">
-  <script type="module" src="./assets/app.js?v=20261206-8"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261206-16">
+  <script type="module" src="./assets/app.js?v=20261206-16"></script>
 </head>
 <body>
   <header class="topbar">
@@ -20,7 +20,7 @@
         </a>
         <nav class="main-nav" aria-label="主导航">
           <a href="#works" data-nav="works">作品</a>
-          <a href="#releases" data-nav="releases">版本与商品</a>
+          <a href="#releases" data-nav="releases">发行版本</a>
           <a href="#taxonomy" data-nav="taxonomy">分类目录</a>
           <a href="#series" data-nav="series">游戏系列</a>
           <a href="#awards" data-nav="awards">历届奖项</a>
@@ -58,7 +58,7 @@
           </div>
         </div>
         <button type="button" id="btn-live-sync" class="btn-live-sync" title="同步最新购买或入库的游戏">↻ 同步收藏</button>
-        <div class="topbar-stats" id="topbar-stats"></div>
+        <div class="topbar-stats" id="topbar-stats"><span style="visibility:hidden">收藏 0,000</span><span style="visibility:hidden">有奖记录已拥有 000/0,000</span><span style="visibility:hidden">未入库特卖 000</span></div>
       </div>
     </div>
   </header>
@@ -76,12 +76,12 @@
           <div class="control-bar-right">
             <span id="cat-count" class="result-count">正在加载…</span>
             <select id="cat-sort" aria-label="排序方式">
-              <option value="prestige">默认排序（奖项与评价优先）</option>
+              <option value="prestige">默认排序（荣誉评价优先）</option>
               <option value="consensus">同类奖项记录较多优先</option>
               <option value="disc_desc">折扣力度：从大到小</option>
               <option value="price_asc">当前地区价格：从低到高</option>
               <option value="price_desc">当前地区价格：从高到低</option>
-              <option value="rating">评分与好评率优先</option>
+              <option value="rating">高评分优先</option>
               <option value="acq_desc">收藏时间：从新到旧</option>
               <option value="acq_asc">收藏时间：从旧到新</option>
               <option value="newest">发行年份：从新到旧</option>
@@ -125,7 +125,7 @@
                 <span class="facet-label">奖项类别</span>
                 <div class="facet-inline-selects">
                   <select id="f-award-series" aria-label="奖项系列"><option value="">全部奖项系列</option></select>
-                  <select id="f-domain" aria-label="奖项方向与参展名单">
+                  <select id="f-domain" aria-label="奖项方向">
                     <option value="">全部奖项方向</option>
                     <optgroup label="同一类别获多个奖项认可">
                       <option value="cons:any">任意类别获至少 2 个奖项认可</option>
@@ -158,7 +158,7 @@
                       <option value="tag:localization">翻译与本地化</option>
                       <option value="tag:underrated_youth">被低估作品与少儿评选</option>
                     </optgroup>
-                    <optgroup label="参赛、参展与推荐">
+                    <optgroup label="展映选集">
                       <option value="pool:igf_snubbed">曾报名 IGF 但未入围</option>
                       <option value="pool:igf_multi">参加过至少两届 IGF</option>
                       <option value="pool:igf_entered">有 IGF 报名记录</option>
@@ -191,7 +191,7 @@
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">研究与引荐</span>
+                <span class="facet-label">专题收录</span>
                 <div>
                   <div class="facet-pills" data-facet="res">
                     <button type="button" data-val="" class="fpill active">不限</button>
@@ -203,25 +203,25 @@
                     <button type="button" data-val="grp:connoisseur_pick" class="fpill">名家鉴赏引荐</button>
                   </div>
                   <div class="facet-inline-selects" style="margin-top:6px">
-                    <select id="f-resource" aria-label="专题研究、书单与鉴赏来源"><option value="">全部专题、书单与鉴赏来源</option></select>
+                    <select id="f-resource" aria-label="专题来源"><option value="">全部专题来源</option></select>
                   </div>
                 </div>
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">类型与属性</span>
+                <span class="facet-label">游戏分类</span>
                 <div class="facet-inline-selects">
-                  <select id="f-genre" aria-label="游戏类型与属性"><option value="">全部类型与属性</option></select>
+                  <select id="f-genre" aria-label="游戏分类"><option value="">全部分类</option></select>
                   <select id="f-year" aria-label="发行年份"><option value="">全部发行年份</option></select>
                   <button type="button" id="f-include-vn" class="fpill">显示更多视觉小说</button>
                 </div>
               </div>
             </div>
 
-            <!-- 右栏：版本与商品筛选 -->
+            <!-- 右栏：发行版本筛选 -->
             <div class="facet-card">
               <div class="facet-card-head">
-                <strong>版本与商品</strong>
+                <strong>发行版本</strong>
                 <small>支持多选组合与排除（如选 Switch 并排除 Steam）</small>
               </div>
 
@@ -240,7 +240,7 @@
               </div>
 
               <div class="facet-row">
-                <span class="facet-label">商店与渠道</span>
+                <span class="facet-label">发售渠道</span>
                 <div class="facet-pills" data-facet="store">
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="steam" class="fpill">Steam</button>
@@ -285,7 +285,7 @@
               </div>
 
               <div class="facet-row">
-                <span class="facet-label" id="f-reg-deal-label">价格与折扣</span>
+                <span class="facet-label" id="f-reg-deal-label">价格优惠</span>
                 <div class="facet-pills" data-facet="deal">
                   <button type="button" data-val="" class="fpill active">不限</button>
                   <button type="button" data-val="sale" class="fpill">打折中</button>
@@ -326,7 +326,7 @@
               <div class="facet-row">
                 <span class="facet-label">支持平台</span>
                 <div class="facet-inline-selects">
-                  <select id="f-system" aria-label="支持系统或掌机"><option value="">全部系统与掌机</option></select>
+                  <select id="f-system" aria-label="支持平台"><option value="">全部系统</option></select>
                 </div>
               </div>
             </div>
@@ -344,8 +344,8 @@
         <div class="seg-tabs" role="tablist" aria-label="奖项查看方式">
           <button type="button" class="seg-tab active" data-award-mode="overview">按奖项浏览</button>
           <button type="button" class="seg-tab" data-award-mode="explorer">搜索历届名单</button>
-          <button type="button" class="seg-tab" data-award-mode="pools">参赛、参展与推荐</button>
-          <button type="button" class="seg-tab" data-award-mode="resources">专题解析与书单</button>
+          <button type="button" class="seg-tab" data-award-mode="pools">展映选集</button>
+          <button type="button" class="seg-tab" data-award-mode="resources">专题解析</button>
         </div>
         <div id="awards-inline-stats" class="inline-stats"></div>
       </div>
@@ -368,7 +368,7 @@
             <label><span>奖项系列</span>
               <select name="series" id="aw-series"><option value="">全部奖项系列</option></select>
             </label>
-            <label><span>年份或届次</span>
+            <label><span>评选届次</span>
               <select name="edition" id="aw-edition"><option value="">全部届次</option></select>
             </label>
             <label><span>奖项类别</span>
@@ -387,9 +387,9 @@
                 <option value="mention">荣誉提及或评审推荐</option>
               </select>
             </label>
-            <label><span>商店与在售状态</span>
+            <label><span>在售状态</span>
               <select name="store" id="aw-store">
-                <option value="">全部商店与状态</option>
+                <option value="">全部状态</option>
                 <optgroup label="在售与折扣（跟随所选地区）">
                   <option value="steam_sale">当前地区打折中</option>
                   <option value="steam_sale_50">当前地区五折及以下</option>
@@ -456,7 +456,7 @@
             <label><span>年份</span>
               <select name="year" id="pl-year"><option value="">全部年份</option></select>
             </label>
-            <label><span>收录与获奖情况</span>
+            <label><span>收录情况</span>
               <select name="outcome" id="pl-outcome">
                 <option value="">全部记录</option>
                 <option value="snubbed_linked">已有作品页 · 无该项获奖或入围记录</option>
@@ -465,9 +465,9 @@
                 <option value="prototype_only">仅存参赛或参展记录</option>
               </select>
             </label>
-            <label><span>商店与在售状态</span>
+            <label><span>在售状态</span>
               <select name="store" id="pl-store">
-                <option value="">全部商店与状态</option>
+                <option value="">全部状态</option>
                 <option value="steam_sale">当前地区打折中</option>
                 <option value="steam_cn">当前地区在售</option>
                 <option value="steam_cn_locked">当前地区不可购买（其他地区有售）</option>
@@ -478,12 +478,12 @@
                 <option value="nintendo_eshop">Nintendo Switch</option>
                 <option value="nintendo_nso">Switch 会员库</option>
                 <option value="steam_unavail_alt">Steam 当前区买不到 · 他处可玩</option>
-                <option value="switch_no_steam">Switch 有售（Steam 未上架）</option>
+                <option value="switch_no_steam">有 Switch 版，Steam 版目前不可获取</option>
                 <option value="itch">itch.io</option>
                 <option value="web_free">网页版或免费下载</option>
                 <option value="mobile">iOS / Android</option>
                 <option value="no_steam">无 Steam 版</option>
-                <option value="steam_lineage">重制版或续作在 Steam</option>
+                <option value="steam_lineage">重制版或续作已在 Steam 上架</option>
               </select>
             </label>
             <label><span>收藏状态</span>
@@ -522,7 +522,7 @@
                 <option value="showcase_direct">官方独立直面会</option>
               </select>
             </label>
-            <label><span>具体频道或书单</span>
+            <label><span>专题来源</span>
               <select name="rseries" id="res-series"><option value="">全部来源</option></select>
             </label>
             <label><span>收录形式</span>
@@ -535,9 +535,9 @@
                 <option value="4">片段提及</option>
               </select>
             </label>
-            <label><span>商店与在售状态</span>
+            <label><span>在售状态</span>
               <select name="store" id="res-store">
-                <option value="">全部商店与状态</option>
+                <option value="">全部状态</option>
                 <option value="steam_sale">当前地区打折中</option>
                 <option value="steam_cn">当前地区在售</option>
                 <option value="steam_cn_locked">当前地区不可购买（其他地区有售）</option>
@@ -572,7 +572,7 @@
         <div class="control-bar">
           <div class="seg-tabs" role="tablist" aria-label="收藏查看方式">
             <button type="button" class="seg-tab active" data-coll-mode="works">按作品查看</button>
-            <button type="button" class="seg-tab" data-coll-mode="offers">按版本与附加内容查看</button>
+            <button type="button" class="seg-tab" data-coll-mode="offers">按入库内容查看</button>
           </div>
           <input id="coll-q" name="q" type="search" placeholder="搜索收藏中的游戏、版本、DLC 或原声带…" autocomplete="off">
           <div class="control-bar-right">
@@ -580,7 +580,7 @@
             <select id="coll-sort" aria-label="个人收藏排序">
               <option value="acq_desc">收藏时间：从新到旧</option>
               <option value="acq_asc">收藏时间：从旧到新</option>
-              <option value="prestige">奖项与评价优先</option>
+              <option value="prestige">荣誉评价优先</option>
               <option value="newest">发行年份：从新到旧</option>
               <option value="title">按名称排序</option>
             </select>
@@ -592,8 +592,8 @@
           <label><span>所属平台</span>
             <select name="store" id="coll-store"><option value="">全部平台</option></select>
           </label>
-          <label><span>类型与属性</span>
-            <select name="tag" id="coll-tag"><option value="">全部类型与属性</option></select>
+          <label><span>游戏分类</span>
+            <select name="tag" id="coll-tag"><option value="">全部分类</option></select>
           </label>
           <label><span>内容类型</span>
             <select name="kind" id="coll-kind">
@@ -605,14 +605,14 @@
               <option value="demo">试玩版</option>
             </select>
           </label>
-          <label><span>共享与无 DRM</span>
+          <label><span>共享支持</span>
             <select name="share" id="coll-share">
               <option value="">不限</option>
               <option value="any">★ 支持共享或无 DRM</option>
             </select>
           </label>
           <label><span>支持系统</span>
-            <select name="system" id="coll-system"><option value="">全部系统与掌机</option></select>
+            <select name="system" id="coll-system"><option value="">全部系统</option></select>
           </label>
           <label><span>收藏时间</span>
             <select name="acq_year" id="coll-acq-year"><option value="">全部记录</option></select>
@@ -677,5 +677,38 @@
       <p id="footer-sync-stamp"></p>
     </div>
   </footer>
+  <script>
+    (function () {
+      var raw = (location.hash || "#works").slice(1);
+      var view = (raw.split("?")[0] || "works").toLowerCase();
+      var valid = { works: "view-catalog", releases: "view-catalog", awards: "view-awards", collection: "view-collection", work: "view-work", release: "view-release", taxonomy: "view-taxonomy", tag: "view-tag", series: "view-series" };
+      var targetId = valid[view] || "view-catalog";
+      var navMap = { works: "works", releases: "releases", awards: "awards", collection: "collection", work: "works", release: "releases", taxonomy: "taxonomy", tag: "taxonomy", series: "series" };
+      var navKey = navMap[view] || "works";
+      var ids = ["view-catalog", "view-awards", "view-collection", "view-work", "view-release", "view-taxonomy", "view-tag", "view-series"];
+      for (var i = 0; i < ids.length; i++) {
+        var sec = document.getElementById(ids[i]);
+        if (sec) sec.hidden = ids[i] !== targetId;
+      }
+      var placeholders = {
+        "work-detail-container": "正在加载作品详情…",
+        "release-detail-container": "正在加载版本详情…",
+        "taxonomy-container": "正在加载分类目录…",
+        "tag-detail-container": "正在加载分类详情…",
+        "series-container": "正在加载游戏系列…"
+      };
+      var phMap = { "view-work": "work-detail-container", "view-release": "release-detail-container", "view-taxonomy": "taxonomy-container", "view-tag": "tag-detail-container", "view-series": "series-container" };
+      var boxId = phMap[targetId];
+      if (boxId) {
+        var box = document.getElementById(boxId);
+        if (box && !box.innerHTML.trim()) box.innerHTML = '<div class="empty-state">' + placeholders[boxId] + "</div>";
+      }
+      var links = document.querySelectorAll(".main-nav a");
+      for (var j = 0; j < links.length; j++) {
+        if (links[j].getAttribute("data-nav") === navKey) links[j].setAttribute("aria-current", "page");
+        else links[j].removeAttribute("aria-current");
+      }
+    })();
+  </script>
 </body>
 </html>

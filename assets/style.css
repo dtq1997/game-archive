@@ -280,7 +280,10 @@ a:hover { text-decoration: underline; }
 .topbar-stats {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
+  min-width: 355px;
+  min-height: 22px;
   font-size: 0.8rem;
   color: #94a3b8;
   font-variant-numeric: tabular-nums;
@@ -292,7 +295,7 @@ a:hover { text-decoration: underline; }
 .topbar-sale-link:hover { color: #e2e8f0; text-decoration: none; }
 
 /* Main Stage */
-.main-stage { padding-top: 14px; padding-bottom: 48px; min-height: calc(100vh - 110px); }
+.main-stage { padding-top: 14px; padding-bottom: 48px; min-height: 100vh; }
 
 /* Subview Bar & Segmented Mode Switch */
 .subview-bar {
@@ -606,6 +609,9 @@ a:hover { text-decoration: underline; }
 }
 .result-count {
   margin: 0;
+  min-width: 120px;
+  display: inline-block;
+  text-align: right;
   font-size: 0.85rem;
   color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
@@ -714,6 +720,7 @@ a:hover { text-decoration: underline; }
 }
 .card-cover {
   position: relative;
+  width: 100%;
   aspect-ratio: 16 / 9;
   background: linear-gradient(145deg, #f1f5f9, #e2e8f0);
   border-bottom: 1px solid var(--border);
@@ -723,6 +730,8 @@ a:hover { text-decoration: underline; }
   justify-content: center;
 }
 .card-cover img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -730,9 +739,9 @@ a:hover { text-decoration: underline; }
 }
 .card-cover.is-portrait {
   background: radial-gradient(circle at 50% 45%, #f8fafc 0%, #e2e8f0 100%);
-  padding: 4px 0;
 }
 .card-cover.is-portrait img {
+  padding: 4px 0;
   object-fit: contain;
   background: transparent;
 }
@@ -1196,6 +1205,13 @@ a:hover { text-decoration: underline; }
   margin-bottom: 12px;
   font-size: 0.84rem;
   color: var(--ink-secondary);
+  max-width: 100%;
+}
+.award-summary-bar .badge {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 .award-series-group {
   border: 1px solid var(--border);
@@ -1248,13 +1264,16 @@ a:hover { text-decoration: underline; }
   border-radius: var(--radius);
   padding: 20px;
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 220px minmax(0, 1fr);
   gap: 22px;
   box-shadow: var(--shadow-sm);
   margin-bottom: 16px;
 }
+.detail-hero > * { min-width: 0; max-width: 100%; }
+.detail-main-info { min-width: 0; max-width: 100%; }
 .detail-cover-box {
   position: relative;
+  width: 100%;
   border-radius: 8px;
   overflow: hidden;
   background: radial-gradient(circle at 50% 45%, #f8fafc 0%, #e2e8f0 100%);
@@ -1268,7 +1287,7 @@ a:hover { text-decoration: underline; }
 .detail-cover-box.is-landscape {
   aspect-ratio: 16 / 9;
 }
-.detail-cover-box img { width: 100%; height: 100%; object-fit: contain; }
+.detail-cover-box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .detail-cover-box.is-landscape img { object-fit: cover; }
 .detail-main-info h1 { margin: 0 0 5px; font-size: 1.65rem; line-height: 1.25; }
 .detail-subtitles { color: var(--ink-secondary); font-size: 0.92rem; margin: 0 0 12px; }
@@ -2875,8 +2894,10 @@ a:hover { text-decoration: underline; }
   .edition-banner { flex-direction: column; align-items: flex-start; }
   .facet-columns { grid-template-columns: 1fr; }
   .facet-row { grid-template-columns: 56px minmax(0, 1fr); }
-  .detail-hero, .detail-hero.has-mp-side { grid-template-columns: 1fr; }
-  .detail-cover-box { max-width: 200px; margin: 0 auto; }
+  .detail-hero, .detail-hero.has-mp-side { grid-template-columns: minmax(0, 1fr); }
+  .detail-cover-box { width: 100%; max-width: 200px; margin: 0 auto; }
+  .edition-tab-btn { max-width: 100%; white-space: normal; word-break: break-word; }
+  .data-table-wrap { max-width: 100%; min-width: 0; }
   .sector-grid, .ballot-grid, .rel-works-grid, .tax-l1-grid, .tax-flat-grid, .tax-rel-grid, .gseries-grid { grid-template-columns: minmax(0, 1fr); }
   .cards-grid { grid-template-columns: repeat(auto-fill, minmax(162px, 1fr)); gap: 10px; }
   .wtax-row { grid-template-columns: 1fr; gap: 4px; }

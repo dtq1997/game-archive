@@ -93,6 +93,7 @@ class TargetGraph:
     epic_to_works: dict[str, list[str]]
     vndb_to_works: dict[str, list[str]]
     awarded_vndb_ids: set[str]
+    valid_oc_works: set[str]
 
 
 def load_target_graph(data_dir: Path) -> TargetGraph:
@@ -114,9 +115,18 @@ def load_target_graph(data_dir: Path) -> TargetGraph:
     vndb_to_works: dict[str, list[str]] = defaultdict(list)
 
     all_aids: set[int] = set()
+    now_dt = datetime.now(CST)
+    cur_yr = now_dt.year
+    today_ymd = now_dt.strftime("%Y-%m-%d")
+    work_year_map: dict[str, int | None] = {}
+    valid_oc_works: set[str] = set()
 
     for row in cat.get("works", []):
         wid = row[0]
+        w_yr = row[3] if isinstance(row[3], int) else None
+        work_year_map[wid] = w_yr
+        if w_yr is not None and 2013 <= w_yr <= cur_yr:
+            valid_oc_works.add(wid)
         noms = row[10] or 0
         vers = row[11] or []
         st = row[16]
@@ -175,7 +185,10 @@ def load_target_graph(data_dir: Path) -> TargetGraph:
     for sf in sorted(shards_dir.glob("*.json")):
         bucket = json.loads(sf.read_text(encoding="utf-8"))
         for wid, d in bucket.items():
+            has_oc_ext = False
             for prov, eid, eurl in (d.get("ext") or ()):
+                if prov == "opencritic" and eid:
+                    has_oc_ext = True
                 if prov == "steam_app" and str(eid).isdigit():
                     aid = int(eid)
                     all_aids.add(aid)
@@ -200,7 +213,20 @@ def load_target_graph(data_dir: Path) -> TargetGraph:
                     if wid not in vndb_to_works[str(eid)]:
                         vndb_to_works[str(eid)].append(wid)
 
-            for off in (d.get("offers") or ()):
+            d_date = str(d.get("date") or "").strip()[:10]
+            w_yr = work_year_map.get(wid)
+            if d.get("state") == "unreleased" or (d_date and len(d_date) == 10 and d_date > today_ymd):
+                valid_oc_works.discard(wid)
+            elif w_yr is None and has_oc_ext and not (d_date and d_date > today_ymd):
+                valid_oc_works.add(wid)
+
+            offers_d = d.get("offers") or ()
+            if offers_d and wid in valid_oc_works and not has_oc_ext:
+                base_offs = [o for o in offers_d if o.get("role") == "base_game"]
+                if base_offs and all(o.get("sale") == "upcoming" for o in base_offs) and not any(o.get("status") == "owned" for o in base_offs):
+                    valid_oc_works.discard(wid)
+
+            for off in offers_d:
                 if off.get("store") == "steam" and off.get("url"):
                     m = STEAM_URL_APPID_RE.search(off["url"])
                     if m:
@@ -227,6 +253,7 @@ def load_target_graph(data_dir: Path) -> TargetGraph:
         epic_to_works=epic_to_works,
         vndb_to_works=vndb_to_works,
         awarded_vndb_ids=awarded_vndb_ids,
+        valid_oc_works=valid_oc_works,
     )
 
 
@@ -829,11 +856,29 @@ def collect_steam_store(
 # Provider 2: Wikidata Official SPARQL Collector (Live Metacritic & OpenCritic /100)
 # ---------------------------------------------------------------------------
 
+def _sanitize_wikidata_critics(raw_map: dict | None, valid_oc_works: set[str]) -> dict[str, dict]:
+    cleaned: dict[str, dict] = {}
+    for wid, d in (raw_map or {}).items():
+        if not isinstance(d, dict):
+            continue
+        nd = {}
+        if "mc" in d:
+            nd["mc"] = d["mc"]
+        if "oc" in d and wid in valid_oc_works:
+            nd["oc"] = d["oc"]
+        if nd:
+            cleaned[wid] = nd
+    return cleaned
+
+
 def collect_wikidata_critics(targets: TargetGraph, state: dict, force: bool = False) -> tuple[dict[str, dict], dict]:
     cached_meta = state.get("wikidata_meta") or {}
-    if not force and hours_since(cached_meta.get("updated_at")) < 20.0 and state.get("wikidata_critics"):
+    sanitized_cached = _sanitize_wikidata_critics(state.get("wikidata_critics"), targets.valid_oc_works)
+    if "wikidata_critics" in state:
+        state["wikidata_critics"] = sanitized_cached
+    if not force and hours_since(cached_meta.get("updated_at")) < 20.0 and sanitized_cached:
         print("[wikidata_critics] Using fresh <20h state cache", flush=True)
-        return state["wikidata_critics"], cached_meta
+        return sanitized_cached, cached_meta
 
     sparql = """
 SELECT ?item ?steam ?igdb ?gog ?epic ?revCode ?score ?plat WHERE {
@@ -856,13 +901,15 @@ SELECT ?item ?steam ?igdb ?gog ?epic ?revCode ?score ?plat WHERE {
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
     except Exception as exc:
         print(f"  [wikidata_critics] Warning: {exc}; falling back to cached state", flush=True)
-        return state.get("wikidata_critics", {}), cached_meta
+        state["wikidata_critics"] = sanitized_cached
+        return sanitized_cached, cached_meta
 
     # Validate SPARQL payload structure before overwriting cached state
     bindings = payload.get("results", {}).get("bindings") if isinstance(payload, dict) else None
     if not isinstance(bindings, list) or not bindings:
         print("  [wikidata_critics] Warning: empty/malformed SPARQL response; preserving cached state", flush=True)
-        return state.get("wikidata_critics", {}), cached_meta
+        state["wikidata_critics"] = sanitized_cached
+        return sanitized_cached, cached_meta
 
     # Aggregate candidate scores per (wid, revCode), preferring PC (Q16338) when platform-qualified
     cand_scores: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
@@ -896,6 +943,8 @@ SELECT ?item ?steam ?igdb ?gog ?epic ?revCode ?score ?plat WHERE {
             matched_wids.update(targets.epic_to_works[ep_v])
 
         for wid in matched_wids:
+            if rev_code == "oc" and wid not in targets.valid_oc_works:
+                continue
             cand_scores[(wid, rev_code)].append((prio, val))
 
     out: dict[str, dict] = defaultdict(dict)
@@ -914,7 +963,7 @@ SELECT ?item ?steam ?igdb ?gog ?epic ?revCode ?score ?plat WHERE {
     clean_out = dict(out)
     if mc_cnt + oc_cnt == 0 and state.get("wikidata_critics"):
         print("  [wikidata_critics] Warning: 0 matched scores; preserving cached state", flush=True)
-        return state["wikidata_critics"], cached_meta
+        return _sanitize_wikidata_critics(state["wikidata_critics"], targets.valid_oc_works), cached_meta
     meta = {"updated_at": now_iso(), "mc": mc_cnt, "oc": oc_cnt}
     state["wikidata_critics"] = clean_out
     state["wikidata_meta"] = meta
@@ -1171,6 +1220,7 @@ def build_live_overlay(
     cs_mc, _, cs_meta = collect_cheapshark_deals(targets, state, force=force_all)
     # 2. Run Wikidata SPARQL critic scores (Metacritic + OpenCritic)
     wd_critics, wd_meta = collect_wikidata_critics(targets, state, force=force_all)
+    state["wikidata_critics"] = wd_critics
     # 3. Run VNDB live ratings
     vn_map, vn_meta = collect_vndb_ratings(targets, state, force=force_all)
     # 4. Run hot-set + rolling budget 4-Region (CN, HK, JP, US) Steam batch storefront scan
@@ -1191,7 +1241,7 @@ def build_live_overlay(
     for wid, d in wd_critics.items():
         if "mc" in d:
             works_overlay[wid]["mc"] = d["mc"]
-        if "oc" in d:
+        if "oc" in d and wid in targets.valid_oc_works:
             works_overlay[wid]["oc"] = d["oc"]
     for wid, (vn_r, vn_v) in vn_map.items():
         works_overlay[wid]["vn"] = vn_r
