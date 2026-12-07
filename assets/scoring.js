@@ -497,7 +497,7 @@ export function computeWorkScore(w, overrideCfg = null) {
   let ratingObsCount = nonSteamObsCount;
   const stRes = computeCalibratedSteamScore(w.spct, w.scnt, cfg);
   if (stRes) {
-    const isPortLag = Boolean(w._portLag || PORT_LAG_SET.has(w.id));
+    const isPortLag = w._portLag === false ? false : Boolean(w._portLag || PORT_LAG_SET.has(w.id));
     const effTauSt = isPortLag ? (stRes.tau * cfg.steam.portLagFactor) : stRes.tau;
     ratingTerms.push({ name: "steam", y: stRes.y, tau: effTauSt });
     ratingObsCount += 1;

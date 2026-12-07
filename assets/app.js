@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-31";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-32";
 
 const ASSET_VER = (() => {
   try {
@@ -371,7 +371,7 @@ const FACET_CHIP_LABELS = {
     "grp:som": "谜之声",
     "grp:dunkey": "游戏驴子",
     "grp:connoisseur_pick": "播主视频推荐",
-    "grp:showcase_direct": "官方独立直面会",
+    "grp:showcase_direct": "官方直面会与独立展映",
     "grp:any": "任一专题、书单或视频收录",
   },
   mp: {
@@ -672,7 +672,7 @@ const RES_GROUP_LABELS = {
   design_essay: "深度机制与文化视频拆解",
   monograph_canon: "游戏专著、经典书单、博物馆展览与满分殿堂",
   connoisseur_pick: "播主实况与评测推荐",
-  showcase_direct: "官方独立直面会",
+  showcase_direct: "官方直面会与独立展映",
 };
 const RES_GROUP_BITS = {
   dev_talk: 1,
@@ -957,8 +957,9 @@ function mergeEdgeItemIntoLive(rawId, rec) {
   if ((!isBundle && !aid) || (isBundle && !Number(sRaw.slice(2)))) return false;
   ensureLiveContainer();
   const prev = Array.isArray(LIVE.steam[key]) && LIVE.steam[key].length >= 8 ? LIVE.steam[key] : null;
-  const rok = rec.rok ?? 15;
-  const srcMask = rec.m8 ?? rec.v3?.[0] ?? 85;
+  const hasExplicitPricePayload = Boolean(rec.v3 || rec.p !== undefined || rec.m8 !== undefined);
+  const rok = hasExplicitPricePayload ? (rec.rok ?? 15) : 0;
+  const srcMask = rec.m8 ?? rec.v3?.[0] ?? (prev ? (prev[0] ?? 85) : 85);
   const prevMask = prev ? (prev[0] ?? 0) : 0;
 
   let nextMask = 0;
@@ -971,10 +972,13 @@ function mergeEdgeItemIntoLive(rawId, rec) {
   ];
   for (let i = 0; i < 4; i++) {
     const [rk, okBit, shift, pIdx] = regBits[i];
-    if (rok & okBit) {
+    const hasRegPayload = Boolean(rec.v3 || rec.m8 !== undefined || (rec.p && Object.prototype.hasOwnProperty.call(rec.p, rk)));
+    if ((rok & okBit) && hasRegPayload) {
       const st2 = (srcMask >> shift) & 3;
       nextMask |= (st2 << shift);
-      let np = rec.p?.[rk] ?? rec.v3?.[pIdx] ?? 0;
+      let np = (rec.p !== undefined || rec.v3 !== undefined)
+        ? (rec.p?.[rk] ?? rec.v3?.[pIdx] ?? 0)
+        : (st2 === 1 && prev ? prev[pIdx] : 0);
       // Preserve historical low flag if price matches or beats prior low
       const prevP = prev?.[pIdx];
       if (Array.isArray(np) && Array.isArray(prevP) && prevP[4] && np[0] <= prevP[0] && np.length === 4) {
@@ -1253,9 +1257,14 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     }
   }
   const clean = normTokens.filter(tok => {
-    if (forceNoCache || includePlayers) return true;
+    if (forceNoCache) return true;
     const prevTs = FRESH_ITEM_TS.get(`${tok}:${regScope}`) || 0;
-    return now - prevTs > 45000;
+    if (now - prevTs > 45000) return true;
+    if (includePlayers) {
+      const prevPlTs = FRESH_ITEM_TS.get(`${tok}:players`) || 0;
+      return now - prevPlTs > 45000;
+    }
+    return false;
   }).slice(0, 60);
   if (!clean.length) return {};
 
@@ -1279,6 +1288,7 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
         FRESH_ITEM_TS.set(`${tok}:${regScope}`, now);
       }
       if (regScope !== "core" && data.reg_ok === 15) FRESH_ITEM_TS.set(`${tok}:core`, now);
+      if (includePlayers) FRESH_ITEM_TS.set(`${tok}:players`, now);
       const prevSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
       const prevRow = LIVE?.steam?.[tok];
       const prevDeck = Array.isArray(prevRow) ? (prevRow[3] ?? null) : null;
@@ -1312,12 +1322,16 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
       const activeW = wEl?.dataset?.renderedWorkId ? WORK_BY_ID.get(wEl.dataset.renderedWorkId) : null;
       if (activeW) {
         const freshDeck = (activeW.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || activeW.deck;
-        syncDetailDeckBadgeInPlace(wEl, freshDeck);
+        syncDetailSteamMetaInPlace(wEl, { deckVal: freshDeck, spct: activeW.spct, scnt: activeW.scnt });
+        if (anyPriceChanged) void route(true);
       }
     } else if (anyItemVisualChanged && !$("#view-release").hidden) {
       const rEl = $("#release-detail-container");
       const activeR = rEl?.dataset?.renderedReleaseId ? RELEASE_BY_ID.get(rEl.dataset.renderedReleaseId) : null;
-      if (activeR) syncDetailDeckBadgeInPlace(rEl, activeR.deck);
+      if (activeR) {
+        syncDetailSteamMetaInPlace(rEl, { deckVal: activeR.deck, spct: activeR.spct, scnt: activeR.scnt, relObj: activeR });
+        if (anyPriceChanged) void route(true);
+      }
     }
     return items;
   } catch {
@@ -10099,28 +10113,52 @@ function renderDetailBackBarHtml(fallbackHash) {
   </div>`;
 }
 
-function syncDetailDeckBadgeInPlace(container, deckVal) {
+function syncDetailSteamMetaInPlace(container, { deckVal, spct, scnt, relObj = null } = {}) {
   if (!container) return;
   const badgeBar = $(".detail-badges", container);
-  if (!badgeBar) return;
-  const existing = $('[data-deck-badge="1"]', badgeBar);
-  if (deckVal === "verified" || deckVal === "playable") {
-    const cls = deckVal === "verified" ? "badge badge-deck" : "badge badge-subtle";
-    const lbl = deckVal === "verified" ? "Steam Deck 已验证" : "Steam Deck 可玩";
-    if (existing) {
-      existing.className = cls;
-      existing.textContent = lbl;
-      return;
+  if (badgeBar) {
+    const existingDeck = $('[data-deck-badge="1"]', badgeBar);
+    if (deckVal === "verified" || deckVal === "playable") {
+      const cls = deckVal === "verified" ? "badge badge-deck" : "badge badge-subtle";
+      const lbl = deckVal === "verified" ? "Steam Deck 已验证" : "Steam Deck 可玩";
+      if (existingDeck) {
+        existingDeck.className = cls;
+        existingDeck.textContent = lbl;
+      } else {
+        const sp = document.createElement("span");
+        sp.className = cls;
+        sp.dataset.deckBadge = "1";
+        sp.textContent = lbl;
+        const anchor = $('[data-steam-rev-badge="1"]', badgeBar) || $(".badge-steam-link", badgeBar);
+        if (anchor) badgeBar.insertBefore(sp, anchor);
+        else badgeBar.appendChild(sp);
+      }
+    } else if (existingDeck) {
+      existingDeck.remove();
     }
-    const beforeH = badgeBar.offsetHeight;
-    const sp = document.createElement("span");
-    sp.className = cls;
-    sp.dataset.deckBadge = "1";
-    sp.textContent = lbl;
-    badgeBar.appendChild(sp);
-    if (badgeBar.offsetHeight !== beforeH) sp.remove();
-  } else if (existing) {
-    existing.remove();
+
+    const existingRev = $('[data-steam-rev-badge="1"]', badgeBar);
+    const showRev = spct != null && (relObj ? true : (scnt ?? 0) > 0);
+    if (showRev) {
+      const revLbl = `Steam 好评率 ${spct}%（${fmtNum(scnt)} 篇评测）`;
+      if (existingRev) {
+        existingRev.textContent = revLbl;
+      } else {
+        const sp = document.createElement("span");
+        sp.className = "badge badge-subtle";
+        sp.dataset.steamRevBadge = "1";
+        sp.textContent = revLbl;
+        const anchor = $(".badge-steam-link", badgeBar);
+        if (anchor) badgeBar.insertBefore(sp, anchor);
+        else badgeBar.appendChild(sp);
+      }
+    } else if (existingRev) {
+      existingRev.remove();
+    }
+  }
+  if (relObj) {
+    const pillWrap = $(".rel-live-store-pill", container);
+    if (pillWrap) pillWrap.innerHTML = releaseStoreBadgeHtml(relObj, false);
   }
 }
 
@@ -10239,7 +10277,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     effMc ? `<span class="badge badge-subtle">Metacritic ${effMc}</span>` : "",
     effOc ? `<span class="badge badge-subtle">OpenCritic ${effOc}</span>` : "",
     effVndb ? `<span class="badge badge-subtle">VNDB ${(effVndb / 100).toFixed(2)}${effVndbV ? `（${fmtNum(effVndbV)} 人评分）` : ""}</span>` : "",
-    (effSpct != null && (effScnt ?? 0) > 0) ? `<span class="badge badge-subtle">Steam 好评率 ${effSpct}%（${fmtNum(effScnt)} 篇评测）</span>` : "",
+    (effSpct != null && (effScnt ?? 0) > 0) ? `<span class="badge badge-subtle" data-steam-rev-badge="1">Steam 好评率 ${effSpct}%（${fmtNum(effScnt)} 篇评测）</span>` : "",
   ].filter(Boolean).join("");
 
   const ownedStoreNames = [...new Set(ownVers.map(v => STORE_CHIP_LABELS[v[0]] || CATALOG.stores[v[0]] || v[0]))];
@@ -10539,7 +10577,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     void fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedWorkId !== workId) return;
       const freshDeck = (summary.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || summary.deck;
-      syncDetailDeckBadgeInPlace(container, freshDeck);
+      syncDetailSteamMetaInPlace(container, { deckVal: freshDeck, spct: summary.spct ?? detail.spct, scnt: summary.scnt ?? detail.scnt });
       const ccu = LIVE_CCU_BY_AID.get(primaryWorkAid);
       if (!(ccu > 0)) return;
       const badgeBar = $(".detail-badges", container);
@@ -11930,7 +11968,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           <span class="rel-live-store-pill">${stPill}</span>
           ${relSteamAid && LIVE_CCU_BY_AID.has(relSteamAid) && LIVE_CCU_BY_AID.get(relSteamAid) > 0 ? `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>当前在线 ${fmtNum(LIVE_CCU_BY_AID.get(relSteamAid))} 人</span>` : ""}
           ${rel.deck === "verified" ? `<span class="badge badge-deck" data-deck-badge="1">Steam Deck 已验证</span>` : rel.deck === "playable" ? `<span class="badge badge-subtle" data-deck-badge="1">Steam Deck 可玩</span>` : ""}
-          ${rel.spct != null ? `<span class="badge badge-subtle">Steam 好评率 ${rel.spct}%（${fmtNum(rel.scnt)} 篇评测）</span>` : ""}
+          ${rel.spct != null ? `<span class="badge badge-subtle" data-steam-rev-badge="1">Steam 好评率 ${rel.spct}%（${fmtNum(rel.scnt)} 篇评测）</span>` : ""}
           ${swRegStoreLinksHtml || (rel.url ? `<a class="badge badge-steam-link" href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">前往商店页 ↗</a>` : "")}
         </div>
         <dl class="kv-grid">
@@ -11965,7 +12003,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   if (needBgSteamRelCcu && relSteamAid) {
     void fetchEdgeLiveItems([relSteamAid], true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedReleaseId !== releaseId) return;
-      syncDetailDeckBadgeInPlace(container, rel.deck);
+      syncDetailSteamMetaInPlace(container, { deckVal: rel.deck, spct: rel.spct, scnt: rel.scnt, relObj: rel });
       const ccu = LIVE_CCU_BY_AID.get(relSteamAid);
       if (!(ccu > 0)) return;
       const badgeBar = $(".detail-badges", container);
