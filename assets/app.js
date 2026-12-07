@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-43";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-44";
 
 const ASSET_VER = (() => {
   try {
@@ -2996,7 +2996,15 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     ? (effCacheLiveRegs.size === 0 && (effCacheUpcomingCount > 0 || (!globStNewer && cachedAllReg.globalStatus === "upcoming")))
     : false;
   const allRegAnyLive = cacheSaysLive || globSt === 1 || globSt === 4 || LIVE_EXTRA_ANY_LIVE.has(sAid);
-  const allRegUpcoming = cacheSaysUpcoming || globSt === 3;
+  const globUpcomingActive = Boolean(
+    globSt === 3
+    && !isRegStampWallExpired(stStamp, nowInfoMs)
+    && (!cachedStamp || !stStamp || !isStampNewer(cachedStamp, stStamp) || cachedAllReg?.globalStatus === "upcoming")
+  );
+  const allRegUpcoming = cacheSaysUpcoming || globUpcomingActive;
+  const cacheHasUnchecked = Boolean(cachedAllReg && !hasCompleteCache && cachedAllReg.globalStatus !== "delisted");
+  const someCoreUnknown = coreObj ? [coreObj.cn, coreObj.hk, coreObj.jp, coreObj.us].includes(-1) : false;
+  const hasUncheckedPossibleLive = cacheHasUnchecked || someCoreUnknown;
   const confirmedOnlyHere = Boolean(
     effReg === reg
     && hasCompleteCache
@@ -3014,7 +3022,8 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     const scnt = hasRevEx ? row[2] : null;
     const deck = row?.[3] === 2 ? "verified" : row?.[3] === 1 ? "playable" : null;
     const extEffStamp = LIVE_FIELD_STAMPS.get(`${sAid}:ext:${effReg}`);
-    if (globSt === 2 && stStamp && isStampNewer(stStamp, extEffStamp) && !coreAnyLive && !coreAnyUpcoming) {
+    const newerGlobDelist = Boolean(globSt === 2 && stStamp && (!cachedStamp || isStampNewer(stStamp, cachedStamp)));
+    if (globSt === 2 && stStamp && isStampNewer(stStamp, extEffStamp) && !coreAnyLive && !coreAnyUpcoming && !(allRegFailedHere && !newerGlobDelist)) {
       return { reg, priceReg: effReg, status: "delisted", onlyHere: false, anyLive: false, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
     }
 
@@ -3032,7 +3041,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
           return { reg, priceReg: effReg, status: "upcoming", onlyHere: false, anyLive: coreAnyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
         }
         if (exSt === 0 || exSt === "locked") {
-          return { reg, priceReg: effReg, status: coreAnyLive ? "locked" : coreAnyUpcoming ? "upcoming" : "delisted", onlyHere: false, anyLive: coreAnyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+          return { reg, priceReg: effReg, status: (coreAnyLive || (hasUncheckedPossibleLive && !coreAnyUpcoming)) ? "locked" : coreAnyUpcoming ? "upcoming" : "delisted", onlyHere: false, anyLive: coreAnyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
         }
         if (exSt === 1 || exSt === "live") {
           const exOnlyHere = confirmedOnlyHere;
@@ -3050,7 +3059,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
         }
       }
       if (validExtraRaw === 0) {
-        const status = coreAnyLive ? "locked" : coreAnyUpcoming ? "upcoming" : "delisted";
+        const status = (coreAnyLive || (hasUncheckedPossibleLive && !coreAnyUpcoming)) ? "locked" : coreAnyUpcoming ? "upcoming" : "delisted";
         return { reg, priceReg: effReg, status, onlyHere: false, anyLive: coreAnyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
       }
       if (validExtraRaw === 3) {
@@ -3069,7 +3078,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
         return { reg, priceReg: effReg, curCode: REGION_META[effReg]?.cur || "USD", whole: Boolean(REGION_META[effReg]?.whole), status: "live", onlyHere: exOnlyHereCompact, anyLive: true, priceKind: dv > 0 ? "sale" : "regular", finalVal: fv, origVal: ov, discPct: dv, endTs: ev, lowFlag: 0, spct, scnt, deck };
       }
     }
-    const baseSt = ((allCoreUnknown || allRegFailedHere) && globSt !== 2 && globSt !== 3)
+    const baseSt = ((allRegFailedHere || allCoreUnknown) && !newerGlobDelist)
       ? "live"
       : (!coreAnyLive && !coreAnyUpcoming ? "delisted" : (!coreAnyLive && coreAnyUpcoming ? "upcoming" : "live"));
     return { reg, priceReg: effReg, status: baseSt, onlyHere: false, anyLive: coreAnyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
@@ -3134,7 +3143,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     else if (globSt === 3 && !anyLive && !allRegFailedHere) status = "upcoming";
     else status = "live";
   } else if (regSt === 1) status = "live";
-  else if (regSt === 0 && otherLive) status = "locked";
+  else if (regSt === 0 && (otherLive || (hasUncheckedPossibleLive && !anyUpcoming))) status = "locked";
   else if (regSt === 3 || (regSt === 0 && anyUpcoming)) status = "upcoming";
   else if (regSt === 2 && otherLive) status = "locked";
 
@@ -11403,7 +11412,7 @@ function recomputeSteamAllRegData(baseData, regs, regStamps = null, topStamp = n
       ? "live"
       : upcomingList.length > 0
         ? "upcoming"
-        : (!hintNotDelisted && (delistedList.length > 0 || (allChecked && validEntries.length > 0)))
+        : (!hintNotDelisted && allChecked && validEntries.length > 0)
           ? "delisted"
           : "unknown";
   let nextLockedCount = lockedList.length;
@@ -11454,6 +11463,7 @@ function recomputeSteamAllRegData(baseData, regs, regStamps = null, topStamp = n
     majoritySubId: nextMajoritySubId,
     _regStamps: regStamps || baseData?._regStamps || {},
     _failStamps: opts?.failStamps || baseData?._failStamps || {},
+    _knownFloorStamps: opts?.knownFloorStamps || baseData?._knownFloorStamps || {},
     _baseAllRegStamp: opts?.baseAllRegStamp || baseData?._baseAllRegStamp || topStamp || null,
     _serverTs: topStamp?.ts ?? baseData?._serverTs ?? 0,
     _reqMutSeq: topStamp?.seq ?? baseData?._reqMutSeq ?? 0,
@@ -11485,6 +11495,12 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
   const nextRegStamps = nextData?._regStamps || {};
   const prevFailStamps = prevData?._failStamps || {};
   const nextFailStamps = nextData?._failStamps || {};
+  const prevKnownFloors = prevData?._knownFloorStamps || {};
+  const nextKnownFloors = nextData?._knownFloorStamps || {};
+  const mergedKnownFloors = { ...prevKnownFloors };
+  for (const [k, st] of Object.entries(nextKnownFloors)) {
+    if (!mergedKnownFloors[k] || isStampNewer(st, mergedKnownFloors[k])) mergedKnownFloors[k] = st;
+  }
   const mergedRegs = {};
   const mergedRegStamps = {};
   const mergedFailStamps = {};
@@ -11506,12 +11522,34 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
       nValid = false;
       nSt = null;
     }
+    const isCoreRk = REGION_KEYS.includes(rk);
+    const liveStFloor = effKey
+      ? (isCoreRk ? LIVE_FIELD_STAMPS.get(`${effKey}:st2:${rk}`) : LIVE_FIELD_STAMPS.get(`${effKey}:ext:${rk}`))
+      : null;
+    const livePFloor = effKey
+      ? (isCoreRk ? LIVE_FIELD_STAMPS.get(`${effKey}:p:${rk}`) : liveStFloor)
+      : null;
+    const knownStFloor = mergedKnownFloors[rk] || null;
+    const effStFloor = (liveStFloor && (!knownStFloor || isStampNewer(liveStFloor, knownStFloor)))
+      ? liveStFloor
+      : knownStFloor;
+    if (nValid && effStFloor && isStampNewer(effStFloor, nSt)) {
+      nCell = { st: -1 };
+      nValid = false;
+      nSt = null;
+    }
+    if (nValid && (nCell.st === 1 || nCell.st === "live") && nCell.pk !== "unknown") {
+      const nPSt = nCell._priceStamp !== undefined ? nCell._priceStamp : nSt;
+      if (livePFloor && (!nPSt || isStampNewer(livePFloor, nPSt))) {
+        nCell = { ...nCell, pk: "unknown", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, _priceStamp: livePFloor };
+      }
+    }
     if (pValid && delistStamp && isStampNewer(delistStamp, pSt)) {
-      pCell = { ...pCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: null };
+      pCell = { ...pCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: delistStamp };
       pSt = delistStamp;
     }
     if (nValid && delistStamp && isStampNewer(delistStamp, nSt)) {
-      nCell = { ...nCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: null };
+      nCell = { ...nCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: delistStamp };
       nSt = delistStamp;
     }
     if (nValid && (!pValid || !isStampNewer(pSt, nSt))) {
@@ -11528,8 +11566,9 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
       }
       if (nValid && (nCell.st === 1 || nCell.st === "live") && nCell.pk !== "unknown" && (prevOut.st === 1 || prevOut.st === "live")) {
         const nPriceSt = nCell._priceStamp !== undefined ? nCell._priceStamp : nSt;
-        const pPriceSt = prevOut._priceStamp !== undefined ? prevOut._priceStamp : pSt;
-        if (!pPriceSt || isStampNewer(nPriceSt, pPriceSt)) {
+        const rawPPriceSt = prevOut._priceStamp !== undefined ? prevOut._priceStamp : pSt;
+        const effPPriceSt = (livePFloor && (!rawPPriceSt || isStampNewer(livePFloor, rawPPriceSt))) ? livePFloor : rawPPriceSt;
+        if (nPriceSt && (!effPPriceSt || isStampNewer(nPriceSt, effPPriceSt))) {
           prevOut.pk = nCell.pk;
           prevOut.free = nCell.free;
           prevOut.f = nCell.f;
@@ -11568,6 +11607,7 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
   return recomputeSteamAllRegData(baseObj, mergedRegs, mergedRegStamps, topStamp, {
     baseAllRegStamp: mergedBaseStamp,
     failStamps: mergedFailStamps,
+    knownFloorStamps: mergedKnownFloors,
     hintNotDelisted: hintNotDelistedMerge,
   });
 }
@@ -11577,6 +11617,7 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
   const regs = { ...(baseRegs || rawData?.regions || {}) };
   const regStamps = { ...(rawData?._regStamps || {}) };
   const failStamps = { ...(rawData?._failStamps || {}) };
+  const knownFloorStamps = { ...(rawData?._knownFloorStamps || {}) };
   const rawFallbackStamp = { ts: rawData?._serverTs || 0, seq: rawData?._reqMutSeq || 0, wallMs: rawData?._cachedAt || 0 };
   const normAllRegStamp = allRegStamp
     ? { ...allRegStamp, wallMs: Number(allRegStamp.wallMs || rawData?._cachedAt || 0) || nowOverlayMs }
@@ -11661,8 +11702,11 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
     const rawStStamp = isCore
       ? (hasCoreStEntry ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:st2:${rk}`) : null)
       : (hasOffCoreEntry ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:ext:${rk}`) : null);
+    const rawLivePFloor = isCore
+      ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:p:${rk}`)
+      : LIVE_FIELD_STAMPS.get(`${sLiveKey}:ext:${rk}`);
     const rawPStamp = isCore
-      ? (hasCorePEntry ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:p:${rk}`) : null)
+      ? (hasCorePEntry ? rawLivePFloor : null)
       : rawStStamp;
     const stStamp = isRegStampWallExpired(rawStStamp, nowOverlayMs) ? null : rawStStamp;
     const pStamp = isRegStampWallExpired(rawPStamp, nowOverlayMs) ? null : rawPStamp;
@@ -11754,12 +11798,13 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
             regs[rk] = { ...(prevCell || {}), st: 1, pk: "noprice", free: false, f: null, o: null, d: 0, e: 0, cur: curC, fmt: "", cny: null, ...nextSubMeta, _priceStamp: pStamp || null };
             appliedCell = true;
           } else if (freshInf.priceKind === "unknown" && hasCell) {
-            regs[rk] = { ...(prevCell || {}), st: 1, pk: "unknown", free: false, f: null, o: null, d: 0, e: 0, cur: curC, fmt: "", cny: null, ...nextSubMeta, _priceStamp: null };
+            const unknownPFloor = rawLivePFloor || prevCell?._priceStamp || cellStamp || null;
+            regs[rk] = { ...(prevCell || {}), st: 1, pk: "unknown", free: false, f: null, o: null, d: 0, e: 0, cur: curC, fmt: "", cny: null, ...nextSubMeta, _priceStamp: unknownPFloor };
             appliedCell = true;
           }
         } else if (freshInf.status === "locked" || freshInf.status === "delisted" || freshInf.status === "upcoming") {
           const stCodeMap = { locked: 0, delisted: 2, upcoming: 3 };
-          regs[rk] = { ...(prevCell || {}), st: stCodeMap[freshInf.status], pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: null };
+          regs[rk] = { ...(prevCell || {}), st: stCodeMap[freshInf.status], pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: rawLivePFloor || latestPerRegStamp || null };
           appliedCell = true;
         }
         if (appliedCell && latestPerRegStamp) {
@@ -11790,6 +11835,9 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
           regs[rk] = { st: -1 };
           delete regStamps[rk];
           failStamps[rk] = rkStamp;
+          if (rkStamp && (!knownFloorStamps[rk] || isStampNewer(rkStamp, knownFloorStamps[rk]))) {
+            knownFloorStamps[rk] = rkStamp;
+          }
           if (!REGION_KEYS.includes(rk)) {
             const exSt = LIVE_FIELD_STAMPS.get(`${sLiveKey}:ext:${rk}`);
             if (!isStampNewer(exSt, activeRefStamp)) {
@@ -11823,6 +11871,7 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
     hintNotDelisted: globLiveActive,
     baseAllRegStamp,
     failStamps,
+    knownFloorStamps,
   });
 }
 
@@ -11837,7 +11886,7 @@ function syncLiveOverlayIntoAllRegCache(sLiveKey) {
 }
 
 async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
-  if (!foldEl || (foldEl.dataset.loaded === "1" && !forceRefresh)) return;
+  if (!foldEl) return;
   const foldStore = foldEl.dataset.allregStore || "steam";
   const msid = foldEl.dataset.allregMsid || "";
   const appid = foldEl.dataset.allregAppid || "";
@@ -11865,17 +11914,55 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
     strictNsuids: strictNs,
   });
   foldEl.dataset.allregKey = cacheKey;
+  const isSteamFold = foldStore === "steam" && !msid;
+  const nowCheckMs = Date.now();
+  if (!forceRefresh && foldEl.dataset.inflightKey === cacheKey) return;
+  if (foldEl.dataset.loaded === "1" && !forceRefresh) {
+    if (isSteamFold) {
+      const sLiveKeyCheck = bundleid ? `b:${bundleid}` : String(appid);
+      const cEnt = ALL_REGIONS_CACHE.get(cacheKey);
+      const topExpired = !cEnt || (nowCheckMs - (cEnt._cachedAt || 0) > LIVE_QUOTE_TTL_MS);
+      const anyRegExpired = !topExpired && Object.values(cEnt._regStamps || {}).some(st => isRegStampWallExpired(st, nowCheckMs));
+      if (!topExpired && !anyRegExpired) {
+        syncVisibleSteamPricePanels(sLiveKeyCheck, true);
+        return;
+      }
+      if (topExpired) {
+        ALL_REGIONS_CACHE.delete(cacheKey);
+        delete foldEl._steamAllRegSnap;
+        bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
+      } else if (anyRegExpired) {
+        syncLiveOverlayIntoAllRegCache(sLiveKeyCheck);
+      }
+      syncVisibleSteamPricePanels(sLiveKeyCheck, true);
+      updateRegionUI();
+    } else {
+      const msSnap = foldEl._msAllRegSnap;
+      const cEnt = ALL_REGIONS_CACHE.get(cacheKey);
+      const msAge = nowCheckMs - (msSnap?._cachedAt || cEnt?._cachedAt || 0);
+      const msFresh = Boolean(msSnap && msSnap.cacheKey === cacheKey && msAge <= LIVE_QUOTE_TTL_MS);
+      if (msFresh) {
+        renderAllRegionsFoldDom(foldEl, foldStore, msSnap.data, msSnap.regs, "", null);
+        return;
+      }
+      if (msAge > LIVE_QUOTE_TTL_MS) {
+        ALL_REGIONS_CACHE.delete(cacheKey);
+        delete foldEl._msAllRegSnap;
+        bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
+      }
+    }
+  }
   const reqSeq = ++ALLREG_REQ_SEQ;
   foldEl.dataset.reqSeq = String(reqSeq);
-  const isSteamFold = foldStore === "steam" && !msid;
+  foldEl.dataset.inflightKey = cacheKey;
   if (forceRefresh) {
     if (!isSteamFold) ALL_REGIONS_CACHE.delete(cacheKey);
     delete foldEl._steamAllRegSnap;
+    delete foldEl._msAllRegSnap;
   }
   foldEl.dataset.loaded = "1";
-  const nowCheckMs = Date.now();
   let cachedEntry = ALL_REGIONS_CACHE.get(cacheKey);
-  if (cachedEntry && nowCheckMs - (cachedEntry._cachedAt || 0) > 300000) {
+  if (cachedEntry && nowCheckMs - (cachedEntry._cachedAt || 0) > LIVE_QUOTE_TTL_MS) {
     ALL_REGIONS_CACHE.delete(cacheKey);
     cachedEntry = null;
   }
@@ -11887,6 +11974,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
   );
   if (inlineStatEl && !hasCompleteCached) {
     delete foldEl._steamAllRegSnap;
+    delete foldEl._msAllRegSnap;
     inlineStatEl.textContent = "正在查询各地区价格… ▾";
   }
   try {
@@ -12141,7 +12229,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       if (gridEl && gridEl.dataset.aid === sLiveKey) {
         gridEl.innerHTML = renderFourRegionCardsInnerHtml(gridEl.dataset.aid, Number(gridEl.dataset.baseSt || 1));
       }
-      foldEl._steamAllRegSnap = { data: effData, regs: { ...effRegs }, sLiveKey, stamp: effStamp };
+      foldEl._steamAllRegSnap = { data: effData, regs: { ...effRegs }, sLiveKey, stamp: effStamp, cacheKey };
       renderAllRegionsFoldDom(foldEl, "steam", effData, effRegs, sLiveKey, effStamp);
       return;
     } else if (msid) {
@@ -12201,7 +12289,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         const fbRegs = snapFallback?.regs ? { ...snapFallback.regs } : { ...fbData.regions };
         const fbStamp = snapFallback?.stamp || { ts: fbData._serverTs || 0, seq: fbData._reqMutSeq || 0, wallMs: fbData._cachedAt || 0 };
         foldEl.dataset.loaded = "1";
-        foldEl._steamAllRegSnap = { data: fbData, regs: fbRegs, sLiveKey, stamp: fbStamp };
+        foldEl._steamAllRegSnap = { data: fbData, regs: fbRegs, sLiveKey, stamp: fbStamp, cacheKey };
         renderAllRegionsFoldDom(foldEl, "steam", fbData, fbRegs, sLiveKey, fbStamp);
         return;
       }
@@ -12216,6 +12304,10 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
     $(".btn-retry-allreg", bodyEl)?.addEventListener("click", () => {
       void loadAllRegionsIntoFold(foldEl, true);
     });
+  } finally {
+    if (foldEl.dataset.reqSeq === String(reqSeq)) {
+      delete foldEl.dataset.inflightKey;
+    }
   }
 }
 
@@ -12229,8 +12321,8 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
     data = overlayLiveOntoSteamAllRegData(sLiveKey, data, regs, allRegStamp, { preserveCachedAt: true });
     Object.assign(regs, data.regions);
     const syncedStamp = { ts: data._serverTs || allRegStamp?.ts || 0, seq: data._reqMutSeq || allRegStamp?.seq || 0, wallMs: data._cachedAt || allRegStamp?.wallMs || 0 };
-    foldEl._steamAllRegSnap = { data, regs: { ...data.regions }, sLiveKey, stamp: syncedStamp };
-    const foldCacheKey = foldEl.dataset.allregKey;
+    const foldCacheKey = foldEl.dataset.allregKey || "";
+    foldEl._steamAllRegSnap = { data, regs: { ...data.regions }, sLiveKey, stamp: syncedStamp, cacheKey: foldCacheKey };
     if (foldCacheKey && ALL_REGIONS_CACHE.has(foldCacheKey)) {
       const prevC = ALL_REGIONS_CACHE.get(foldCacheKey);
       if (prevC && Date.now() - (prevC._cachedAt || 0) <= LIVE_QUOTE_TTL_MS) {
@@ -12240,7 +12332,7 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
       }
     }
   } else {
-    foldEl._msAllRegSnap = { foldStore, data, regs: { ...regs } };
+    foldEl._msAllRegSnap = { foldStore, data, regs: { ...regs }, cacheKey: foldEl.dataset.allregKey || "", _cachedAt: data?._cachedAt || Date.now() };
   }
   const isRetailGlobal = data.globalStatus === "retail_only" || data.globalStatus === "noprice_or_retail";
   const isNopriceGlobal = data.globalStatus === "noprice";
@@ -12381,18 +12473,35 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
 
 function refreshLoadedAllRegionsFoldsInRoot(root = document) {
   if (!root) return;
+  const nowRefMs = Date.now();
   for (const foldEl of $$('.all-regions-fold[data-loaded="1"]', root)) {
     const foldStore = foldEl.dataset.allregStore || "steam";
     const msid = foldEl.dataset.allregMsid || "";
+    const curKey = foldEl.dataset.allregKey || "";
     if (foldStore === "steam" && !msid) {
       const snap = foldEl._steamAllRegSnap;
-      if (snap && snap.data && snap.sLiveKey) {
+      if (snap && snap.data && snap.sLiveKey && (!snap.cacheKey || snap.cacheKey === curKey)) {
         renderAllRegionsFoldDom(foldEl, "steam", snap.data, snap.regs, snap.sLiveKey, snap.stamp);
       }
     } else {
       const msSnap = foldEl._msAllRegSnap;
-      if (msSnap && msSnap.data) {
-        renderAllRegionsFoldDom(foldEl, foldStore, msSnap.data, msSnap.regs, "", null);
+      if (msSnap && msSnap.data && msSnap.cacheKey === curKey) {
+        if ((nowRefMs - (msSnap._cachedAt || 0)) <= LIVE_QUOTE_TTL_MS) {
+          renderAllRegionsFoldDom(foldEl, foldStore, msSnap.data, msSnap.regs, "", null);
+        } else if (foldEl.dataset.inflightKey !== curKey) {
+          if (curKey) ALL_REGIONS_CACHE.delete(curKey);
+          delete foldEl._msAllRegSnap;
+          foldEl.dataset.loaded = "0";
+          const inlineStatEl = $(".all-reg-inline-stat", foldEl);
+          const bodyEl = $(".all-regions-body", foldEl);
+          if (inlineStatEl) inlineStatEl.textContent = "报价已过期 · 重新查询 ▾";
+          if (bodyEl) {
+            bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">价格已过期，<button type="button" class="btn-retry-allreg badge badge-subtle" style="cursor:pointer">↻ 重新查询</button></div>`;
+            $(".btn-retry-allreg", bodyEl)?.addEventListener("click", () => {
+              void loadAllRegionsIntoFold(foldEl, true);
+            });
+          }
+        }
       }
     }
   }
@@ -14787,13 +14896,13 @@ async function route(keepScroll = false) {
       await renderWorkDetail(params.get("id") || "", seq);
       if (seq === ROUTE_SEQ) {
         refreshLoadedAllRegionsFoldsInRoot($("#work-detail-container"));
-        $$("#work-detail-container .all-regions-fold").forEach(wf => { if (wf.open) void loadAllRegionsIntoFold(wf); });
+        $$("#work-detail-container .all-regions-fold").forEach(wf => { if (wf.open && wf.dataset.loaded !== "1") void loadAllRegionsIntoFold(wf); });
       }
     } else if (view === "release") {
       await renderReleaseDetail(params.get("id") || "", seq);
       if (seq === ROUTE_SEQ) {
         refreshLoadedAllRegionsFoldsInRoot($("#release-detail-container"));
-        $$("#release-detail-container .all-regions-fold").forEach(rf => { if (rf.open) void loadAllRegionsIntoFold(rf); });
+        $$("#release-detail-container .all-regions-fold").forEach(rf => { if (rf.open && rf.dataset.loaded !== "1") void loadAllRegionsIntoFold(rf); });
       }
     }
   } catch (err) {
@@ -15360,7 +15469,9 @@ async function boot() {
         foldEl.dataset.nsuidUs = nsUs;
         foldEl.dataset.strictNsuids = strictNs ? "1" : "0";
         foldEl.dataset.loaded = "0";
+        delete foldEl.dataset.inflightKey;
         delete foldEl._steamAllRegSnap;
+        delete foldEl._msAllRegSnap;
         const sumTitle = $(".all-reg-summary-title", foldEl);
         if (sumTitle) sumTitle.textContent = `查看 ${storeLbl} 各地区价格${lbl ? ` · ${lbl}` : ""}`;
         const inlineSt = $(".all-reg-inline-stat", foldEl);
