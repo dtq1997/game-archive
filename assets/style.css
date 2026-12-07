@@ -1280,7 +1280,37 @@ a:hover { text-decoration: underline; }
 .store-card small { display: block; font-size: 0.73rem; color: var(--ink-muted); }
 
 /* Work Detail View */
-.detail-back-bar { margin-bottom: 10px; font-size: 0.88rem; }
+.detail-back-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 26px;
+  margin-bottom: 10px;
+  font-size: 0.88rem;
+}
+.detail-back-links {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.detail-back-links > a:first-child,
+.detail-back-links > span {
+  flex-shrink: 0;
+}
+.detail-back-work-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-back-bar .live-ccu-badge {
+  flex-shrink: 0;
+  margin-left: auto;
+  white-space: nowrap;
+}
 .detail-hero {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1597,7 +1627,8 @@ a:hover { text-decoration: underline; }
   color: #065f46;
   font-size: 0.76rem;
   font-weight: 600;
-  padding: 3px 9px;
+  line-height: 1.25;
+  padding: 2px 9px;
   border-radius: 999px;
   font-variant-numeric: tabular-nums;
 }
@@ -2989,4 +3020,6 @@ a:hover { text-decoration: underline; }
 @media (max-width: 639px) {
   .card-meta { flex-wrap: wrap; row-gap: 2px; }
   .card-meta > span:last-child { white-space: normal; max-width: 100%; overflow: visible; text-overflow: clip; }
+  .detail-back-bar { font-size: 0.82rem; gap: 8px; }
+  .detail-back-bar .live-ccu-badge { font-size: 0.73rem; padding: 2px 8px; }
 }
