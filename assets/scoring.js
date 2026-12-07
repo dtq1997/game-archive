@@ -122,8 +122,11 @@ function getZeroObsScore(cfg) {
   return obj;
 }
 
-export function seedBootScores(bootScoresMap) {
+export function seedBootScores(bootScoresMap, bootPortLag = null) {
   BOOT_SCORE_MAP = bootScoresMap && typeof bootScoresMap === "object" ? bootScoresMap : null;
+  if (Array.isArray(bootPortLag)) {
+    PORT_LAG_SET = new Set(bootPortLag);
+  }
   SCORING_EPOCH += 1;
 }
 

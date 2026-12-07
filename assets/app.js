@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-30";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-31";
 
 const ASSET_VER = (() => {
   try {
@@ -670,7 +670,7 @@ function renderOfferMpRowTag(o, showAlways = false) {
 const RES_GROUP_LABELS = {
   dev_talk: "开发者回顾与行业报告",
   design_essay: "深度机制与文化视频拆解",
-  monograph_canon: "游戏专著、经典书单与满分殿堂",
+  monograph_canon: "游戏专著、经典书单、博物馆展览与满分殿堂",
   connoisseur_pick: "播主实况与评测推荐",
   showcase_direct: "官方独立直面会",
 };
@@ -684,7 +684,7 @@ const RES_GROUP_BITS = {
   study: 64,
   dunkey: 128,
 };
-const RES_ROLE_LABELS = ["以本作为主题", "重点案例", "入选收录", "实况或评测推荐", "片段提及"];
+const RES_ROLE_LABELS = ["以本作为主题", "重点案例", "书单、榜单与展映", "实况或评测推荐", "片段提及"];
 
 let CATALOG = null;
 let CATALOG_PARTIAL = false;
@@ -1272,6 +1272,7 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     const items = data?.items || {};
     let gotLiveUpdate = false;
     let anyPriceChanged = false;
+    let anyItemVisualChanged = false;
     for (const [k, rec] of Object.entries(items)) {
       const tok = String(k).toLowerCase().startsWith("b:") ? String(k).toLowerCase() : String(Number(k));
       if (!isOffCore || data.extra_ok !== false) {
@@ -1279,10 +1280,22 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
       }
       if (regScope !== "core" && data.reg_ok === 15) FRESH_ITEM_TS.set(`${tok}:core`, now);
       const prevSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
+      const prevRow = LIVE?.steam?.[tok];
+      const prevDeck = Array.isArray(prevRow) ? (prevRow[3] ?? null) : null;
+      const prevSpct = Array.isArray(prevRow) ? (prevRow[1] ?? null) : null;
+      const prevScnt = Array.isArray(prevRow) ? (prevRow[2] ?? null) : null;
       mergeEdgeItemIntoLive(tok, rec);
       const nextSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
+      const nextRow = LIVE?.steam?.[tok];
+      const nextDeck = Array.isArray(nextRow) ? (nextRow[3] ?? null) : null;
+      const nextSpct = Array.isArray(nextRow) ? (nextRow[1] ?? null) : null;
+      const nextScnt = Array.isArray(nextRow) ? (nextRow[2] ?? null) : null;
+      if (nextDeck !== prevDeck || nextSpct !== prevSpct || nextScnt !== prevScnt) {
+        anyItemVisualChanged = true;
+      }
       if (nextSig !== prevSig) {
         anyPriceChanged = true;
+        anyItemVisualChanged = true;
         if (isOffCore || tok.startsWith("b:")) {
           gotLiveUpdate = true;
         }
@@ -1291,9 +1304,20 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     if (anyPriceChanged) {
       updateRegionUI();
     }
-    if (gotLiveUpdate && !$("#view-catalog").hidden) {
+    if ((gotLiveUpdate || anyItemVisualChanged) && (!$("#view-catalog").hidden || !$("#view-collection").hidden)) {
       clearTimeout(offCorePaintTimer);
-      offCorePaintTimer = setTimeout(() => { void route(true); }, 90);
+      offCorePaintTimer = setTimeout(() => { void route(true); }, 60);
+    } else if (anyItemVisualChanged && !$("#view-work").hidden) {
+      const wEl = $("#work-detail-container");
+      const activeW = wEl?.dataset?.renderedWorkId ? WORK_BY_ID.get(wEl.dataset.renderedWorkId) : null;
+      if (activeW) {
+        const freshDeck = (activeW.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || activeW.deck;
+        syncDetailDeckBadgeInPlace(wEl, freshDeck);
+      }
+    } else if (anyItemVisualChanged && !$("#view-release").hidden) {
+      const rEl = $("#release-detail-container");
+      const activeR = rEl?.dataset?.renderedReleaseId ? RELEASE_BY_ID.get(rEl.dataset.renderedReleaseId) : null;
+      if (activeR) syncDetailDeckBadgeInPlace(rEl, activeR.deck);
     }
     return items;
   } catch {
@@ -2303,6 +2327,7 @@ async function initEdgeBootstrap() {
     let totalMsOwnedDelta = [];
     let totalMsRevoked = [];
     let msChanged = false;
+    let appsDeltaChanged = false;
     const addedMsRels = [];
     let gotAnyPage = false;
     for (let page = 0; page < 8; page++) {
@@ -2339,7 +2364,21 @@ async function initEdgeBootstrap() {
         }
       }
       for (const appRec of (data.apps_delta || [])) {
+        const tok = String(appRec.a);
+        const prevSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
+        const prevRow = LIVE?.steam?.[tok];
+        const prevDeck = Array.isArray(prevRow) ? (prevRow[3] ?? null) : null;
+        const prevSpct = Array.isArray(prevRow) ? (prevRow[1] ?? null) : null;
+        const prevScnt = Array.isArray(prevRow) ? (prevRow[2] ?? null) : null;
         mergeEdgeItemIntoLive(appRec.a, appRec);
+        const nextSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
+        const nextRow = LIVE?.steam?.[tok];
+        const nextDeck = Array.isArray(nextRow) ? (nextRow[3] ?? null) : null;
+        const nextSpct = Array.isArray(nextRow) ? (nextRow[1] ?? null) : null;
+        const nextScnt = Array.isArray(nextRow) ? (nextRow[2] ?? null) : null;
+        if (nextSig !== prevSig || nextDeck !== prevDeck || nextSpct !== prevSpct || nextScnt !== prevScnt) {
+          appsDeltaChanged = true;
+        }
       }
       const nextTs = Number(data.next_after_ts || 0);
       const nextAid = Number(data.next_after_appid || 0);
@@ -2394,7 +2433,11 @@ async function initEdgeBootstrap() {
     } else if (ownChanged && (!$("#view-taxonomy")?.hidden || !$("#view-tag")?.hidden || !$("#view-awards")?.hidden)) {
       ownAffectsActiveView = false;
     }
-    if (ownAffectsActiveView || msAffectsActiveView) {
+    const deltaAffectsActiveView = Boolean(
+      appsDeltaChanged
+      && (!$("#view-catalog").hidden || !$("#view-collection").hidden || !$("#view-work").hidden || !$("#view-release").hidden)
+    );
+    if (ownAffectsActiveView || msAffectsActiveView || deltaAffectsActiveView) {
       void route(true);
     }
   } catch {
@@ -3571,7 +3614,7 @@ function renderWorkPlaytimeHtml(detail, summary) {
     if (pt.t3 > 0) cells.push(["全收集", fmtPlaytimeHours(pt.t3), false]);
   }
   if (!cells.length) return { stripHtml: "", kvRowHtml: "" };
-  let srcNote = "玩家通关统计";
+  let srcNote = pt.s === "curated" ? "参考估算" : "玩家通关统计";
   if (pt.s === "vndb") {
     srcNote = pt.n ? `VNDB ${fmtNum(pt.n)} 人投票${pt.low ? " · 样本较少" : ""}` : "VNDB 玩家投票";
   } else if (pt.s === "hltb") {
@@ -7247,8 +7290,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   // Works Mode ("作品")
   const canBootSubset = canServeFromBootSubset(f, params.get("page"));
   const isBootableView = CATALOG_PARTIAL && canBootSubset;
-  const usingBootSubset = isBootableView
-    || (!CATALOG_PARTIAL && !hasScoringConfig() && Boolean(BOOT_WORKS_SUBSET) && canBootSubset && (f.sort === "prestige" || f.sort === "rating"));
+  const usingBootSubset = isBootableView;
   const needsSeriesNow = Boolean((tokens.length || f.gseries) && !GAME_SERIES_DATA);
   if ((CATALOG_PARTIAL && !isBootableView) || needsSeriesNow) {
     if (CATALOG_PARTIAL && !isBootableView) setCatalogCountHtml("正在加载完整作品目录…");
@@ -10057,6 +10099,31 @@ function renderDetailBackBarHtml(fallbackHash) {
   </div>`;
 }
 
+function syncDetailDeckBadgeInPlace(container, deckVal) {
+  if (!container) return;
+  const badgeBar = $(".detail-badges", container);
+  if (!badgeBar) return;
+  const existing = $('[data-deck-badge="1"]', badgeBar);
+  if (deckVal === "verified" || deckVal === "playable") {
+    const cls = deckVal === "verified" ? "badge badge-deck" : "badge badge-subtle";
+    const lbl = deckVal === "verified" ? "Steam Deck 已验证" : "Steam Deck 可玩";
+    if (existing) {
+      existing.className = cls;
+      existing.textContent = lbl;
+      return;
+    }
+    const beforeH = badgeBar.offsetHeight;
+    const sp = document.createElement("span");
+    sp.className = cls;
+    sp.dataset.deckBadge = "1";
+    sp.textContent = lbl;
+    badgeBar.appendChild(sp);
+    if (badgeBar.offsetHeight !== beforeH) sp.remove();
+  } else if (existing) {
+    existing.remove();
+  }
+}
+
 function setDetailContainerHtml(container, nextHtml, idKey, idVal) {
   if (container.dataset[idKey] === idVal) {
     if (container._lastRenderedHtml === nextHtml) return false;
@@ -10168,7 +10235,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     workAcquisitionHtml(summary, false, true),
     workLiveCcu != null && workLiveCcu > 0 ? `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>当前在线 ${fmtNum(workLiveCcu)} 人</span>` : "",
     !ownVers.length && detail.addon_only?.length ? `<span class="badge badge-nom">仅拥有${esc(detail.addon_only.map(k => OFFER_KIND_LABELS[k] || k).join("/"))}（未入库本体）</span>` : "",
-    deckOwned === "verified" ? `<span class="badge badge-deck">Steam Deck 已验证</span>` : deckOwned === "playable" ? `<span class="badge badge-subtle">Steam Deck 可玩</span>` : "",
+    deckOwned === "verified" ? `<span class="badge badge-deck" data-deck-badge="1">Steam Deck 已验证</span>` : deckOwned === "playable" ? `<span class="badge badge-subtle" data-deck-badge="1">Steam Deck 可玩</span>` : "",
     effMc ? `<span class="badge badge-subtle">Metacritic ${effMc}</span>` : "",
     effOc ? `<span class="badge badge-subtle">OpenCritic ${effOc}</span>` : "",
     effVndb ? `<span class="badge badge-subtle">VNDB ${(effVndb / 100).toFixed(2)}${effVndbV ? `（${fmtNum(effVndbV)} 人评分）` : ""}</span>` : "",
@@ -10346,7 +10413,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   if (detail.resources?.length && RES_SERIES_LIST.length) {
     const resSections = [
       { key: "study", title: "开发者报告与深度视频拆解", groups: new Set(["dev_talk", "design_essay"]), rows: [] },
-      { key: "canon", title: "游戏专著、经典书单与满分殿堂", groups: new Set(["monograph_canon"]), rows: [] },
+      { key: "canon", title: "游戏专著、经典书单、博物馆展览与满分殿堂", groups: new Set(["monograph_canon"]), rows: [] },
       { key: "pick", title: "播主推荐与官方直面会", groups: new Set(["connoisseur_pick", "showcase_direct"]), rows: [] },
     ];
     for (const rRow of detail.resources) {
@@ -10471,6 +10538,8 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   if (!needBlockingSteam && workSteamAids.length && primaryWorkAid) {
     void fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedWorkId !== workId) return;
+      const freshDeck = (summary.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || summary.deck;
+      syncDetailDeckBadgeInPlace(container, freshDeck);
       const ccu = LIVE_CCU_BY_AID.get(primaryWorkAid);
       if (!(ccu > 0)) return;
       const badgeBar = $(".detail-badges", container);
@@ -11860,7 +11929,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           ${ownBadge}
           <span class="rel-live-store-pill">${stPill}</span>
           ${relSteamAid && LIVE_CCU_BY_AID.has(relSteamAid) && LIVE_CCU_BY_AID.get(relSteamAid) > 0 ? `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>当前在线 ${fmtNum(LIVE_CCU_BY_AID.get(relSteamAid))} 人</span>` : ""}
-          ${rel.deck === "verified" ? `<span class="badge badge-deck">Steam Deck 已验证</span>` : rel.deck === "playable" ? `<span class="badge badge-subtle">Steam Deck 可玩</span>` : ""}
+          ${rel.deck === "verified" ? `<span class="badge badge-deck" data-deck-badge="1">Steam Deck 已验证</span>` : rel.deck === "playable" ? `<span class="badge badge-subtle" data-deck-badge="1">Steam Deck 可玩</span>` : ""}
           ${rel.spct != null ? `<span class="badge badge-subtle">Steam 好评率 ${rel.spct}%（${fmtNum(rel.scnt)} 篇评测）</span>` : ""}
           ${swRegStoreLinksHtml || (rel.url ? `<a class="badge badge-steam-link" href="${esc(rel.url)}" target="_blank" rel="noopener noreferrer">前往商店页 ↗</a>` : "")}
         </div>
@@ -11896,6 +11965,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   if (needBgSteamRelCcu && relSteamAid) {
     void fetchEdgeLiveItems([relSteamAid], true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedReleaseId !== releaseId) return;
+      syncDetailDeckBadgeInPlace(container, rel.deck);
       const ccu = LIVE_CCU_BY_AID.get(relSteamAid);
       if (!(ccu > 0)) return;
       const badgeBar = $(".detail-badges", container);
@@ -13789,7 +13859,7 @@ async function boot() {
       DESC_WID_SET = new Set(Array.isArray(bootData.desc_wids) ? bootData.desc_wids : []);
       RES_SERIES_LIST = Array.isArray(bootData.res_series) ? bootData.res_series : [];
       RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
-      seedBootScores(bootData.boot_scores);
+      seedBootScores(bootData.boot_scores, bootData.port_lag);
       MAINSTREAM_WORKS = bootData.works.map(r => hydrateWork(r, false));
       BOOT_WORKS_SUBSET = MAINSTREAM_WORKS.slice();
       ALL_WORKS = MAINSTREAM_WORKS;
