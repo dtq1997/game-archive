@@ -2988,5 +2988,5 @@ a:hover { text-decoration: underline; }
 }
 @media (max-width: 639px) {
   .card-meta { flex-wrap: wrap; row-gap: 2px; }
-  .card-meta > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .card-meta > span:last-child { white-space: normal; max-width: 100%; overflow: visible; text-overflow: clip; }
 }
