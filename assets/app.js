@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-33";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-34";
 
 const ASSET_VER = (() => {
   try {
@@ -957,19 +957,14 @@ function mergeEdgeItemIntoLive(rawId, rec) {
   if ((!isBundle && !aid) || (isBundle && !Number(sRaw.slice(2)))) return false;
   ensureLiveContainer();
   const prev = Array.isArray(LIVE.steam[key]) && LIVE.steam[key].length >= 8 ? LIVE.steam[key] : null;
+  const prevKnown = prev ? (prev.length >= 9 ? (prev[8] ?? 15) : 15) : 0;
   const hasExplicitPricePayload = Boolean(rec.v3 || rec.p !== undefined || rec.m8 !== undefined);
   const rok = hasExplicitPricePayload ? (rec.rok ?? 15) : 0;
-  const defaultMaskForNew = (() => {
-    const rel0 = !isBundle ? RELEASE_BY_ID.get(`steam:app:${aid}`) : null;
-    if (rel0?.saleCode === 2) return 170;
-    if (rel0?.saleCode === 3) return 255;
-    if (rel0?.saleCode === 0) return 84;
-    return 85;
-  })();
-  const prevMask = prev ? (prev[0] ?? defaultMaskForNew) : defaultMaskForNew;
+  const prevMask = prev ? (prev[0] ?? 0) : 0;
   const srcMask = rec.m8 ?? rec.v3?.[0] ?? prevMask;
 
   let nextMask = 0;
+  let nextKnown = 0;
   const regPrices = [0, 0, 0, 0];
   const regBits = [
     ["cn", 1, 0, 4],
@@ -981,6 +976,7 @@ function mergeEdgeItemIntoLive(rawId, rec) {
     const [rk, okBit, shift, pIdx] = regBits[i];
     const hasRegPayload = Boolean(rec.v3 || rec.m8 !== undefined || (rec.p && Object.prototype.hasOwnProperty.call(rec.p, rk)));
     if ((rok & okBit) && hasRegPayload) {
+      nextKnown |= okBit;
       const st2 = (srcMask >> shift) & 3;
       nextMask |= (st2 << shift);
       let np = (rec.p !== undefined || rec.v3 !== undefined)
@@ -993,6 +989,7 @@ function mergeEdgeItemIntoLive(rawId, rec) {
       }
       regPrices[i] = np ?? 0;
     } else {
+      if (prevKnown & okBit) nextKnown |= okBit;
       nextMask |= (((prevMask >> shift) & 3) << shift);
       regPrices[i] = prev ? prev[pIdx] : 0;
     }
@@ -1002,7 +999,9 @@ function mergeEdgeItemIntoLive(rawId, rec) {
   const scnt = rec.rv?.[1] ?? rec.v3?.[2] ?? prev?.[2] ?? 0;
   const deckV3 = rec.dk ?? rec.v3?.[3] ?? prev?.[3] ?? 0;
 
-  LIVE.steam[key] = [nextMask, spct, scnt, deckV3, regPrices[0], regPrices[1], regPrices[2], regPrices[3]];
+  LIVE.steam[key] = nextKnown === 15
+    ? [nextMask, spct, scnt, deckV3, regPrices[0], regPrices[1], regPrices[2], regPrices[3]]
+    : [nextMask, spct, scnt, deckV3, regPrices[0], regPrices[1], regPrices[2], regPrices[3], nextKnown];
   if (rec.st != null && rec.st !== -1) {
     const stNum = Number(rec.st);
     LIVE_GLOBAL_ST.set(key, stNum);
@@ -1244,9 +1243,12 @@ async function ensureSteamBundlesLoaded() {
   return BUNDLES_PROMISE;
 }
 
-let SUPPRESS_BG_DETAIL_LIVE_FETCH = false;
+let SUPPRESS_BG_LIVE_SEQ = -1;
+let EDGE_ITEMS_REQ_SEQ = 0;
+const LAST_ITEM_APPLY_STAMP = new Map();
+const LAST_CCU_APPLY_STAMP = new Map();
 
-async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache = false) {
+async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache = false, isBlockingCaller = false) {
   const now = Date.now();
   const effSteamReg = STEAM_NATIVE_REGS.has(activeRegion) ? activeRegion : "eu";
   const isOffCore = !REGION_KEYS.includes(effSteamReg);
@@ -1272,6 +1274,7 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
   }).slice(0, 60);
   if (!clean.length) return {};
 
+  const reqSeq = ++EDGE_ITEMS_REQ_SEQ;
   try {
     const qs = new URLSearchParams({ ids: clean.join(",") });
     if (isOffCore) qs.set("cc", effSteamReg);
@@ -1282,13 +1285,34 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     });
     if (!resp.ok) return {};
     const data = await resp.json();
+    const respTs = Number(data?.ts || 0);
+    const isStaleStamp = (prevStamp) => {
+      if (!prevStamp) return false;
+      if (respTs > 0 && prevStamp.ts > 0 && respTs !== prevStamp.ts) {
+        return respTs < prevStamp.ts;
+      }
+      return reqSeq < prevStamp.seq;
+    };
     const items = data?.items || {};
     let gotLiveUpdate = false;
     let anyPriceChanged = false;
     let anyItemVisualChanged = false;
     for (const [k, rec] of Object.entries(items)) {
       const tok = String(k).toLowerCase().startsWith("b:") ? String(k).toLowerCase() : String(Number(k));
-      const hasFreshReg = Boolean(rec && (rec.v3 != null || rec.p !== undefined || rec.m8 !== undefined || (rec.rok != null && rec.rok > 0)));
+      const itemStampKey = `${tok}:${regScope}`;
+      if (isStaleStamp(LAST_ITEM_APPLY_STAMP.get(itemStampKey))) {
+        continue;
+      }
+      LAST_ITEM_APPLY_STAMP.set(itemStampKey, { ts: respTs, seq: reqSeq });
+      let effRec = rec;
+      if (rec && rec.ccu != null) {
+        if (isStaleStamp(LAST_CCU_APPLY_STAMP.get(tok))) {
+          effRec = { ...rec, ccu: undefined };
+        } else {
+          LAST_CCU_APPLY_STAMP.set(tok, { ts: respTs, seq: reqSeq });
+        }
+      }
+      const hasFreshReg = Boolean(effRec && (effRec.v3 != null || effRec.p !== undefined || effRec.m8 !== undefined || (effRec.rok != null && effRec.rok > 0)));
       if (hasFreshReg && (!isOffCore || data.extra_ok !== false)) {
         FRESH_ITEM_TS.set(`${tok}:${regScope}`, now);
       }
@@ -1298,7 +1322,7 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
       const prevDeck = Array.isArray(prevRow) ? (prevRow[3] ?? null) : null;
       const prevSpct = Array.isArray(prevRow) ? (prevRow[1] ?? null) : null;
       const prevScnt = Array.isArray(prevRow) ? (prevRow[2] ?? null) : null;
-      mergeEdgeItemIntoLive(tok, rec);
+      mergeEdgeItemIntoLive(tok, effRec);
       const nextSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
       const nextRow = LIVE?.steam?.[tok];
       const nextDeck = Array.isArray(nextRow) ? (nextRow[3] ?? null) : null;
@@ -1318,28 +1342,30 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     if (anyPriceChanged) {
       updateRegionUI();
     }
-    if ((gotLiveUpdate || anyItemVisualChanged) && (!$("#view-catalog").hidden || !$("#view-collection").hidden)) {
-      clearTimeout(offCorePaintTimer);
-      offCorePaintTimer = setTimeout(() => { void route(true); }, 60);
-    } else if (anyItemVisualChanged && !$("#view-work").hidden) {
-      const wEl = $("#work-detail-container");
-      const activeW = wEl?.dataset?.renderedWorkId ? WORK_BY_ID.get(wEl.dataset.renderedWorkId) : null;
-      if (activeW) {
-        const freshDeck = (activeW.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || activeW.deck;
-        syncDetailSteamMetaInPlace(wEl, { deckVal: freshDeck, spct: activeW.spct, scnt: activeW.scnt });
-        if (anyPriceChanged) {
-          SUPPRESS_BG_DETAIL_LIVE_FETCH = true;
-          void route(true).finally(() => { SUPPRESS_BG_DETAIL_LIVE_FETCH = false; });
+    if (!isBlockingCaller) {
+      if ((gotLiveUpdate || anyItemVisualChanged) && (!$("#view-catalog").hidden || !$("#view-collection").hidden)) {
+        clearTimeout(offCorePaintTimer);
+        offCorePaintTimer = setTimeout(() => { void route(true); }, 60);
+      } else if (anyItemVisualChanged && !$("#view-work").hidden) {
+        const wEl = $("#work-detail-container");
+        const activeW = wEl?.dataset?.renderedWorkId ? WORK_BY_ID.get(wEl.dataset.renderedWorkId) : null;
+        if (activeW) {
+          const freshDeck = (activeW.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || activeW.deck;
+          syncDetailSteamMetaInPlace(wEl, { deckVal: freshDeck, spct: activeW.spct, scnt: activeW.scnt });
+          if (anyPriceChanged) {
+            SUPPRESS_BG_LIVE_SEQ = ROUTE_SEQ + 1;
+            void route(true);
+          }
         }
-      }
-    } else if (anyItemVisualChanged && !$("#view-release").hidden) {
-      const rEl = $("#release-detail-container");
-      const activeR = rEl?.dataset?.renderedReleaseId ? RELEASE_BY_ID.get(rEl.dataset.renderedReleaseId) : null;
-      if (activeR) {
-        syncDetailSteamMetaInPlace(rEl, { deckVal: activeR.deck, spct: activeR.spct, scnt: activeR.scnt, relObj: activeR });
-        if (anyPriceChanged) {
-          SUPPRESS_BG_DETAIL_LIVE_FETCH = true;
-          void route(true).finally(() => { SUPPRESS_BG_DETAIL_LIVE_FETCH = false; });
+      } else if (anyItemVisualChanged && !$("#view-release").hidden) {
+        const rEl = $("#release-detail-container");
+        const activeR = rEl?.dataset?.renderedReleaseId ? RELEASE_BY_ID.get(rEl.dataset.renderedReleaseId) : null;
+        if (activeR) {
+          syncDetailSteamMetaInPlace(rEl, { deckVal: activeR.deck, spct: activeR.spct, scnt: activeR.scnt, relObj: activeR });
+          if (anyPriceChanged) {
+            SUPPRESS_BG_LIVE_SEQ = ROUTE_SEQ + 1;
+            void route(true);
+          }
         }
       }
     }
@@ -2590,11 +2616,29 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     && (cachedAllReg.regions?.[effReg]?.st === 1 || cachedAllReg.regions?.[effReg]?.st === "live")
   );
 
+  const effFallbackSt = fallbackStCode ?? (!sAid.startsWith("b:") ? RELEASE_BY_ID.get(`steam:app:${sAid}`)?.saleCode : null) ?? 1;
+  const resolveCoreStates = (rArr) => {
+    const m = rArr?.[0] ?? 0;
+    const kb = (Array.isArray(rArr) && rArr.length >= 9) ? (rArr[8] ?? 15) : 15;
+    const fb = (rk) => (
+      effFallbackSt === 2 ? 2
+        : effFallbackSt === 3 ? 3
+        : (effFallbackSt === 4 && rk === "cn") ? 0
+        : 1
+    );
+    return {
+      cn: (kb & 1) ? (m & 3) : fb("cn"),
+      hk: (kb & 2) ? ((m >> 2) & 3) : fb("hk"),
+      jp: (kb & 4) ? ((m >> 4) & 3) : fb("jp"),
+      us: (kb & 8) ? ((m >> 6) & 3) : fb("us"),
+    };
+  };
+
   if (!REGION_KEYS.includes(effReg)) {
-    const mask = Array.isArray(row) && (LIVE?.v ?? 1) >= 3 ? (row[0] ?? 0) : null;
-    const coreStates = mask !== null ? [mask & 3, (mask >> 2) & 3, (mask >> 4) & 3, (mask >> 6) & 3] : [];
-    const coreAnyLive = (mask !== null ? coreStates.includes(1) : (fallbackStCode !== 2 && fallbackStCode !== 3)) || allRegAnyLive;
-    const coreAnyUpcoming = (mask !== null ? coreStates.includes(3) : (fallbackStCode === 3)) || allRegUpcoming;
+    const coreObj = Array.isArray(row) && (LIVE?.v ?? 1) >= 3 ? resolveCoreStates(row) : null;
+    const coreStates = coreObj ? [coreObj.cn, coreObj.hk, coreObj.jp, coreObj.us] : [];
+    const coreAnyLive = (coreObj ? coreStates.includes(1) : (effFallbackSt !== 2 && effFallbackSt !== 3)) || allRegAnyLive;
+    const coreAnyUpcoming = (coreObj ? coreStates.includes(3) : (effFallbackSt === 3)) || allRegUpcoming;
     const hasRevEx = row?.[1] != null && (row?.[2] ?? 0) > 0;
     const spct = hasRevEx ? row[1] : null;
     const scnt = hasRevEx ? row[2] : null;
@@ -2693,14 +2737,8 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: d > 0 ? "sale" : "regular", finalVal: f, origVal: o, discPct: d, endTs: e, lowFlag: l, spct: spct1, scnt: scnt1, deck: deck1 };
   }
 
-  // v3 4-Region schema: [0:mask8(cn|hk<<2|jp<<4|us<<6), 1:spct, 2:scnt, 3:deck, 4:cn_p, 5:hk_p, 6:jp_p, 7:us_p]
-  const mask = row[0] ?? 0;
-  const states = {
-    cn: mask & 3,
-    hk: (mask >> 2) & 3,
-    jp: (mask >> 4) & 3,
-    us: (mask >> 6) & 3,
-  };
+  // v3 4-Region schema: [0:mask8(cn|hk<<2|jp<<4|us<<6), 1:spct, 2:scnt, 3:deck, 4:cn_p, 5:hk_p, 6:jp_p, 7:us_p, ?8:knownBits]
+  const states = resolveCoreStates(row);
   const regSt = states[reg];
   const anyLive = REGION_KEYS.some(k => states[k] === 1) || allRegAnyLive;
   const otherLive = REGION_KEYS.some(k => k !== reg && states[k] === 1) || (regSt === 1 ? (cachedAllReg?.liveCount ?? 0) > 1 : allRegAnyLive);
@@ -10244,7 +10282,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       needsAwards ? ensureAwardsLoaded() : Promise.resolve(),
       !GAME_SERIES_DATA ? ensureSeriesLoaded() : Promise.resolve(),
       workSteamAids.length ? ensurePriceLowsLoaded() : Promise.resolve(),
-      needBlockingSteam ? fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false) : Promise.resolve(),
+      needBlockingSteam ? fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false, true) : Promise.resolve(),
       needBlockingSwitch ? fetchEdgeMultiStoreItems("nintendo_eshop", workSwitchIds.slice(0, 6), false) : Promise.resolve(),
       needBlockingGog ? fetchEdgeMultiStoreItems("gog", workGogIds.slice(0, 6), false) : Promise.resolve(),
     ]);
@@ -10589,7 +10627,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   `;
   setDetailContainerHtml(container, nextWorkHtml, "renderedWorkId", workId);
   LAST_WORK_DETAIL_CTX = { workId, detail };
-  if (!SUPPRESS_BG_DETAIL_LIVE_FETCH && !needBlockingSteam && workSteamAids.length && primaryWorkAid) {
+  if (seq !== SUPPRESS_BG_LIVE_SEQ && !needBlockingSteam && workSteamAids.length && primaryWorkAid) {
     void fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedWorkId !== workId) return;
       const freshDeck = (summary.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || summary.deck;
@@ -11603,7 +11641,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       } else {
         const [shRel, liveBatch] = await Promise.all([
           rel ? Promise.resolve(rel) : lookupSteamShardRelease(parsedAid),
-          fetchEdgeLiveItems([parsedAid], true, false),
+          fetchEdgeLiveItems([parsedAid], true, false, true),
           ensurePriceLowsLoaded(),
         ]);
         if (seq !== ROUTE_SEQ) return;
@@ -12018,7 +12056,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   const initPillWrap = $(".rel-live-store-pill", container);
   if (initPillWrap) initPillWrap._lastPillHtml = stPill;
 
-  if (!SUPPRESS_BG_DETAIL_LIVE_FETCH && needBgSteamRelCcu && relSteamAid) {
+  if (seq !== SUPPRESS_BG_LIVE_SEQ && needBgSteamRelCcu && relSteamAid) {
     void fetchEdgeLiveItems([relSteamAid], true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedReleaseId !== releaseId) return;
       syncDetailSteamMetaInPlace(container, { deckVal: rel.deck, spct: rel.spct, scnt: rel.scnt, relObj: rel });
