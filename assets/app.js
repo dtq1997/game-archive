@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-26";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-27";
 
 const ASSET_VER = (() => {
   try {
@@ -693,8 +693,14 @@ let PRICE_LOWS = null;
 let COLLECTION = null;
 let RELEASES = null;
 let VN_LOADED = false;
+let VN_LOAD_PROMISE = null;
+let SCORING_CFG_OBJ = null;
+let SCORING_CFG_PROMISE = null;
+let SCORING_RETRY_TIMER = null;
+let LAST_WORK_DETAIL_CTX = null;
 let ALL_WORKS = [];
 let MAINSTREAM_WORKS = [];
+let BOOT_WORKS_SUBSET = null;
 let WORK_BY_ID = new Map();
 let WORK_BY_STEAM_AID = new Map();
 let WORKS_BY_STEAM_AID = new Map();
@@ -1015,7 +1021,7 @@ function mergeEdgeItemIntoLive(rawId, rec) {
   if (w) applyLiveToWork(w);
   const rel = RELEASE_BY_ID.get(`steam:app:${aid}`);
   if (rel) {
-    if (spct > 0) { rel.spct = spct; rel.scnt = scnt; }
+    if (spct != null && scnt > 0) { rel.spct = spct; rel.scnt = scnt; }
     if (deckV3 === 2) rel.deck = "verified";
     else if (!rel.deck && deckV3 === 1) rel.deck = "playable";
     if (rec.hd && (!rel.cov || rel.cov === `st:${aid}`)) rel.cov = `st:${aid}/${rec.hd}`;
@@ -1385,6 +1391,30 @@ function addWorkToListMap(map, key, w) {
   if (!arr.includes(w)) arr.push(w);
 }
 
+function addWorkToSteamListMap(aid, w, isBase) {
+  if (!aid || !w) return;
+  let arr = WORKS_BY_STEAM_AID.get(aid);
+  if (!arr) {
+    arr = [];
+    arr._baseCnt = 0;
+    WORKS_BY_STEAM_AID.set(aid, arr);
+  }
+  const existingIdx = arr.indexOf(w);
+  if (existingIdx >= 0) {
+    if (isBase && existingIdx >= (arr._baseCnt || 0)) {
+      arr.splice(existingIdx, 1);
+      arr.splice(arr._baseCnt || 0, 0, w);
+      arr._baseCnt = (arr._baseCnt || 0) + 1;
+    }
+  } else if (isBase) {
+    arr.splice(arr._baseCnt || 0, 0, w);
+    arr._baseCnt = (arr._baseCnt || 0) + 1;
+  } else {
+    arr.push(w);
+  }
+  WORK_BY_STEAM_AID.set(aid, arr[0]);
+}
+
 function indexWorkIntoLookupMaps(w) {
   if (!w) return;
   WORK_BY_ID.set(w.id, w);
@@ -1392,8 +1422,7 @@ function indexWorkIntoLookupMaps(w) {
   for (const s of (w.stAll || [])) {
     if (s[0]) {
       const aid = Number(s[0]);
-      WORK_BY_STEAM_AID.set(aid, w);
-      addWorkToListMap(WORKS_BY_STEAM_AID, aid, w);
+      addWorkToSteamListMap(aid, w, !s[2]);
     }
   }
   for (const m of (w.msAll || [])) {
@@ -1402,6 +1431,15 @@ function indexWorkIntoLookupMaps(w) {
   for (const v of (w.vers || [])) {
     if (v[0] && v[0] !== "steam" && v[10]) addWorkToListMap(WORKS_BY_MS_KEY, `${v[0]}:${v[10]}`, w);
   }
+}
+
+function rebuildAllWorkLookupMaps() {
+  WORK_BY_ID = new Map();
+  WORK_BY_STEAM_AID = new Map();
+  WORKS_BY_STEAM_AID = new Map();
+  WORKS_BY_MS_KEY = new Map();
+  WORK_NORM_TITLE_BUILT = false;
+  for (const w of ALL_WORKS) indexWorkIntoLookupMaps(w);
 }
 
 function ensureWorkNormTitleIndex() {
@@ -1645,12 +1683,21 @@ function removeSynthesizedEdgeWork(w) {
   WORK_BY_ID.delete(w.id);
   for (const s of (w.stAll || [])) {
     const aid = Number(s[0]);
-    if (WORK_BY_STEAM_AID.get(aid) === w) WORK_BY_STEAM_AID.delete(aid);
     const arr = WORKS_BY_STEAM_AID.get(aid);
     if (arr) {
       const i = arr.indexOf(w);
-      if (i >= 0) arr.splice(i, 1);
-      if (!arr.length) WORKS_BY_STEAM_AID.delete(aid);
+      if (i >= 0) {
+        if (i < (arr._baseCnt || 0)) arr._baseCnt = Math.max(0, (arr._baseCnt || 0) - 1);
+        arr.splice(i, 1);
+      }
+      if (!arr.length) {
+        WORKS_BY_STEAM_AID.delete(aid);
+        WORK_BY_STEAM_AID.delete(aid);
+      } else {
+        WORK_BY_STEAM_AID.set(aid, arr[0]);
+      }
+    } else if (WORK_BY_STEAM_AID.get(aid) === w) {
+      WORK_BY_STEAM_AID.delete(aid);
     }
   }
   for (const m of (w.msAll || [])) {
@@ -2346,6 +2393,9 @@ async function triggerManualLiveSync() {
     if (data?.ok === false && !steamOk && !gogOk) throw new Error("sync incomplete");
     const addedCnt = (data.newly_added || []).length;
     if (data.synced_at) EDGE_SYNC_STAMP = data.synced_at.slice(0, 16).replace("T", " ");
+    if (CATALOG_PARTIAL) {
+      await ensureFullCatalogLoaded();
+    }
     EDGE_OWNERSHIP_SEQ += 1;
     await prefetchUnknownEdgeSteamApps(data.owned_delta || []);
     applyEdgeOwnershipDelta(
@@ -2447,8 +2497,9 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     const coreStates = mask !== null ? [mask & 3, (mask >> 2) & 3, (mask >> 4) & 3, (mask >> 6) & 3] : [];
     const coreAnyLive = (mask !== null ? coreStates.includes(1) : (fallbackStCode !== 2 && fallbackStCode !== 3)) || allRegAnyLive;
     const coreAnyUpcoming = (mask !== null ? coreStates.includes(3) : (fallbackStCode === 3)) || allRegUpcoming;
-    const spct = row?.[1] || null;
-    const scnt = row?.[2] || null;
+    const hasRevEx = row?.[1] != null && (row?.[2] ?? 0) > 0;
+    const spct = hasRevEx ? row[1] : null;
+    const scnt = hasRevEx ? row[2] : null;
     const deck = row?.[3] === 2 ? "verified" : row?.[3] === 1 ? "playable" : null;
 
     if (extraRaw !== undefined) {
@@ -2517,6 +2568,9 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     // Legacy v1 compatibility: [0:st_code, 1:cur(0=free,1=CNY,2=USD,3=noprice), 2:final, 3:spct, 4:scnt, 5:deck, 6:orig, 7:disc, 8:end, 9:low]
     const st1 = row[0] ?? 1;
     const cur1 = row[1] ?? 3;
+    const hasRev1 = row[3] != null && (row[4] ?? 0) > 0;
+    const spct1 = hasRev1 ? row[3] : null;
+    const scnt1 = hasRev1 ? row[4] : null;
     const deck1 = row[5] === 2 ? "verified" : row[5] === 1 ? "playable" : null;
     let status = "live";
     if (st1 === 2) status = "delisted";
@@ -2527,18 +2581,18 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
       return {
         reg, status, onlyHere: false, anyLive: st1 === 1 || st1 === 4,
         priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0,
-        spct: row[3] || null, scnt: row[4] || null, deck: deck1,
+        spct: spct1, scnt: scnt1, deck: deck1,
       };
     }
     if (cur1 === 0) {
-      return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct: row[3] || null, scnt: row[4] || null, deck: deck1 };
+      return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct: spct1, scnt: scnt1, deck: deck1 };
     }
     if (cur1 === 3 || !row[2]) {
-      return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: "noprice", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct: row[3] || null, scnt: row[4] || null, deck: deck1 };
+      return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: "noprice", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct: spct1, scnt: scnt1, deck: deck1 };
     }
     let f = row[2], o = row[6] > 0 ? row[6] : null, d = row[7] ?? 0, e = row[8] ?? 0, l = row[9] ?? 0;
     if (d > 0 && e > 0 && e <= Math.floor(Date.now() / 1000)) { f = o > 0 ? o : f; o = null; d = 0; e = 0; l = 0; }
-    return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: d > 0 ? "sale" : "regular", finalVal: f, origVal: o, discPct: d, endTs: e, lowFlag: l, spct: row[3] || null, scnt: row[4] || null, deck: deck1 };
+    return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: d > 0 ? "sale" : "regular", finalVal: f, origVal: o, discPct: d, endTs: e, lowFlag: l, spct: spct1, scnt: scnt1, deck: deck1 };
   }
 
   // v3 4-Region schema: [0:mask8(cn|hk<<2|jp<<4|us<<6), 1:spct, 2:scnt, 3:deck, 4:cn_p, 5:hk_p, 6:jp_p, 7:us_p]
@@ -2561,8 +2615,9 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
   else if (regSt === 2 && otherLive) status = "locked";
 
   const onlyHere = regSt === 1 && confirmedOnlyHere;
-  const spct = row[1] || null;
-  const scnt = row[2] || null;
+  const hasRev = row[1] != null && (row[2] ?? 0) > 0;
+  const spct = hasRev ? row[1] : null;
+  const scnt = hasRev ? row[2] : null;
   const deck = row[3] === 2 ? "verified" : row[3] === 1 ? "playable" : null;
 
   if (status !== "live") {
@@ -2952,11 +3007,24 @@ function applyLiveToWork(w) {
   if (lw && w.thinky == null && lw.thinky != null) {
     w.thinky = lw.thinky ? 1 : 0;
   }
+  const deckByAid = new Map();
   for (const sOff of w.stAll) {
     const inf = getSteamRegionInfo(sOff[0], "cn", sOff[1]);
     if (inf) {
       if (inf.deck === "verified") w.deck = "verified";
       else if (!w.deck && inf.deck === "playable") w.deck = "playable";
+      if (inf.deck === "verified" || inf.deck === "playable") {
+        deckByAid.set(String(sOff[0]), inf.deck);
+      }
+    }
+  }
+  if (deckByAid.size && Array.isArray(w.vers)) {
+    for (const v of w.vers) {
+      if (v[0] !== "steam") continue;
+      const aidKey = v[10] ? String(v[10]) : (w.stAll.length === 1 ? String(w.stAll[0][0]) : "");
+      const ld = aidKey ? deckByAid.get(aidKey) : null;
+      if (ld === "verified") v[3] = "verified";
+      else if (ld === "playable" && v[3] !== "verified") v[3] = "playable";
     }
   }
   return w;
@@ -4830,20 +4898,28 @@ function versionAcqSortTuple(vers, direction = "desc", useHardwareFloor = false)
 
 async function ensureVnLoaded() {
   if (VN_LOADED || !CATALOG?.vn_chunks?.length) return;
-  if (CATALOG_PARTIAL) await ensureFullCatalogLoaded();
-  const [vnVotes, ...chunks] = await Promise.all([
-    loadJson("./data/vn_votes.json", 20000).catch(() => null),
-    ...CATALOG.vn_chunks.map(p => loadJson(`./${p}`)),
-  ]);
-  if (vnVotes) attachVnVotes(vnVotes);
-  const vnItems = chunks.flat().map(r => {
-    const w = hydrateWork(r, true);
-    if (w.vndb_v == null && vnVotes?.[w.id] != null) w.vndb_v = vnVotes[w.id];
-    return applyLiveToWork(w);
-  });
-  ALL_WORKS = [...MAINSTREAM_WORKS, ...vnItems];
-  for (const w of vnItems) indexWorkIntoLookupMaps(w);
-  VN_LOADED = true;
+  if (!VN_LOAD_PROMISE) {
+    VN_LOAD_PROMISE = (async () => {
+      if (CATALOG_PARTIAL) await ensureFullCatalogLoaded();
+      const [vnVotes, ...chunks] = await Promise.all([
+        loadJson("./data/vn_votes.json", 20000).catch(() => null),
+        ...CATALOG.vn_chunks.map(p => loadJson(`./${p}`)),
+      ]);
+      if (vnVotes) attachVnVotes(vnVotes);
+      const vnItems = chunks.flat().map(r => {
+        const w = hydrateWork(r, true);
+        if (w.vndb_v == null && vnVotes?.[w.id] != null) w.vndb_v = vnVotes[w.id];
+        return applyLiveToWork(w);
+      });
+      ALL_WORKS = [...MAINSTREAM_WORKS, ...vnItems];
+      for (const w of vnItems) indexWorkIntoLookupMaps(w);
+      VN_LOADED = true;
+    })().catch(err => {
+      VN_LOAD_PROMISE = null;
+      throw err;
+    });
+  }
+  return VN_LOAD_PROMISE;
 }
 
 function canMatchSteamBundles(f) {
@@ -6804,20 +6880,32 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   }
 
   // Works Mode ("作品")
-  const usingBootSubset = CATALOG_PARTIAL && isBootableWorksView(f, params.get("page"));
-  if (CATALOG_PARTIAL && !usingBootSubset) {
-    $("#cat-count").textContent = "正在加载完整作品目录…";
-    await ensureFullCatalogLoaded();
+  const isBootableView = isBootableWorksView(f, params.get("page"));
+  const usingBootSubset = (CATALOG_PARTIAL && isBootableView)
+    || (!CATALOG_PARTIAL && !hasScoringConfig() && Boolean(BOOT_WORKS_SUBSET) && isBootableView && (f.sort === "prestige" || f.sort === "rating"));
+  const needsSeriesNow = Boolean((tokens.length || f.gseries) && !GAME_SERIES_DATA);
+  if ((CATALOG_PARTIAL && !isBootableView) || needsSeriesNow) {
+    if (CATALOG_PARTIAL && !isBootableView) $("#cat-count").textContent = "正在加载完整作品目录…";
+    await Promise.all([
+      (CATALOG_PARTIAL && !isBootableView) ? ensureFullCatalogLoaded() : Promise.resolve(),
+      needsSeriesNow ? ensureSeriesLoaded() : Promise.resolve(),
+    ]);
     if (seq !== ROUTE_SEQ) return;
   }
+  if (!CATALOG_PARTIAL && !hasScoringConfig()) {
+    void ensureScoringConfigLoaded().then(cfg => {
+      if (cfg && ROUTE_SEQ > 0) void route(true);
+    }).catch(() => {});
+  }
   const needVnByTag = [...f.genres].some(t => t === "visual_novel" || t.startsWith("vn."));
-  const hasUnloadedDescWork = f.quals.has("has_desc") && !CATALOG_PARTIAL && [...DESC_WID_SET].some(id => !WORK_BY_ID.has(id));
-  const effIncVn = Boolean(f.incVn || needVnByTag || hasUnloadedDescWork);
-  if (effIncVn && !VN_LOADED) {
+  const needFetchVnForDesc = f.quals.has("has_desc") && !CATALOG_PARTIAL && !VN_LOADED && [...DESC_WID_SET].some(id => !WORK_BY_ID.has(id));
+  if ((f.incVn || needVnByTag || needFetchVnForDesc) && !VN_LOADED) {
     $("#cat-count").textContent = "正在加载更多视觉小说…";
     await ensureVnLoaded();
     if (seq !== ROUTE_SEQ) return;
   }
+  const hasLoadedSpecDescWork = f.quals.has("has_desc") && VN_LOADED && [...DESC_WID_SET].some(id => WORK_BY_ID.get(id)?.tier === "specialist_vn");
+  const effIncVn = Boolean(f.incVn || needVnByTag || hasLoadedSpecDescWork);
 
   const isRelScoped = Boolean(
     f.stores.size || f.xstores.size || f.prods.size || f.xprods.size || f.avails.size || f.xavails.size
@@ -6827,7 +6915,9 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const matchedVersMap = new Map();
   const matchedSteamOffMap = new Map();
   const matchedMsOffMap = new Map();
-  const pool = effIncVn ? ALL_WORKS : MAINSTREAM_WORKS;
+  const pool = effIncVn
+    ? ALL_WORKS
+    : (usingBootSubset && !CATALOG_PARTIAL && BOOT_WORKS_SUBSET ? BOOT_WORKS_SUBSET : MAINSTREAM_WORKS);
 
   const filteredWorks = pool.filter(w => {
     if (!matchesSingleWorkPreds(w, f)) return false;
@@ -9923,6 +10013,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     </div>
   `;
   setDetailContainerHtml(container, nextWorkHtml, "renderedWorkId", workId);
+  LAST_WORK_DETAIL_CTX = { workId, detail };
   if (!needBlockingSteam && workSteamAids.length && primaryWorkAid) {
     void fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedWorkId !== workId) return;
@@ -12206,12 +12297,20 @@ function initGameSeriesIndex(raw) {
 async function ensureSeriesLoaded(preloadedP = null) {
   if (GAME_SERIES_DATA) return GAME_SERIES_DATA;
   if (!GAME_SERIES_PROMISE) {
-    GAME_SERIES_PROMISE = (preloadedP || loadJson("./data/series.json", 12000))
-      .then(data => {
-        initGameSeriesIndex(data);
-        return GAME_SERIES_DATA;
-      })
-      .catch(() => null);
+    GAME_SERIES_PROMISE = (async () => {
+      const pre = preloadedP ? await preloadedP.catch(() => null) : null;
+      const data = (pre && typeof pre === "object" && Array.isArray(pre.series))
+        ? pre
+        : await loadJson("./data/series.json", 15000);
+      if (!data || typeof data !== "object" || !Array.isArray(data.series)) {
+        throw new Error("invalid series payload");
+      }
+      initGameSeriesIndex(data);
+      return GAME_SERIES_DATA;
+    })().catch(() => {
+      GAME_SERIES_PROMISE = null;
+      return null;
+    });
   }
   return GAME_SERIES_PROMISE;
 }
@@ -12397,7 +12496,11 @@ function renderSeriesStripNavHtml(detail, workId) {
   if (!sObj) return "";
 
   const ordered = sObj.works
-    .map(([wid, ek]) => ({ wid, ek, w: WORK_BY_ID.get(wid) }))
+    .map(([wid, ek, _ordLbl, fbTitle, fbYear, fbOwn]) => ({
+      wid,
+      ek,
+      w: WORK_BY_ID.get(wid) || (fbTitle ? { id: wid, title: fbTitle, year: fbYear ?? null, ownVers: fbOwn ? [1] : [] } : null),
+    }))
     .filter(x => x.w);
   if (ordered.length < 2) return "";
 
@@ -12435,6 +12538,38 @@ function renderSeriesStripNavHtml(detail, workId) {
   </div>`;
 }
 
+function refreshSeriesDependentActiveView() {
+  if (ROUTE_SEQ <= 0) return;
+  if ($("#view-series")?.hidden === false) {
+    void route(true);
+    return;
+  }
+  if ($("#view-catalog")?.hidden === false && (ACTIVE_FACETS?.q?.trim() || ACTIVE_FACETS?.gseries)) {
+    void route(true);
+    return;
+  }
+  if ($("#view-work")?.hidden === false) {
+    const container = $("#work-detail-container");
+    const renderedId = container?.dataset?.renderedWorkId;
+    if (renderedId && LAST_WORK_DETAIL_CTX?.workId === renderedId) {
+      const nextStripHtml = renderSeriesStripNavHtml(LAST_WORK_DETAIL_CTX.detail, renderedId);
+      const curStrip = $(".series-strip-nav", container);
+      if (curStrip) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = nextStripHtml;
+        const nextEl = tmp.firstElementChild;
+        if (!nextEl) {
+          curStrip.remove();
+        } else if (curStrip.innerHTML !== nextEl.innerHTML) {
+          curStrip.innerHTML = nextEl.innerHTML;
+        }
+      } else if (nextStripHtml) {
+        void route(true);
+      }
+    }
+  }
+}
+
 async function renderSeriesView(params, seq = ROUTE_SEQ) {
   const container = $("#series-container");
   if (!container) return;
@@ -12442,6 +12577,11 @@ async function renderSeriesView(params, seq = ROUTE_SEQ) {
     container.innerHTML = `<div class="empty-state">正在加载游戏系列目录…</div>`;
     await ensureSeriesLoaded();
     if (seq !== ROUTE_SEQ) return;
+  }
+  if (!GAME_SERIES_DATA) {
+    container.innerHTML = `<div class="empty-state">加载游戏系列目录失败，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" data-retry-route="1">重新加载</button></div>`;
+    container.querySelector("[data-retry-route]")?.addEventListener("click", () => void route(true));
+    return;
   }
   const sid = params.get("id") || "";
   if (sid) {
@@ -12716,10 +12856,14 @@ async function route(keepScroll = false) {
     const errBox = isBrowserView ? $("#cat-results")
       : view === "work" ? $("#work-detail-container")
       : view === "release" ? $("#release-detail-container")
-      : view === "awards" ? $("#view-awards")
-      : $("#view-collection");
+      : view === "tag" ? $("#tag-detail-container")
+      : view === "series" ? $("#series-container")
+      : view === "taxonomy" ? $("#taxonomy-container")
+      : view === "awards" ? ((params.get("mode") === "pools" || params.get("pool")) ? $("#pl-results") : ((params.get("mode") === "resources" || params.get("rseries")) ? $("#res-results") : $("#aw-results")))
+      : $("#coll-results");
     if (errBox) {
-      errBox.innerHTML = `<div class="empty-state">加载当前视图数据时网络暂时中断，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" onclick="location.reload()">刷新重试</button></div>`;
+      errBox.innerHTML = `<div class="empty-state">加载当前视图数据时网络暂时中断，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" data-retry-route="1">重新加载</button></div>`;
+      errBox.querySelector("[data-retry-route]")?.addEventListener("click", () => void route(true));
     }
     return;
   }
@@ -12740,10 +12884,68 @@ function applyMultistorePricesOverlay(msData) {
   }
 }
 
-function hydrateOrReuseMainstreamRow(r, scoringCfg) {
+async function ensureScoringConfigLoaded() {
+  if (SCORING_CFG_OBJ && hasScoringConfig()) return SCORING_CFG_OBJ;
+  if (!SCORING_CFG_PROMISE) {
+    SCORING_CFG_PROMISE = loadJson("./data/scoring_config.json", 30000)
+      .then(cfg => {
+        if (!cfg || typeof cfg !== "object") throw new Error("invalid scoring_config");
+        SCORING_CFG_OBJ = cfg;
+        if (cfg.main_vn_v && MAINSTREAM_WORKS.length) {
+          for (const w of MAINSTREAM_WORKS) {
+            if (w.vndb_v == null && cfg.main_vn_v[w.id] != null) w.vndb_v = cfg.main_vn_v[w.id];
+          }
+        }
+        initScoring(cfg);
+        return cfg;
+      })
+      .catch(err => {
+        SCORING_CFG_PROMISE = null;
+        throw err;
+      });
+  }
+  return SCORING_CFG_PROMISE;
+}
+
+function scheduleScoringConfigRetry(delayMs = 3000) {
+  if (hasScoringConfig() || SCORING_RETRY_TIMER) return;
+  SCORING_RETRY_TIMER = setTimeout(() => {
+    SCORING_RETRY_TIMER = null;
+    if (hasScoringConfig()) return;
+    void ensureScoringConfigLoaded()
+      .then(cfg => {
+        if (cfg && ROUTE_SEQ > 0) void route(true);
+      })
+      .catch(() => {
+        if (!hasScoringConfig()) scheduleScoringConfigRetry(Math.min(delayMs * 2, 30000));
+      });
+  }, delayMs);
+}
+
+function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null) {
   const prev = WORK_BY_ID.get(r[0]);
   if (prev && !prev._edgeSynthesized) {
-    prev.hasDesc = DESC_WID_SET.has(prev.id);
+    const fresh = hydrateWork(r, false);
+    const nextHasDesc = DESC_WID_SET.has(prev.id);
+    if (
+      changeFlag
+      && (prev.title !== fresh.title || prev.subtitle !== fresh.subtitle || prev.year !== fresh.year
+        || prev.cov !== fresh.cov || prev.wins !== fresh.wins || prev.noms !== fresh.noms
+        || prev.hasDesc !== nextHasDesc)
+    ) {
+      changeFlag.changed = true;
+    }
+    const edgeVers = (prev.vers || []).filter(v => v._edgeAdded);
+    if (edgeVers.length) {
+      fresh.vers = [...edgeVers, ...(fresh.vers || [])];
+      fresh.ownVers = fresh.vers.filter(v => v[8] === "owned");
+      fresh.borrowedVers = fresh.vers.filter(v => v[8] === "borrowed_family");
+    }
+    Object.assign(prev, fresh);
+    prev.hasDesc = nextHasDesc;
+    prev._search = null;
+    prev._ebScore = null;
+    prev._rkEpoch = 0;
     if (prev.vndb_v == null && scoringCfg?.main_vn_v?.[prev.id] != null) {
       prev.vndb_v = scoringCfg.main_vn_v[prev.id];
     }
@@ -12755,17 +12957,17 @@ function hydrateOrReuseMainstreamRow(r, scoringCfg) {
     w.vndb_v = scoringCfg.main_vn_v[w.id];
   }
   applyLiveToWork(w);
-  indexWorkIntoLookupMaps(w);
+  WORK_BY_ID.set(w.id, w);
   return w;
 }
 
-async function hydrateMainstreamChunked(rawRows, scoringCfg) {
+async function hydrateMainstreamChunked(rawRows, scoringCfg, changeFlag = null) {
   const CHUNK = 6500;
   const out = new Array(rawRows.length);
   for (let i = 0; i < rawRows.length; i += CHUNK) {
     const end = Math.min(rawRows.length, i + CHUNK);
     for (let j = i; j < end; j++) {
-      out[j] = hydrateOrReuseMainstreamRow(rawRows[j], scoringCfg);
+      out[j] = hydrateOrReuseMainstreamRow(rawRows[j], scoringCfg, changeFlag);
     }
     if (end < rawRows.length) {
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -12780,6 +12982,7 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
     scoringCfgP,
   ]);
   await new Promise(resolve => setTimeout(resolve, 0));
+  const changeFlag = { changed: false };
   const applyMeta = fullCat => {
     const prevDescSize = DESC_WID_SET.size;
     const nextDescList = Array.isArray(fullCat?.desc_wids) ? fullCat.desc_wids : [];
@@ -12788,7 +12991,9 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
     DESC_WID_SET = new Set(nextDescList);
     RES_SERIES_LIST = Array.isArray(fullCat?.res_series) ? fullCat.res_series : RES_SERIES_LIST;
     RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
-    initScoring(scoringCfg);
+    if (scoringCfg && typeof scoringCfg === "object") {
+      initScoring(scoringCfg);
+    }
     return descWidsChanged;
   };
 
@@ -12838,14 +13043,14 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
         }
         if (arr) {
           for (let j = 0; j < arr.length; j++) {
-            hydratedMain.push(hydrateOrReuseMainstreamRow(arr[j], scoringCfg));
+            hydratedMain.push(hydrateOrReuseMainstreamRow(arr[j], scoringCfg, changeFlag));
           }
         }
         if (cur >= body.length) break;
         await new Promise(resolve => setTimeout(resolve, 0));
       }
       if (splitOk && hydratedMain.length > 0) {
-        return { fullCat, hydratedMain, descWidsChanged };
+        return { fullCat, hydratedMain, descWidsChanged, bootContentChanged: changeFlag.changed };
       }
     } catch {
       // Fall through to full JSON.parse fallback
@@ -12853,19 +13058,35 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
   }
   const fullCat = JSON.parse(txt);
   const descWidsChanged = applyMeta(fullCat);
-  const hydratedMain = await hydrateMainstreamChunked(fullCat.works || [], scoringCfg);
-  return { fullCat, hydratedMain, descWidsChanged };
+  const hydratedMain = await hydrateMainstreamChunked(fullCat.works || [], scoringCfg, changeFlag);
+  return { fullCat, hydratedMain, descWidsChanged, bootContentChanged: changeFlag.changed };
 }
 
 async function ensureFullCatalogLoaded() {
   if (!CATALOG_PARTIAL && CATALOG) return CATALOG;
   if (!FULL_CATALOG_PROMISE) {
     FULL_CATALOG_PROMISE = (async () => {
-      const { fullCat, hydratedMain, descWidsChanged } = await fetchAndHydrateFullCatalog(
-        loadJson("./data/scoring_config.json", 30000).catch(() => null),
+      const { fullCat, hydratedMain, descWidsChanged, bootContentChanged } = await fetchAndHydrateFullCatalog(
+        ensureScoringConfigLoaded().catch(() => null),
       );
-      const synthWorks = MAINSTREAM_WORKS.filter(w => w._edgeSynthesized && !WORK_BY_ID.has(w.id));
-      MAINSTREAM_WORKS = synthWorks.length ? [...synthWorks, ...hydratedMain] : hydratedMain;
+      if (LIVE) {
+        for (const w of hydratedMain) applyLiveToWork(w);
+      }
+      const canonicalIds = new Set(hydratedMain.map(w => w.id));
+      const canonicalAids = new Set();
+      const canonicalMsKeys = new Set();
+      for (const w of hydratedMain) {
+        for (const s of (w.stAll || [])) if (s[0]) canonicalAids.add(Number(s[0]));
+        for (const m of (w.msAll || [])) if (m[0] && m[1]) canonicalMsKeys.add(`${m[0]}:${m[1]}`);
+      }
+      const prevSynth = MAINSTREAM_WORKS.filter(w => w._edgeSynthesized);
+      const keptSynth = prevSynth.filter(w => {
+        if (canonicalIds.has(w.id)) return false;
+        if ((w.stAll || []).some(s => s[0] && canonicalAids.has(Number(s[0])))) return false;
+        if ((w.msAll || []).some(m => m[0] && m[1] && canonicalMsKeys.has(`${m[0]}:${m[1]}`))) return false;
+        return true;
+      });
+      MAINSTREAM_WORKS = keptSynth.length ? [...keptSynth, ...hydratedMain] : hydratedMain;
       if (VN_LOADED) {
         const prevVn = ALL_WORKS.filter(w => w.tier === "specialist_vn");
         ALL_WORKS = [...MAINSTREAM_WORKS, ...prevVn];
@@ -12874,11 +13095,29 @@ async function ensureFullCatalogLoaded() {
       }
       CATALOG = fullCat;
       CATALOG_PARTIAL = false;
+      rebuildAllWorkLookupMaps();
+      let ownReconciled = false;
+      if (LIVE_OWNED_MAP.size > 0 || LIVE_MS_OWNED_MAP.size > 0 || LIVE_REVOKED_SET.size > 0 || LIVE_MS_REVOKED_SET.size > 0) {
+        LIVE_APPLIED_OWNED.clear();
+        LIVE_APPLIED_MS_OWNED.clear();
+        ownReconciled = applyEdgeOwnershipDelta(
+          [...LIVE_OWNED_MAP.entries()].map(([a, inf]) => [a, inf.shareable ? 1 : 0, inf.acqAt || null]),
+          [...LIVE_REVOKED_SET],
+          [...LIVE_MS_OWNED_MAP.values()].map(inf => ({
+            store: inf.store, ext_id: inf.extId, share_mode: inf.shareMode,
+            acquired_at: inf.acqAt, title: inf.title, kind: inf.kind,
+          })),
+          [...LIVE_MS_REVOKED_SET],
+        );
+      }
       rebuildSwitchOrdAnchors();
       LIVE_SALE_VER += 1;
       updateRegionUI();
-      if (descWidsChanged && ROUTE_SEQ > 0) {
+      if (!hasScoringConfig()) scheduleScoringConfigRetry();
+      if ((descWidsChanged || bootContentChanged || ownReconciled) && ROUTE_SEQ > 0) {
         void route(true);
+      } else {
+        refreshSeriesDependentActiveView();
       }
       return CATALOG;
     })().catch(err => {
@@ -12962,17 +13201,20 @@ async function boot() {
       RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
       seedBootScores(bootData.boot_scores);
       MAINSTREAM_WORKS = bootData.works.map(r => hydrateWork(r, false));
+      BOOT_WORKS_SUBSET = MAINSTREAM_WORKS.slice();
       ALL_WORKS = MAINSTREAM_WORKS;
       for (const w of MAINSTREAM_WORKS) indexWorkIntoLookupMaps(w);
     } else {
       const { fullCat, hydratedMain } = await fetchAndHydrateFullCatalog(
-        loadJson("./data/scoring_config.json", 30000).catch(() => null),
+        ensureScoringConfigLoaded().catch(() => null),
       );
       CATALOG = fullCat;
       CATALOG_PARTIAL = false;
       MAINSTREAM_WORKS = hydratedMain;
       ALL_WORKS = MAINSTREAM_WORKS;
+      rebuildAllWorkLookupMaps();
       rebuildSwitchOrdAnchors();
+      if (!hasScoringConfig()) scheduleScoringConfigRetry();
     }
 
     const initNeedsImmediateFull = CATALOG_PARTIAL && (() => {
@@ -12994,23 +13236,21 @@ async function boot() {
         void initEdgeBootstrap();
       }
       void ensureSeriesLoaded().then(serLoaded => {
-        if (serLoaded && ROUTE_SEQ > 0 && ($("#view-series")?.hidden === false || ($("#view-work")?.hidden === false && !$("#work-detail-container .series-strip-nav")))) {
-          void route(true);
-        }
+        if (serLoaded) refreshSeriesDependentActiveView();
       });
     };
 
     if (initNeedsImmediateFull) {
-      if (needInitReleases) void ensureReleasesLoaded(loadJson("./data/releases.json").catch(() => null)).catch(() => {});
-      if (needInitAwards) void ensureAwardsLoaded(loadJson("./data/awards.json").catch(() => null)).catch(() => {});
-      if (needInitPools) void ensurePoolsLoaded(loadJson("./data/pools.json").catch(() => null)).catch(() => {});
-      if (needInitResources) void ensureResourcesLoaded(loadJson("./data/resources.json").catch(() => null)).catch(() => {});
-      if (needInitColl) void ensureCollectionLoaded(loadJson("./data/collection.json").catch(() => null)).catch(() => {});
-      if (needInitSeries) void ensureSeriesLoaded(loadJson("./data/series.json", 20000).catch(() => null)).catch(() => {});
+      if (needInitReleases) void ensureReleasesLoaded().catch(() => {});
+      if (needInitAwards) void ensureAwardsLoaded().catch(() => {});
+      if (needInitPools) void ensurePoolsLoaded().catch(() => {});
+      if (needInitResources) void ensureResourcesLoaded().catch(() => {});
+      if (needInitColl) void ensureCollectionLoaded().catch(() => {});
+      if (needInitSeries) void ensureSeriesLoaded().catch(() => {});
       void ensureFullCatalogLoaded().catch(() => {});
       startBackgroundOverlays();
     } else if (needInitSeries) {
-      void ensureSeriesLoaded(loadJson("./data/series.json", 20000).catch(() => null)).catch(() => {});
+      void ensureSeriesLoaded().catch(() => {});
     }
     initCatalogFilters();
     $("#btn-live-sync")?.addEventListener("click", () => void triggerManualLiveSync());
@@ -13350,9 +13590,7 @@ async function boot() {
       setTimeout(() => {
         startBackgroundOverlays();
         void ensureSeriesLoaded().then(serLoaded => {
-          if (serLoaded && ROUTE_SEQ > 0 && ($("#view-series")?.hidden === false || ($("#view-work")?.hidden === false && !$("#work-detail-container .series-strip-nav")))) {
-            void route(true);
-          }
+          if (serLoaded) refreshSeriesDependentActiveView();
         });
       }, 120);
       setTimeout(() => {

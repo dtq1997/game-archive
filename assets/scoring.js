@@ -94,6 +94,7 @@ let SPEC_VN_VOTES = null;
 let PORT_LAG_SET = new Set();
 let HONOR_SIG_MAP = null;
 let BOOT_SCORE_MAP = null;
+let HAS_FULL_SCORING_CFG = false;
 let SCORING_EPOCH = 1;
 const EMPTY_TERMS = Object.freeze([]);
 let ZERO_OBS_CACHE = null;
@@ -130,8 +131,13 @@ function mergeSection(base, override) {
   return override && typeof override === "object" ? { ...base, ...override } : { ...base };
 }
 
+export function hasScoringConfig() {
+  return HAS_FULL_SCORING_CFG;
+}
+
 export function initScoring(config = null, vnVotesMap = null) {
   if (config && typeof config === "object") {
+    HAS_FULL_SCORING_CFG = true;
     ACTIVE_CFG = {
       ...DEFAULT_SCORING_CONFIG,
       ...config,
@@ -150,11 +156,13 @@ export function initScoring(config = null, vnVotesMap = null) {
     HONOR_SIG_MAP = config.honor_sig && typeof config.honor_sig === "object" ? config.honor_sig : null;
     BOOT_SCORE_MAP = null;
   } else {
-    ACTIVE_CFG = DEFAULT_SCORING_CONFIG;
-    MAIN_VN_VOTES = null;
-    PORT_LAG_SET = new Set();
-    HONOR_SIG_MAP = null;
-    BOOT_SCORE_MAP = null;
+    HAS_FULL_SCORING_CFG = false;
+    if (!BOOT_SCORE_MAP) {
+      ACTIVE_CFG = DEFAULT_SCORING_CONFIG;
+      MAIN_VN_VOTES = null;
+      PORT_LAG_SET = new Set();
+      HONOR_SIG_MAP = null;
+    }
   }
   if (vnVotesMap && typeof vnVotesMap === "object") {
     SPEC_VN_VOTES = vnVotesMap;
@@ -217,8 +225,8 @@ function buildHonorChannel(w, cfg) {
   let gotyW = 0, gotyN = 0, craftW = 0, craftN = 0, induct = 0, bestRank = 0, canonBits = 0, orgCnt = 0;
   if (Array.isArray(sig)) {
     [gotyW = 0, gotyN = 0, craftW = 0, craftN = 0, induct = 0, bestRank = 0, canonBits = 0, orgCnt = 0] = sig;
-  } else {
-    // Graceful fallback when scoring_config.json honor_sig is not loaded
+  } else if (!HONOR_SIG_MAP) {
+    // Graceful fallback ONLY when scoring_config.json honor_sig is not loaded
     const isPreOnly = Boolean((w.awMask & 8) && !(w.awMask & 1) && (w.wins || 0) === 0);
     if (!isPreOnly && (w.noms || 0) > 0) {
       const brk = Array.isArray(w.awBrk) ? w.awBrk : null;
