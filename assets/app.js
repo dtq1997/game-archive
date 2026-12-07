@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-36";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-37";
 
 const ASSET_VER = (() => {
   try {
@@ -957,6 +957,28 @@ function getKnownReleaseById(id) {
   return RELEASE_BY_ID.get(id) || SHARDED_STEAM_REL_BY_ID.get(id) || null;
 }
 
+function getSteamLiveTokenForRelease(rel) {
+  if (!rel || rel.store !== "steam") return null;
+  const raw = String(rel.extId ?? "").trim().toLowerCase();
+  if (!raw) return null;
+  if (raw.startsWith("b:")) return raw;
+  if (rel.kind === "bundle" || String(rel.id || "").startsWith("steam:bundle:")) return `b:${raw}`;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? String(n) : null;
+}
+
+function isStampNewer(a, b) {
+  if (!a) return false;
+  if (!b) return true;
+  const aTs = Number(a.ts || 0);
+  const bTs = Number(b.ts || 0);
+  if (aTs > 0 && bTs > 0) {
+    if (aTs !== bTs) return aTs > bTs;
+    return Number(a.seq || 0) > Number(b.seq || 0);
+  }
+  return Number(a.seq || 0) > Number(b.seq || 0);
+}
+
 function shouldApplyLiveField(fieldKey, stamp) {
   if (!stamp) return true;
   const sTs = Number(stamp.ts || 0);
@@ -1003,13 +1025,14 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
   ];
   for (let i = 0; i < 4; i++) {
     const [rk, okBit, shift, pIdx] = regBits[i];
-    const hasExplicitRegPrice = Boolean(
-      (rec.p && Object.prototype.hasOwnProperty.call(rec.p, rk) && rec.p[rk] !== undefined)
-      || (Array.isArray(rec.v3) && rec.v3[pIdx] !== undefined)
-    );
-    const hasRegState = Boolean((rok & okBit) && (rec.v3 || rec.m8 !== undefined || hasExplicitRegPrice));
+    const hasPObj = Boolean(rec.p && typeof rec.p === "object");
+    const hasOwnP = Boolean(hasPObj && Object.prototype.hasOwnProperty.call(rec.p, rk) && rec.p[rk] !== undefined);
+    const v3Val = Array.isArray(rec.v3) ? rec.v3[pIdx] : undefined;
+    const hasRegState = Boolean((rok & okBit) && (rec.v3 || rec.m8 !== undefined || hasOwnP));
     let st2 = (prevMask >> shift) & 3;
+    let st2Applied = false;
     if (hasRegState && shouldApplyLiveField(`${key}:st2:${rk}`, stamp)) {
+      st2Applied = true;
       nextKnown |= okBit;
       if (rec.v3 || rec.m8 !== undefined) {
         st2 = (srcMask >> shift) & 3;
@@ -1023,10 +1046,16 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
       if (prevKnown & okBit) nextKnown |= okBit;
     }
     nextMask |= (st2 << shift);
+    // When rec.p is present (e.g. D1 delta rows that also zero-pad v3), only keys present in rec.p are explicit prices;
+    // when v3 is sent alone without rec.p, v3[pIdx] === 0 under st2 === 1 denotes unknown/unfetched rather than wiping a known price.
+    const hasExplicitRegPrice = hasPObj
+      ? hasOwnP
+      : (v3Val !== undefined && (v3Val !== 0 || st2 !== 1));
     if (st2 !== 1) {
+      if (st2Applied) shouldApplyLiveField(`${key}:p:${rk}`, stamp);
       regPrices[i] = 0;
     } else if ((rok & okBit) && hasExplicitRegPrice && shouldApplyLiveField(`${key}:p:${rk}`, stamp)) {
-      let np = (rec.p && Object.prototype.hasOwnProperty.call(rec.p, rk)) ? rec.p[rk] : rec.v3?.[pIdx];
+      let np = hasOwnP ? rec.p[rk] : v3Val;
       // Preserve historical low flag if price matches or beats prior low
       const prevP = prev?.[pIdx];
       if (Array.isArray(np) && Array.isArray(prevP) && prevP[4] && np[0] <= prevP[0] && np.length === 4) {
@@ -1040,7 +1069,11 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
 
   let spct = prev?.[1] ?? 0;
   let scnt = prev?.[2] ?? 0;
-  if (rec.rv !== undefined || rec.v3?.[1] !== undefined || rec.v3?.[2] !== undefined) {
+  const hasExplicitRv = Boolean(
+    (Array.isArray(rec.rv) && rec.rv.length >= 2 && (rec.rv[1] ?? 0) > 0)
+    || (rec.rv === undefined && Array.isArray(rec.v3) && (rec.v3[2] ?? 0) > 0)
+  );
+  if (hasExplicitRv) {
     if (shouldApplyLiveField(`${key}:rv`, stamp)) {
       spct = rec.rv?.[0] ?? rec.v3?.[1] ?? spct;
       scnt = rec.rv?.[1] ?? rec.v3?.[2] ?? scnt;
@@ -1086,7 +1119,18 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
   }
   if (rec.ccu != null && shouldApplyLiveField(`${key}:ccu`, stamp)) LIVE_CCU_BY_AID.set(aid, Number(rec.ccu));
   if (rec.hd && shouldApplyLiveField(`${key}:hd`, stamp)) LIVE_HDR_BY_AID.set(aid, rec.hd);
-  if (rec.nm || rec.zh) EDGE_DELTA_APPS.set(aid, { ...EDGE_DELTA_APPS.get(aid), ...rec, a: aid });
+  const applyZh = Boolean(rec.zh && shouldApplyLiveField(`${key}:zh`, stamp));
+  const applyNm = Boolean(rec.nm && shouldApplyLiveField(`${key}:nm`, stamp));
+  if (applyZh || applyNm) {
+    const prevEdge = EDGE_DELTA_APPS.get(aid) || {};
+    EDGE_DELTA_APPS.set(aid, {
+      ...prevEdge,
+      ...rec,
+      a: aid,
+      zh: applyZh ? rec.zh : (prevEdge.zh || ""),
+      nm: applyNm ? rec.nm : (prevEdge.nm || ""),
+    });
+  }
 
   const w = WORK_BY_STEAM_AID.get(aid);
   if (w) applyLiveToWork(w);
@@ -1099,11 +1143,20 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
     }
     if (rec.hd && (!rel.cov || rel.cov === `st:${aid}`)) rel.cov = `st:${aid}/${rec.hd}`;
     if (rel.isShardedSteam) {
-      if (rec.zh) {
+      if (applyZh) {
+        const prevOrig = rel.secName || rel.name;
         rel.name = rec.zh;
-        if (rec.nm && rec.nm !== rec.zh) rel.secName = rec.nm;
-      } else if (rec.nm && /^Steam App \d+$/.test(rel.name || "")) {
-        rel.name = rec.nm;
+        if (applyNm && rec.nm !== rec.zh) rel.secName = rec.nm;
+        else if (prevOrig && prevOrig !== rec.zh) rel.secName = prevOrig;
+        rel._search = null;
+        if (Array.isArray(rel._searchParts) && !rel._searchParts.includes(rec.zh)) rel._searchParts.push(rec.zh);
+      } else if (applyNm) {
+        if (/^Steam App \d+$/.test(rel.name || "")) {
+          rel.name = rec.nm;
+          rel._search = null;
+        } else if (rel.name !== rec.nm && !rel.secName) {
+          rel.secName = rec.nm;
+        }
       }
       if (!rel.year && rec.yr) rel.year = rec.yr;
     }
@@ -1374,6 +1427,8 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
       const prevSpct = Array.isArray(prevRow) ? (prevRow[1] ?? null) : null;
       const prevScnt = Array.isArray(prevRow) ? (prevRow[2] ?? null) : null;
       const prevCcu = !tok.startsWith("b:") ? (LIVE_CCU_BY_AID.get(Number(tok)) ?? null) : null;
+      const trackedRel = !tok.startsWith("b:") ? getKnownReleaseById(`steam:app:${tok}`) : null;
+      const prevTitleSig = trackedRel ? `${trackedRel.name || ""}|${trackedRel.secName || ""}` : "";
       mergeEdgeItemIntoLive(tok, rec, stamp);
       const nextSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
       const nextCoreSig = allCoreSig(tok);
@@ -1382,8 +1437,15 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
       const nextSpct = Array.isArray(nextRow) ? (nextRow[1] ?? null) : null;
       const nextScnt = Array.isArray(nextRow) ? (nextRow[2] ?? null) : null;
       const nextCcu = !tok.startsWith("b:") ? (LIVE_CCU_BY_AID.get(Number(tok)) ?? null) : null;
+      const nextTitleSig = trackedRel ? `${trackedRel.name || ""}|${trackedRel.secName || ""}` : "";
       if (nextDeck !== prevDeck || nextSpct !== prevSpct || nextScnt !== prevScnt || nextCcu !== prevCcu) {
         anyItemVisualChanged = true;
+        changedVisualToks.add(tok);
+      }
+      if (nextTitleSig !== prevTitleSig) {
+        anyRegionCardPriceChanged = true;
+        anyItemVisualChanged = true;
+        changedPriceToks.add(tok);
         changedVisualToks.add(tok);
       }
       if (nextCoreSig !== prevCoreSig) {
@@ -1405,6 +1467,14 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     }
     if (anyActivePriceChanged) {
       updateRegionUI();
+    }
+    const mergedToks = new Set();
+    for (const k of Object.keys(items)) {
+      const mTok = String(k).toLowerCase().startsWith("b:") ? String(k).toLowerCase() : String(Number(k));
+      if (mTok && mTok !== "0" && mTok !== "NaN") mergedToks.add(mTok);
+    }
+    for (const mTok of mergedToks) {
+      syncVisibleSteamPricePanels(mTok, changedPriceToks.has(mTok));
     }
     const isActiveBlockingCaller = callerSeq != null && callerSeq === ROUTE_SEQ;
     if (!isActiveBlockingCaller) {
@@ -1439,10 +1509,10 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
         const activeR = renderedRid
           ? (getKnownReleaseById(renderedRid) || (rEl?._renderedRelObj?.id === renderedRid ? rEl._renderedRelObj : null))
           : null;
-        if (activeR && activeR.store === "steam") {
-          const rTok = activeR.kind === "bundle" ? `b:${activeR.extId}` : String(Number(activeR.extId));
+        const rTok = getSteamLiveTokenForRelease(activeR);
+        if (activeR && rTok) {
           if (changedVisualToks.has(rTok)) {
-            const rAid = activeR.kind !== "bundle" && activeR.extId ? Number(activeR.extId) : null;
+            const rAid = !rTok.startsWith("b:") ? Number(rTok) : null;
             syncDetailSteamMetaInPlace(rEl, {
               deckVal: activeR.deck,
               spct: activeR.spct,
@@ -2512,6 +2582,8 @@ async function initEdgeBootstrap() {
         const prevDeck = Array.isArray(prevRow) ? (prevRow[3] ?? null) : null;
         const prevSpct = Array.isArray(prevRow) ? (prevRow[1] ?? null) : null;
         const prevScnt = Array.isArray(prevRow) ? (prevRow[2] ?? null) : null;
+        const trackedRel = getKnownReleaseById(`steam:app:${tok}`);
+        const prevTitleSig = trackedRel ? `${trackedRel.name || ""}|${trackedRel.secName || ""}` : "";
         mergeEdgeItemIntoLive(appRec.a, appRec, { ts: Number(appRec.u || data?.synced_ts || 0), seq: bootPageSeq });
         const nextSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
         const nextCoreSig = REGION_KEYS.map(rk => offerInfoSig(getSteamRegionInfo(tok, rk))).join("||");
@@ -2519,7 +2591,8 @@ async function initEdgeBootstrap() {
         const nextDeck = Array.isArray(nextRow) ? (nextRow[3] ?? null) : null;
         const nextSpct = Array.isArray(nextRow) ? (nextRow[1] ?? null) : null;
         const nextScnt = Array.isArray(nextRow) ? (nextRow[2] ?? null) : null;
-        if (nextSig !== prevSig || nextCoreSig !== prevCoreSig || nextDeck !== prevDeck || nextSpct !== prevSpct || nextScnt !== prevScnt) {
+        const nextTitleSig = trackedRel ? `${trackedRel.name || ""}|${trackedRel.secName || ""}` : "";
+        if (nextSig !== prevSig || nextCoreSig !== prevCoreSig || nextDeck !== prevDeck || nextSpct !== prevSpct || nextScnt !== prevScnt || nextTitleSig !== prevTitleSig) {
           appsDeltaChanged = true;
           changedDeltaToks.add(tok);
         }
@@ -2590,11 +2663,14 @@ async function initEdgeBootstrap() {
         deltaAffectsActiveView = wToks.some(t => changedDeltaToks.has(t));
       } else if (!$("#view-release").hidden && activeRelId) {
         const curR = getKnownReleaseById(activeRelId);
-        if (curR && curR.store === "steam") {
-          const rTok = curR.kind === "bundle" ? `b:${curR.extId}` : String(Number(curR.extId));
+        const rTok = getSteamLiveTokenForRelease(curR);
+        if (rTok) {
           deltaAffectsActiveView = changedDeltaToks.has(rTok);
         }
       }
+    }
+    for (const dTok of changedDeltaToks) {
+      syncVisibleSteamPricePanels(dTok);
     }
     if (ownAffectsActiveView || msAffectsActiveView || deltaAffectsActiveView) {
       void route(true);
@@ -11117,7 +11193,12 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         data._serverTs = Number(data.ts || data.synced_ts || 0);
       }
       if (data?.ok && (data.allOk || ((data.totalRegions ?? 0) > 0 && (data.okCount ?? 0) === data.totalRegions))) {
-        ALL_REGIONS_CACHE.set(cacheKey, data);
+        const prevCached = ALL_REGIONS_CACHE.get(cacheKey);
+        const curStamp = { ts: data._serverTs || 0, seq: data._reqMutSeq || 0 };
+        const prevStamp = prevCached ? { ts: prevCached._serverTs || 0, seq: prevCached._reqMutSeq || 0 } : null;
+        if (!prevStamp || isStampNewer(curStamp, prevStamp)) {
+          ALL_REGIONS_CACHE.set(cacheKey, data);
+        }
       }
     }
     const snapTs = data?._cachedAt || nowMs;
@@ -11228,108 +11309,32 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         else if (data.globalStatus === "delisted" && rok === 15) synthRec.st = 2;
         else if (data.globalStatus === "upcoming") synthRec.st = 3;
         const prevActSig = offerInfoSig(getSteamRegionInfo(sLiveKey, activeRegion));
+        const prevCoreSig = REGION_KEYS.map(rk => offerInfoSig(getSteamRegionInfo(sLiveKey, rk))).join("||");
         mergeEdgeItemIntoLive(sLiveKey, synthRec, allRegStamp);
         const nextActSig = offerInfoSig(getSteamRegionInfo(sLiveKey, activeRegion));
+        const nextCoreSig = REGION_KEYS.map(rk => offerInfoSig(getSteamRegionInfo(sLiveKey, rk))).join("||");
         if (nextActSig !== prevActSig) {
           updateRegionUI();
-          const rEl = $("#release-detail-container");
-          const renderedRid = rEl?.dataset?.renderedReleaseId || "";
-          const activeR = renderedRid
-            ? (getKnownReleaseById(renderedRid) || (rEl?._renderedRelObj?.id === renderedRid ? rEl._renderedRelObj : null))
-            : null;
-          if (activeR && activeR.store === "steam") {
-            const activeKey = activeR.kind === "bundle" ? `b:${activeR.extId}` : String(Number(activeR.extId));
-            if (activeKey === sLiveKey) {
-              const pillWrap = $(".rel-live-store-pill", rEl);
-              if (pillWrap) {
-                const nextPillHtml = releaseStoreBadgeHtml(activeR, false);
-                if (pillWrap._lastPillHtml !== nextPillHtml && pillWrap.innerHTML !== nextPillHtml) {
-                  pillWrap.innerHTML = nextPillHtml;
-                  pillWrap._lastPillHtml = nextPillHtml;
-                  rEl._lastRenderedHtml = null;
-                }
-              }
-            }
+        }
+        syncVisibleSteamPricePanels(sLiveKey, true);
+        if (nextActSig !== prevActSig && !$("#view-work")?.hidden) {
+          const wEl = $("#work-detail-container");
+          const activeW = wEl?.dataset?.renderedWorkId ? WORK_BY_ID.get(wEl.dataset.renderedWorkId) : null;
+          if (activeW && !sLiveKey.startsWith("b:") && (activeW.stAll ?? []).some(s => String(Number(s[0])) === sLiveKey)) {
+            SUPPRESS_BG_LIVE_SEQ = ROUTE_SEQ + 1;
+            void route(true);
           }
         }
       }
-      if (serverTs > 0) {
-        let syncedStaleCell = false;
-        for (const rk of Object.keys(regs)) {
-          if (!STEAM_NATIVE_REGS.has(rk)) continue;
-          const stStamp = REGION_KEYS.includes(rk)
-            ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:st2:${rk}`)
-            : LIVE_FIELD_STAMPS.get(`${sLiveKey}:ext:${rk}`);
-          const pStamp = REGION_KEYS.includes(rk)
-            ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:p:${rk}`)
-            : stStamp;
-          if ((pStamp?.ts > serverTs) || (stStamp?.ts > serverTs)) {
-            const freshInf = getSteamRegionInfo(sLiveKey, rk);
-            if (freshInf) {
-              const rmMeta = REGION_META[rk];
-              if (freshInf.status === "live") {
-                if (freshInf.priceKind === "free") {
-                  regs[rk] = { ...regs[rk], st: 1, pk: "free", free: true, f: 0, o: null, d: 0, fmt: "免费", cny: 0 };
-                  syncedStaleCell = true;
-                } else if ((freshInf.priceKind === "sale" || freshInf.priceKind === "regular") && freshInf.finalVal != null) {
-                  const curC = rmMeta?.cur || regs[rk]?.cur || "USD";
-                  const mainAmt = rmMeta?.whole ? freshInf.finalVal : freshInf.finalVal / 100;
-                  const cnyV = rk === "cn"
-                    ? Number(mainAmt.toFixed(2))
-                    : Number((mainAmt * (APPROX_CNY_BY_CUR[curC] ?? 7.24)).toFixed(2));
-                  regs[rk] = {
-                    ...regs[rk],
-                    st: 1,
-                    pk: freshInf.discPct > 0 ? "sale" : "regular",
-                    free: false,
-                    f: freshInf.finalVal,
-                    o: freshInf.origVal || null,
-                    d: freshInf.discPct || 0,
-                    e: freshInf.endTs || 0,
-                    fmt: fmtRegPrice(rk, freshInf.finalVal),
-                    cny: cnyV,
-                  };
-                  syncedStaleCell = true;
-                }
-              } else if (freshInf.status === "locked" || freshInf.status === "delisted" || freshInf.status === "upcoming") {
-                const stCodeMap = { locked: 0, delisted: 2, upcoming: 3 };
-                regs[rk] = { ...regs[rk], st: stCodeMap[freshInf.status], pk: "none", free: false, f: null, o: null, d: 0, fmt: "", cny: null };
-                syncedStaleCell = true;
-              }
-            }
-          }
-        }
-        if (syncedStaleCell) {
-          const liveList = Object.entries(regs).filter(([k, c]) => STEAM_NATIVE_REGS.has(k) && c && (c.st === 1 || c.st === "live"));
-          const lockedList = Object.entries(regs).filter(([k, c]) => STEAM_NATIVE_REGS.has(k) && c && (c.st === 0 || c.st === "locked"));
-          const paidList = liveList
-            .filter(([, c]) => !(c.pk === "free" || c.free) && c.cny != null && c.cny > 0)
-            .sort((a, b) => a[1].cny - b[1].cny);
-          const nextLowest = paidList.length
-            ? {
-                reg: paidList[0][0],
-                name: REGION_META[paidList[0][0]]?.name || paidList[0][0],
-                fmt: paidList[0][1].fmt,
-                cny: paidList[0][1].cny,
-                d: paidList[0][1].d || 0,
-              }
-            : null;
-          data = {
-            ...data,
-            regions: regs,
-            liveCount: liveList.length,
-            lockedCount: lockedList.length,
-            globalStatus: liveList.length > 0 ? "live" : data.globalStatus,
-            lowest: nextLowest,
-          };
-        }
-      }
-      if (foldEl.dataset.reqSeq !== String(reqSeq)) return;
+      if (foldEl.dataset.reqSeq !== String(reqSeq) || !foldEl.isConnected) return;
       const parentPanel = foldEl.closest(".panel-box");
       const gridEl = parentPanel ? $(".reg-price-grid", parentPanel) : null;
       if (gridEl && gridEl.dataset.aid === sLiveKey) {
         gridEl.innerHTML = renderFourRegionCardsInnerHtml(gridEl.dataset.aid, Number(gridEl.dataset.baseSt || 1));
       }
+      foldEl._steamAllRegSnap = { data, regs: { ...regs }, sLiveKey, stamp: allRegStamp };
+      renderAllRegionsFoldDom(foldEl, "steam", data, regs, sLiveKey, allRegStamp);
+      return;
     } else if (msid) {
       const spCur = foldStore === "nintendo_eshop" ? MULTISTORE_PRICES?.switch?.[msid] : null;
       for (const [rk, rv] of Object.entries(regs)) {
@@ -11371,140 +11376,8 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         );
       }
     }
-    if (foldEl.dataset.reqSeq !== String(reqSeq)) return;
-    const isRetailGlobal = data.globalStatus === "retail_only" || data.globalStatus === "noprice_or_retail";
-    const isNopriceGlobal = data.globalStatus === "noprice";
-    const regionPool = foldStore === "steam"
-      ? GLOBAL_REGIONS_LIST.filter(rm => STEAM_NATIVE_REGS.has(rm.code))
-      : GLOBAL_REGIONS_LIST.filter(rm => Object.prototype.hasOwnProperty.call(regs, rm.code));
-    const totR = data.totalRegions || regionPool.length || STEAM_NATIVE_REGS.size;
-    const okR = data.okCount ?? totR;
-    const low = data.lowest;
-    const allCheckedLive = okR === totR && (data.liveCount ?? 0) === totR;
-    const lowPrefix = okR === totR ? "最低付费价" : "已查地区最低价";
-    const normSt = s => (s === 1 || s === "live" ? "live" : s === 3 || s === "upcoming" ? "upcoming" : s === 2 || s === "delisted" ? "delisted" : s === 0 || s === "locked" ? "locked" : "unknown");
-    const lockedNames = regionPool
-      .filter(rm => normSt((regs[rm.code] || { st: -1 }).st) === "locked")
-      .map(rm => rm.name);
-    if (inlineStatEl) {
-      if (isRetailGlobal) {
-        inlineStatEl.innerHTML = `实体卡带或外设套装发行（无单独数字版标价） · 展开查看 ▾`;
-      } else if (isNopriceGlobal) {
-        inlineStatEl.innerHTML = `数字商店暂无单独售价 · 展开查看 ▾`;
-      } else if (data.globalStatus === "delisted") {
-        inlineStatEl.innerHTML = `各地区均已下架 · 展开查看 ▾`;
-      } else if (data.globalStatus === "upcoming") {
-        inlineStatEl.innerHTML = `${okR === totR ? "各地区即将发售" : "部分地区即将发售"} · 展开查看 ▾`;
-      } else if (data.globalStatus === "unknown") {
-        inlineStatEl.innerHTML = `暂未查到在售价格 · 展开查看 ▾`;
-      } else {
-        const liveHead = allCheckedLive ? "所查地区均在售" : `${data.liveCount ?? 0} 个地区在售`;
-        const lockedInline = lockedNames.length > 0 ? ` · ${lockedNames.length} 个地区不可购买` : "";
-        const lowInline = low ? ` · ${lowPrefix}：${esc(low.name)} ${esc(low.fmt)}（约 ¥${Number(low.cny).toFixed(1)}）` : "";
-        inlineStatEl.innerHTML = `${liveHead}${lockedInline}${lowInline} · 展开查看 ▾`;
-      }
-    }
-
-    const statusBadge = isRetailGlobal
-      ? `<span class="badge badge-retail">实体卡带或外设套装发行 · 数字商店无单独售价</span>`
-      : isNopriceGlobal
-        ? `<span class="badge badge-subtle">数字商店暂无单独标价</span>`
-        : data.globalStatus === "delisted"
-          ? `<span class="badge badge-delisted">所查地区均无在售价格</span>`
-          : data.globalStatus === "upcoming"
-            ? `<span class="badge badge-upcoming">${okR === totR ? "即将发售（暂未公布价格）" : "部分地区即将发售"}</span>`
-            : data.globalStatus === "unknown"
-              ? `<span class="badge badge-retro">已查询地区暂无价格（部分地区未返回结果）</span>`
-              : allCheckedLive
-                ? `<span class="badge badge-steam-link">所查地区均在售</span>`
-                : `<span class="badge badge-steam-link">${data.liveCount ?? 0} 个地区在售</span>`;
-    const lockBadge = (data.lockedCount ?? 0) > 0 && data.globalStatus === "live"
-      ? `<span class="badge badge-cn-locked">${data.lockedCount} 个地区不可购买</span>`
-      : "";
-    const lowD = low ? Math.max(0, Math.round(Number(low.d) || 0)) : 0;
-    const lowBadge = low
-      ? `<span class="badge badge-share" title="按参考汇率折算人民币价格">${lowPrefix}：${esc(low.name)} ${esc(low.fmt)}（约 ¥${Number(low.cny).toFixed(1)}${lowD ? ` · -${lowD}%` : ""}）</span>`
-      : "";
-    const effSteamCurKey = STEAM_NATIVE_REGS.has(activeRegion) ? activeRegion : "eu";
-    const baselineSubId = foldStore === "steam"
-      ? ((regs[effSteamCurKey]?.st === 1 && regs[effSteamCurKey]?.subId) ? regs[effSteamCurKey].subId : (data.majoritySubId || null))
-      : null;
-    const distinctSubs = foldStore === "steam"
-      ? new Set(Object.values(regs).filter(r => r?.st === 1 && r?.subId).map(r => r.subId))
-      : new Set();
-    const subDiffMetaBadge = distinctSubs.size > 1
-      ? `<span class="badge badge-gold" title="不同地区在售的 Steam 结算包（SubID）不完全相同，可能存在语言支持、内容删减或运行地区差异">跨区结算包 ${distinctSubs.size} 种${baselineSubId ? `（基准 Sub #${baselineSubId}）` : ""}</span>`
-      : "";
-    const retryBtn = okR < totR
-      ? `<button type="button" class="btn-retry-allreg badge badge-subtle" style="cursor:pointer">↻ 重新查询</button>`
-      : "";
-
-    const rows = regionPool.map(rm => {
-      const rawCell = regs[rm.code] || { st: -1 };
-      return { rm, cell: { ...rawCell, stNorm: normSt(rawCell.st) } };
-    });
-    rows.sort((a, b) => {
-      const actA = a.rm.code === (foldStore === "steam" ? effSteamCurKey : activeRegion) ? 0 : 1;
-      const actB = b.rm.code === (foldStore === "steam" ? effSteamCurKey : activeRegion) ? 0 : 1;
-      if (actA !== actB) return actA - actB;
-      const stOrder = { live: 0, upcoming: 1, locked: 2, delisted: 3, unknown: 4 };
-      const sa = stOrder[a.cell.stNorm] ?? 4;
-      const sb = stOrder[b.cell.stNorm] ?? 4;
-      if (sa !== sb) return sa - sb;
-      const isFreeA = a.cell.pk === "free" || a.cell.free;
-      const isFreeB = b.cell.pk === "free" || b.cell.free;
-      const ca = a.cell.cny ?? (isFreeA ? 0 : 999999);
-      const cb = b.cell.cny ?? (isFreeB ? 0 : 999999);
-      return ca - cb;
-    });
-
-    const cellsHtml = rows.map(({ rm, cell }) => {
-      const isCur = rm.code === (foldStore === "steam" ? effSteamCurKey : activeRegion);
-      const isLow = Boolean(low && low.reg === rm.code);
-      const isLock = cell.stNorm === "locked" || cell.stNorm === "delisted" || cell.stNorm === "unknown";
-      let rightHtml = cell.stNorm === "unknown"
-        ? `<span style="color:#d97706">暂未查到价格</span>`
-        : cell.stNorm === "delisted"
-          ? `<span style="color:#94a3b8">已下架</span>`
-          : isRetailGlobal
-            ? `<span style="color:#64748b">无单独数字版</span>`
-            : `<span style="color:#94a3b8">锁区 · 不可购买</span>`;
-      if (cell.stNorm === "upcoming") {
-        rightHtml = `<span style="color:#64748b">即将发售</span>`;
-      } else if (cell.stNorm === "live") {
-        const subTag = (foldStore === "steam" && cell.subId && baselineSubId && cell.subId !== baselineSubId)
-          ? `<span class="subid-diff-tag" title="${esc(`该区结算包 Sub #${cell.subId}${cell.subName ? `（${cell.subName}）` : ""} 与基准包 Sub #${baselineSubId} 不同，购买前请注意语言或内容差异`)}">不同结算包 Sub #${cell.subId}</span>`
-          : "";
-        if (cell.pk === "free" || cell.free) {
-          rightHtml = `<strong>免费</strong>${subTag}`;
-        } else if (cell.fmt) {
-          const dPct = Math.max(0, Math.round(Number(cell.d) || 0));
-          const discTxt = dPct ? `<span class="badge badge-share" style="padding:1px 5px;font-size:0.68rem;margin-right:3px">-${dPct}%</span>` : "";
-          const cnyTxt = cell.cny != null && rm.code !== "cn" ? `<small title="按参考汇率折算">约 ¥${Number(cell.cny).toFixed(1)}</small>` : "";
-          rightHtml = `${discTxt}<strong>${esc(cell.fmt)}</strong>${subTag}${cnyTxt}`;
-        } else if (cell.pk === "noprice") {
-          rightHtml = `<span style="color:#64748b">${isRetailGlobal ? "实体版或套装" : "无单独售价"}</span>${subTag}`;
-        } else {
-          rightHtml = `<span style="color:#64748b">暂未查到价格</span>`;
-        }
-      }
-      return `<div class="all-reg-item${isCur ? " is-cur" : ""}${isLow ? " is-low" : ""}${isLock ? " is-lock" : ""}">
-        <div class="all-reg-name">${esc(rm.name)}<small>${esc(cell.cur || rm.cur)}</small>${isCur ? ` <span class="badge badge-subtle" style="padding:0 4px;font-size:0.66rem">当前</span>` : ""}</div>
-        <div class="all-reg-price">${rightHtml}</div>
-      </div>`;
-    }).join("");
-
-    const lockedListHtml = lockedNames.length > 0
-      ? `<div class="all-reg-locked-list">不可购买地区（${lockedNames.length}）：${esc(lockedNames.join("、"))}</div>`
-      : "";
-    bodyEl.innerHTML = `
-      <div class="all-regions-meta">${statusBadge}${lockBadge}${lowBadge}${subDiffMetaBadge}${retryBtn}<span style="font-size:0.73rem;color:#94a3b8">人民币金额按参考汇率折算</span></div>
-      ${lockedListHtml}
-      <div class="all-regions-grid">${cellsHtml}</div>
-    `;
-    $(".btn-retry-allreg", bodyEl)?.addEventListener("click", () => {
-      void loadAllRegionsIntoFold(foldEl, true);
-    });
+    if (foldEl.dataset.reqSeq !== String(reqSeq) || !foldEl.isConnected) return;
+    renderAllRegionsFoldDom(foldEl, foldStore, data, regs, "", null);
   } catch {
     if (foldEl.dataset.reqSeq !== String(reqSeq)) return;
     foldEl.dataset.loaded = "0";
@@ -11513,6 +11386,265 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
     $(".btn-retry-allreg", bodyEl)?.addEventListener("click", () => {
       void loadAllRegionsIntoFold(foldEl, true);
     });
+  }
+}
+
+function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey = "", allRegStamp = null) {
+  const bodyEl = $(".all-regions-body", foldEl);
+  const inlineStatEl = $(".all-reg-inline-stat", foldEl);
+  if (!bodyEl) return;
+  let data = rawData;
+  const regs = { ...baseRegs };
+  if (foldStore === "steam" && sLiveKey) {
+    let syncedStaleCell = false;
+    for (const rk of Object.keys(regs)) {
+      if (!STEAM_NATIVE_REGS.has(rk)) continue;
+      const stStamp = REGION_KEYS.includes(rk)
+        ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:st2:${rk}`)
+        : LIVE_FIELD_STAMPS.get(`${sLiveKey}:ext:${rk}`);
+      const pStamp = REGION_KEYS.includes(rk)
+        ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:p:${rk}`)
+        : stStamp;
+      if (isStampNewer(pStamp, allRegStamp) || isStampNewer(stStamp, allRegStamp)) {
+        const freshInf = getSteamRegionInfo(sLiveKey, rk);
+        if (freshInf) {
+          const rmMeta = REGION_META[rk];
+          if (freshInf.status === "live") {
+            if (freshInf.priceKind === "free") {
+              regs[rk] = { ...regs[rk], st: 1, pk: "free", free: true, f: 0, o: null, d: 0, fmt: "免费", cny: 0 };
+              syncedStaleCell = true;
+            } else if ((freshInf.priceKind === "sale" || freshInf.priceKind === "regular") && freshInf.finalVal != null) {
+              const curC = rmMeta?.cur || regs[rk]?.cur || "USD";
+              const mainAmt = rmMeta?.whole ? freshInf.finalVal : freshInf.finalVal / 100;
+              const cnyV = rk === "cn"
+                ? Number(mainAmt.toFixed(2))
+                : Number((mainAmt * (APPROX_CNY_BY_CUR[curC] ?? 7.24)).toFixed(2));
+              regs[rk] = {
+                ...regs[rk],
+                st: 1,
+                pk: freshInf.discPct > 0 ? "sale" : "regular",
+                free: false,
+                f: freshInf.finalVal,
+                o: freshInf.origVal || null,
+                d: freshInf.discPct || 0,
+                e: freshInf.endTs || 0,
+                fmt: fmtRegPrice(rk, freshInf.finalVal),
+                cny: cnyV,
+              };
+              syncedStaleCell = true;
+            } else if (freshInf.priceKind === "noprice") {
+              regs[rk] = { ...regs[rk], st: 1, pk: "noprice", free: false, f: null, o: null, d: 0, fmt: "", cny: null };
+              syncedStaleCell = true;
+            } else if (freshInf.priceKind === "unknown") {
+              regs[rk] = { ...regs[rk], st: 1, pk: "unknown", free: false, f: null, o: null, d: 0, fmt: "", cny: null };
+              syncedStaleCell = true;
+            }
+          } else if (freshInf.status === "locked" || freshInf.status === "delisted" || freshInf.status === "upcoming") {
+            const stCodeMap = { locked: 0, delisted: 2, upcoming: 3 };
+            regs[rk] = { ...regs[rk], st: stCodeMap[freshInf.status], pk: "none", free: false, f: null, o: null, d: 0, fmt: "", cny: null };
+            syncedStaleCell = true;
+          }
+        }
+      }
+    }
+    if (syncedStaleCell) {
+      const liveList = Object.entries(regs).filter(([k, c]) => STEAM_NATIVE_REGS.has(k) && c && (c.st === 1 || c.st === "live"));
+      const lockedList = Object.entries(regs).filter(([k, c]) => STEAM_NATIVE_REGS.has(k) && c && (c.st === 0 || c.st === "locked"));
+      const paidList = liveList
+        .filter(([, c]) => !(c.pk === "free" || c.free) && c.cny != null && c.cny > 0)
+        .sort((a, b) => a[1].cny - b[1].cny);
+      const anyFree = liveList.some(([, c]) => c.pk === "free" || c.free);
+      const allNoprice = liveList.length > 0 && paidList.length === 0 && !anyFree && liveList.every(([, c]) => c.pk === "noprice");
+      const nextLowest = paidList.length
+        ? {
+            reg: paidList[0][0],
+            name: REGION_META[paidList[0][0]]?.name || paidList[0][0],
+            fmt: paidList[0][1].fmt,
+            cny: paidList[0][1].cny,
+            d: paidList[0][1].d || 0,
+          }
+        : null;
+      data = {
+        ...data,
+        regions: regs,
+        liveCount: liveList.length,
+        lockedCount: lockedList.length,
+        globalStatus: allNoprice ? "noprice" : (liveList.length > 0 ? "live" : data.globalStatus),
+        lowest: nextLowest,
+      };
+    }
+  }
+  const isRetailGlobal = data.globalStatus === "retail_only" || data.globalStatus === "noprice_or_retail";
+  const isNopriceGlobal = data.globalStatus === "noprice";
+  const regionPool = foldStore === "steam"
+    ? GLOBAL_REGIONS_LIST.filter(rm => STEAM_NATIVE_REGS.has(rm.code))
+    : GLOBAL_REGIONS_LIST.filter(rm => Object.prototype.hasOwnProperty.call(regs, rm.code));
+  const totR = data.totalRegions || regionPool.length || STEAM_NATIVE_REGS.size;
+  const okR = data.okCount ?? totR;
+  const low = data.lowest;
+  const allCheckedLive = okR === totR && (data.liveCount ?? 0) === totR;
+  const lowPrefix = okR === totR ? "最低付费价" : "已查地区最低价";
+  const normSt = s => (s === 1 || s === "live" ? "live" : s === 3 || s === "upcoming" ? "upcoming" : s === 2 || s === "delisted" ? "delisted" : s === 0 || s === "locked" ? "locked" : "unknown");
+  const lockedNames = regionPool
+    .filter(rm => normSt((regs[rm.code] || { st: -1 }).st) === "locked")
+    .map(rm => rm.name);
+  if (inlineStatEl) {
+    if (isRetailGlobal) {
+      inlineStatEl.innerHTML = `实体卡带或外设套装发行（无单独数字版标价） · 展开查看 ▾`;
+    } else if (isNopriceGlobal) {
+      inlineStatEl.innerHTML = `数字商店暂无单独售价 · 展开查看 ▾`;
+    } else if (data.globalStatus === "delisted") {
+      inlineStatEl.innerHTML = `各地区均已下架 · 展开查看 ▾`;
+    } else if (data.globalStatus === "upcoming") {
+      inlineStatEl.innerHTML = `${okR === totR ? "各地区即将发售" : "部分地区即将发售"} · 展开查看 ▾`;
+    } else if (data.globalStatus === "unknown") {
+      inlineStatEl.innerHTML = `暂未查到在售价格 · 展开查看 ▾`;
+    } else {
+      const liveHead = allCheckedLive ? "所查地区均在售" : `${data.liveCount ?? 0} 个地区在售`;
+      const lockedInline = lockedNames.length > 0 ? ` · ${lockedNames.length} 个地区不可购买` : "";
+      const lowInline = low ? ` · ${lowPrefix}：${esc(low.name)} ${esc(low.fmt)}（约 ¥${Number(low.cny).toFixed(1)}）` : "";
+      inlineStatEl.innerHTML = `${liveHead}${lockedInline}${lowInline} · 展开查看 ▾`;
+    }
+  }
+
+  const statusBadge = isRetailGlobal
+    ? `<span class="badge badge-retail">实体卡带或外设套装发行 · 数字商店无单独售价</span>`
+    : isNopriceGlobal
+      ? `<span class="badge badge-subtle">数字商店暂无单独标价</span>`
+      : data.globalStatus === "delisted"
+        ? `<span class="badge badge-delisted">所查地区均无在售价格</span>`
+        : data.globalStatus === "upcoming"
+          ? `<span class="badge badge-upcoming">${okR === totR ? "即将发售（暂未公布价格）" : "部分地区即将发售"}</span>`
+          : data.globalStatus === "unknown"
+            ? `<span class="badge badge-retro">已查询地区暂无价格（部分地区未返回结果）</span>`
+            : allCheckedLive
+              ? `<span class="badge badge-steam-link">所查地区均在售</span>`
+              : `<span class="badge badge-steam-link">${data.liveCount ?? 0} 个地区在售</span>`;
+  const lockBadge = (data.lockedCount ?? 0) > 0 && data.globalStatus === "live"
+    ? `<span class="badge badge-cn-locked">${data.lockedCount} 个地区不可购买</span>`
+    : "";
+  const lowD = low ? Math.max(0, Math.round(Number(low.d) || 0)) : 0;
+  const lowBadge = low
+    ? `<span class="badge badge-share" title="按参考汇率折算人民币价格">${lowPrefix}：${esc(low.name)} ${esc(low.fmt)}（约 ¥${Number(low.cny).toFixed(1)}${lowD ? ` · -${lowD}%` : ""}）</span>`
+    : "";
+  const effSteamCurKey = STEAM_NATIVE_REGS.has(activeRegion) ? activeRegion : "eu";
+  const baselineSubId = foldStore === "steam"
+    ? ((regs[effSteamCurKey]?.st === 1 && regs[effSteamCurKey]?.subId) ? regs[effSteamCurKey].subId : (data.majoritySubId || null))
+    : null;
+  const distinctSubs = foldStore === "steam"
+    ? new Set(Object.values(regs).filter(r => r?.st === 1 && r?.subId).map(r => r.subId))
+    : new Set();
+  const subDiffMetaBadge = distinctSubs.size > 1
+    ? `<span class="badge badge-gold" title="不同地区在售的 Steam 结算包（SubID）不完全相同，可能存在语言支持、内容删减或运行地区差异">跨区结算包 ${distinctSubs.size} 种${baselineSubId ? `（基准 Sub #${baselineSubId}）` : ""}</span>`
+    : "";
+  const retryBtn = okR < totR
+    ? `<button type="button" class="btn-retry-allreg badge badge-subtle" style="cursor:pointer">↻ 重新查询</button>`
+    : "";
+
+  const rows = regionPool.map(rm => {
+    const rawCell = regs[rm.code] || { st: -1 };
+    return { rm, cell: { ...rawCell, stNorm: normSt(rawCell.st) } };
+  });
+  rows.sort((a, b) => {
+    const actA = a.rm.code === (foldStore === "steam" ? effSteamCurKey : activeRegion) ? 0 : 1;
+    const actB = b.rm.code === (foldStore === "steam" ? effSteamCurKey : activeRegion) ? 0 : 1;
+    if (actA !== actB) return actA - actB;
+    const stOrder = { live: 0, upcoming: 1, locked: 2, delisted: 3, unknown: 4 };
+    const sa = stOrder[a.cell.stNorm] ?? 4;
+    const sb = stOrder[b.cell.stNorm] ?? 4;
+    if (sa !== sb) return sa - sb;
+    const isFreeA = a.cell.pk === "free" || a.cell.free;
+    const isFreeB = b.cell.pk === "free" || b.cell.free;
+    const ca = a.cell.cny ?? (isFreeA ? 0 : 999999);
+    const cb = b.cell.cny ?? (isFreeB ? 0 : 999999);
+    return ca - cb;
+  });
+
+  const cellsHtml = rows.map(({ rm, cell }) => {
+    const isCur = rm.code === (foldStore === "steam" ? effSteamCurKey : activeRegion);
+    const isLow = Boolean(low && low.reg === rm.code);
+    const isLock = cell.stNorm === "locked" || cell.stNorm === "delisted" || cell.stNorm === "unknown";
+    let rightHtml = cell.stNorm === "unknown"
+      ? `<span style="color:#d97706">暂未查到价格</span>`
+      : cell.stNorm === "delisted"
+        ? `<span style="color:#94a3b8">已下架</span>`
+        : isRetailGlobal
+          ? `<span style="color:#64748b">无单独数字版</span>`
+          : `<span style="color:#94a3b8">锁区 · 不可购买</span>`;
+    if (cell.stNorm === "upcoming") {
+      rightHtml = `<span style="color:#64748b">即将发售</span>`;
+    } else if (cell.stNorm === "live") {
+      const subTag = (foldStore === "steam" && cell.subId && baselineSubId && cell.subId !== baselineSubId)
+        ? `<span class="subid-diff-tag" title="${esc(`该区结算包 Sub #${cell.subId}${cell.subName ? `（${cell.subName}）` : ""} 与基准包 Sub #${baselineSubId} 不同，购买前请注意语言或内容差异`)}">不同结算包 Sub #${cell.subId}</span>`
+        : "";
+      if (cell.pk === "free" || cell.free) {
+        rightHtml = `<strong>免费</strong>${subTag}`;
+      } else if (cell.fmt) {
+        const dPct = Math.max(0, Math.round(Number(cell.d) || 0));
+        const discTxt = dPct ? `<span class="badge badge-share" style="padding:1px 5px;font-size:0.68rem;margin-right:3px">-${dPct}%</span>` : "";
+        const cnyTxt = cell.cny != null && rm.code !== "cn" ? `<small title="按参考汇率折算">约 ¥${Number(cell.cny).toFixed(1)}</small>` : "";
+        rightHtml = `${discTxt}<strong>${esc(cell.fmt)}</strong>${subTag}${cnyTxt}`;
+      } else if (cell.pk === "noprice") {
+        rightHtml = `<span style="color:#64748b">${isRetailGlobal ? "实体版或套装" : "无单独售价"}</span>${subTag}`;
+      } else {
+        rightHtml = `<span style="color:#64748b">暂未查到价格</span>`;
+      }
+    }
+    return `<div class="all-reg-item${isCur ? " is-cur" : ""}${isLow ? " is-low" : ""}${isLock ? " is-lock" : ""}">
+      <div class="all-reg-name">${esc(rm.name)}<small>${esc(cell.cur || rm.cur)}</small>${isCur ? ` <span class="badge badge-subtle" style="padding:0 4px;font-size:0.66rem">当前</span>` : ""}</div>
+      <div class="all-reg-price">${rightHtml}</div>
+    </div>`;
+  }).join("");
+
+  const lockedListHtml = lockedNames.length > 0
+    ? `<div class="all-reg-locked-list">不可购买地区（${lockedNames.length}）：${esc(lockedNames.join("、"))}</div>`
+    : "";
+  bodyEl.innerHTML = `
+    <div class="all-regions-meta">${statusBadge}${lockBadge}${lowBadge}${subDiffMetaBadge}${retryBtn}<span style="font-size:0.73rem;color:#94a3b8">人民币金额按参考汇率折算</span></div>
+    ${lockedListHtml}
+    <div class="all-regions-grid">${cellsHtml}</div>
+  `;
+  $(".btn-retry-allreg", bodyEl)?.addEventListener("click", () => {
+    void loadAllRegionsIntoFold(foldEl, true);
+  });
+}
+
+function syncVisibleSteamPricePanels(sLiveKey, refreshCards = true) {
+  if (!sLiveKey) return;
+  const tok = String(sLiveKey).trim().toLowerCase();
+  const rEl = $("#release-detail-container");
+  if (refreshCards && rEl && !$("#view-release")?.hidden) {
+    const renderedRid = rEl.dataset?.renderedReleaseId || "";
+    const activeR = renderedRid
+      ? (getKnownReleaseById(renderedRid) || (rEl._renderedRelObj?.id === renderedRid ? rEl._renderedRelObj : null))
+      : null;
+    if (activeR && getSteamLiveTokenForRelease(activeR) === tok) {
+      const pillWrap = $(".rel-live-store-pill", rEl);
+      if (pillWrap) {
+        const nextPillHtml = releaseStoreBadgeHtml(activeR, false);
+        if (pillWrap._lastPillHtml !== nextPillHtml && pillWrap.innerHTML !== nextPillHtml) {
+          pillWrap.innerHTML = nextPillHtml;
+          pillWrap._lastPillHtml = nextPillHtml;
+          rEl._lastRenderedHtml = null;
+        }
+      }
+    }
+  }
+  for (const root of [rEl, $("#work-detail-container")]) {
+    if (!root || root.closest("section")?.hidden) continue;
+    if (refreshCards) {
+      for (const gridEl of $$(".reg-price-grid[data-aid]", root)) {
+        if (String(gridEl.dataset.aid || "").toLowerCase() === tok) {
+          gridEl.innerHTML = renderFourRegionCardsInnerHtml(gridEl.dataset.aid, Number(gridEl.dataset.baseSt || 1));
+        }
+      }
+    }
+    for (const foldEl of $$('.all-regions-fold[data-loaded="1"]', root)) {
+      const snap = foldEl._steamAllRegSnap;
+      if (snap && snap.sLiveKey === tok) {
+        renderAllRegionsFoldDom(foldEl, "steam", snap.data, snap.regs, snap.sLiveKey, snap.stamp);
+      }
+    }
   }
 }
 
@@ -11828,9 +11960,11 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
 
     const nextEdRelHtml = `
       <div class="detail-back-bar">
-        <a href="${esc(edTargetBack)}">← 返回上一页</a>
-        <span style="margin:0 8px;color:#cbd5e1">|</span>
-        <a href="#work?id=${encodeURIComponent(parentWid)}">查看《${esc(detail.t)}》作品页 →</a>
+        <div class="detail-back-links">
+          <a href="${esc(edTargetBack)}">← 返回上一页</a>
+          <span style="margin:0 8px;color:#cbd5e1">|</span>
+          <a class="detail-back-work-link" href="#work?id=${encodeURIComponent(parentWid)}">查看《${esc(detail.t)}》作品页 →</a>
+        </div>
       </div>
       <div class="detail-hero">
         ${renderHeroCoverBoxHtml(pres.edCov || matchOffer?.cov || detail.cov || wSum.cov, pres.displayTitle, detail, detail.cov || wSum.cov)}
@@ -13698,9 +13832,11 @@ async function renderSeriesDetailView(seriesId, params, seq = ROUTE_SEQ) {
   document.title = `《${s.disp}》系列 · 游戏数据库`;
   container.innerHTML = `
     <div class="detail-back-bar">
-      <a href="#series">← 返回游戏系列目录</a>
-      <span style="margin:0 8px;color:#cbd5e1">|</span>
-      <a href="#works?gseries=${encodeURIComponent(s.id)}">在作品库中筛选本系列 →</a>
+      <div class="detail-back-links">
+        <a href="#series">← 返回游戏系列目录</a>
+        <span style="margin:0 8px;color:#cbd5e1">|</span>
+        <a class="detail-back-work-link" href="#works?gseries=${encodeURIComponent(s.id)}">在作品库中筛选本系列 →</a>
+      </div>
     </div>
     <div class="gseries-detail-hero">
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px">

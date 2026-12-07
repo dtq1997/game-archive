@@ -1297,8 +1297,10 @@ a:hover { text-decoration: underline; }
   overflow: hidden;
 }
 .detail-back-links > a:first-child,
-.detail-back-links > span {
+.detail-back-links > span,
+.detail-back-bar > a {
   flex-shrink: 0;
+  white-space: nowrap;
 }
 .detail-back-work-link {
   min-width: 0;
