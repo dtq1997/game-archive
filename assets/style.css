@@ -2701,6 +2701,9 @@ a:hover { text-decoration: underline; }
   max-width: 78ch;
   letter-spacing: 0.01em;
 }
+.work-desc-panel .work-desc-text + .work-desc-text {
+  margin-top: 0.78em;
+}
 .ver-diff-note {
   margin-top: 5px;
   padding: 5px 8px;

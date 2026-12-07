@@ -993,12 +993,22 @@ function isStampNewer(a, b) {
 const LIVE_QUOTE_TTL_MS = 300000;
 
 function effectiveEdgeWallMs(serverTsSec, nowMs = Date.now()) {
-  const sMs = Number(serverTsSec || 0) * 1000;
-  if (sMs > 0) {
-    const ageMs = nowMs - sMs;
-    if (ageMs >= 0 && ageMs <= 6 * 3600 * 1000) return sMs;
+  if (serverTsSec === undefined || serverTsSec === null || serverTsSec === "" || serverTsSec === 0) {
+    return nowMs;
   }
-  return nowMs;
+  const tsNum = Number(serverTsSec);
+  if (!Number.isFinite(tsNum) || tsNum <= 0) {
+    return nowMs - LIVE_QUOTE_TTL_MS - 1000;
+  }
+  const sMs = tsNum * 1000;
+  const ageMs = nowMs - sMs;
+  if (ageMs < -60000) {
+    return nowMs - LIVE_QUOTE_TTL_MS - 1000;
+  }
+  if (ageMs < 0) {
+    return nowMs;
+  }
+  return sMs;
 }
 
 let PROMO_EXPIRY_TIMER = null;
@@ -1129,9 +1139,47 @@ function onQuoteTtlExpiredTick() {
           for (const st of Object.values(cEnt?._regStamps || {})) trackNextBirth(st?.wallMs);
         }
       }
-      if (foldExpired && foldEl.dataset.loaded === "1" && (!curKey || foldEl.dataset.inflightKey !== curKey)) {
+      if (foldExpired && foldEl.dataset.loaded === "1") {
         touchedDetail = true;
-        void loadAllRegionsIntoFold(foldEl, false);
+        if (!curKey || foldEl.dataset.inflightKey !== curKey) {
+          void loadAllRegionsIntoFold(foldEl, false);
+        } else {
+          if (isSteamF) {
+            const sTok = bundleid ? `b:${bundleid}` : String(appid);
+            const topExp = !cEnt || (nowTickMs - (cEnt._cachedAt || 0) > LIVE_QUOTE_TTL_MS);
+            if (topExp) {
+              if (curKey) ALL_REGIONS_CACHE.delete(curKey);
+              delete foldEl._steamAllRegSnap;
+              const inl = $(".all-reg-inline-stat", foldEl);
+              if (inl) inl.textContent = "正在查询各地区价格… ▾";
+              const bdy = $(".all-regions-body", foldEl);
+              if (bdy) bdy.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
+            } else {
+              syncLiveOverlayIntoAllRegCache(sTok);
+              const upd = curKey ? ALL_REGIONS_CACHE.get(curKey) : null;
+              if (upd?.regions) renderAllRegionsFoldDom(foldEl, "steam", upd, { ...upd.regions }, sTok, null);
+            }
+            syncVisibleSteamPricePanels(sTok, true);
+          } else {
+            if (msid) evictExpiredMultiStoreCache(foldStore, msid, nowTickMs);
+            const topExp = !cEnt || (nowTickMs - (cEnt._cachedAt || 0) > LIVE_QUOTE_TTL_MS);
+            if (topExp) {
+              if (curKey) ALL_REGIONS_CACHE.delete(curKey);
+              delete foldEl._msAllRegSnap;
+              const inl = $(".all-reg-inline-stat", foldEl);
+              if (inl) inl.textContent = "正在查询各地区价格… ▾";
+              const bdy = $(".all-regions-body", foldEl);
+              if (bdy) bdy.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
+            } else if (cEnt && msid) {
+              const overlaid = overlayLiveMsOntoNonSteamAllRegData(foldStore, msid, cEnt, null, nowTickMs);
+              if (overlaid?.regions) {
+                if (curKey) ALL_REGIONS_CACHE.set(curKey, overlaid);
+                renderAllRegionsFoldDom(foldEl, foldStore, overlaid, { ...overlaid.regions }, "", null);
+              }
+            }
+            if (msid) syncVisibleMultiStorePricePanels(foldStore, msid, false);
+          }
+        }
       }
     }
     for (const msGridEl of $$(".ms-reg-price-grid[data-msid]", root)) {
@@ -1168,8 +1216,72 @@ function onQuoteTtlExpiredTick() {
       }
     }
   }
-  if (touchedDetail) {
+  let anyGlobalExpired = false;
+  const expiredMsPairs = new Set();
+  for (const [k, rec] of [...LIVE_MS_CACHE.entries()]) {
+    const recW = Number(rec?._wallMs ?? rec?._ts ?? 0);
+    if (recW > 0 && (nowTickMs - recW) > LIVE_QUOTE_TTL_MS) {
+      const parts = k.split(":");
+      if (parts.length >= 3) {
+        expiredMsPairs.add(`${parts[0]}|${parts.slice(1, -1).join(":")}`);
+      } else {
+        LIVE_MS_CACHE.delete(k);
+      }
+      anyGlobalExpired = true;
+    } else {
+      trackNextBirth(recW);
+    }
+  }
+  for (const pair of expiredMsPairs) {
+    const sep = pair.indexOf("|");
+    evictExpiredMultiStoreCache(pair.slice(0, sep), pair.slice(sep + 1), nowTickMs);
+  }
+  for (const [, st] of LIVE_FIELD_STAMPS.entries()) {
+    if (isRegStampWallExpired(st, nowTickMs)) {
+      if (!st._ttlNotified) {
+        st._ttlNotified = true;
+        anyGlobalExpired = true;
+      }
+    } else {
+      trackNextBirth(st?.wallMs);
+    }
+  }
+  for (const [ck, cEnt] of [...ALL_REGIONS_CACHE.entries()]) {
+    const cAt = Number(cEnt?._cachedAt || 0);
+    if (cAt > 0 && (nowTickMs - cAt) > LIVE_QUOTE_TTL_MS) {
+      ALL_REGIONS_CACHE.delete(ck);
+      anyGlobalExpired = true;
+    } else {
+      trackNextBirth(cAt);
+      for (const st of Object.values(cEnt?._regStamps || {})) {
+        if (isRegStampWallExpired(st, nowTickMs)) {
+          if (!st._ttlNotified) {
+            st._ttlNotified = true;
+            anyGlobalExpired = true;
+          }
+        } else {
+          trackNextBirth(st?.wallMs);
+        }
+      }
+    }
+  }
+  if (touchedDetail || anyGlobalExpired) {
+    LIVE_SALE_VER += 1;
     updateRegionUI();
+    const listViewVisible = Boolean(
+      !$("#view-catalog")?.hidden
+      || !$("#view-collection")?.hidden
+      || !$("#view-series")?.hidden
+      || !$("#view-tag")?.hidden
+    );
+    if (listViewVisible) {
+      const catBox = $("#cat-results");
+      if (catBox) catBox._lastListSig = "";
+      const collBox = $("#coll-results");
+      if (collBox) collBox._lastListSig = "";
+      SUPPRESS_BG_LIVE_SEQ = ROUTE_SEQ + 1;
+      void route(true);
+    }
   }
   if (nextEarliestBirthMs > 0) {
     scheduleQuoteTtlExpiryRefresh(nextEarliestBirthMs);
@@ -1834,9 +1946,10 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
       markSteamFetchFailed(reqSeq);
       return {};
     }
-    const probeSrvTs = Number(data?.ts || 0);
-    const probeWallMs = effectiveEdgeWallMs(probeSrvTs, Date.now());
-    if (!usedNoCache && probeSrvTs > 0 && (Date.now() - probeWallMs) > LIVE_QUOTE_TTL_MS) {
+    const probeHasRawTs = data?.ts !== undefined || data?.synced_ts !== undefined;
+    const probeRawTs = data?.ts ?? data?.synced_ts;
+    const probeWallMs = effectiveEdgeWallMs(probeRawTs, Date.now());
+    if (!usedNoCache && probeHasRawTs && (Date.now() - probeWallMs) > LIVE_QUOTE_TTL_MS) {
       usedNoCache = true;
       reqSeq = ++EDGE_MUT_SEQ;
       resp = await fetchOnce(true);
@@ -1850,7 +1963,13 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
         return {};
       }
     }
-    const stamp = { ts: Number(data?.ts || 0), seq: reqSeq, wallMs: effectiveEdgeWallMs(Number(data?.ts || 0), Date.now()) };
+    const finalRawTs = data?.ts ?? data?.synced_ts;
+    const finalTsNum = Number(finalRawTs || 0);
+    const stamp = {
+      ts: Number.isFinite(finalTsNum) && finalTsNum > 0 ? finalTsNum : 0,
+      seq: reqSeq,
+      wallMs: effectiveEdgeWallMs(finalRawTs, Date.now()),
+    };
     const items = data?.items || {};
     let gotLiveUpdate = false;
     let anyActivePriceChanged = false;
@@ -1909,6 +2028,31 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
         if (isOffCore || tok.startsWith("b:")) {
           gotLiveUpdate = true;
         }
+      }
+    }
+    const regOkBits = Number(data?.reg_ok ?? 15);
+    const extraWasOk = data?.extra_ok !== false;
+    if (regOkBits < 15 || (isOffCore && !extraWasOk)) {
+      const failPartWallMs = Date.now();
+      const missingRegs = [];
+      for (const [rk, bit] of [["cn", 1], ["hk", 2], ["jp", 4], ["us", 8]]) {
+        if (!(regOkBits & bit)) missingRegs.push(rk);
+      }
+      if (isOffCore && !extraWasOk) missingRegs.push(effSteamReg);
+      for (const tok of clean) {
+        let tokPartMarked = false;
+        for (const rk of missingRegs) {
+          const pSt = REGION_KEYS.includes(rk)
+            ? LIVE_FIELD_STAMPS.get(`${tok}:p:${rk}`)
+            : LIVE_FIELD_STAMPS.get(`${tok}:ext:${rk}`);
+          if (!pSt || isRegStampWallExpired(pSt, failPartWallMs)) {
+            LIVE_STEAM_FETCH_FAILED.set(`${tok}:${rk}`, { ts: 0, seq: reqSeq, wallMs: failPartWallMs });
+            tokPartMarked = true;
+            anyActivePriceChanged = true;
+            changedPriceToks.add(tok);
+          }
+        }
+        if (tokPartMarked) syncVisibleSteamPricePanels(tok, true);
       }
     }
     if (anyActivePriceChanged) {
@@ -2051,9 +2195,10 @@ async function fetchEdgeMultiStoreItems(store, rawIds, forceNoCache = false) {
       let data = null;
       if (resp.ok) {
         data = await resp.json();
-        const probeSrvTs = Number(data?.ts || data?.synced_ts || 0);
-        const probeWallMs = effectiveEdgeWallMs(probeSrvTs, Date.now());
-        if (!usedNoCache && probeSrvTs > 0 && (Date.now() - probeWallMs) > LIVE_QUOTE_TTL_MS) {
+        const probeHasRawTs = data?.ts !== undefined || data?.synced_ts !== undefined;
+        const probeRawTs = data?.ts ?? data?.synced_ts;
+        const probeWallMs = effectiveEdgeWallMs(probeRawTs, Date.now());
+        if (!usedNoCache && probeHasRawTs && (Date.now() - probeWallMs) > LIVE_QUOTE_TTL_MS) {
           usedNoCache = true;
           const retryRes = await fetchBatchOnce(true);
           reqMutSeq = retryRes.seqVal;
@@ -2078,10 +2223,13 @@ async function fetchEdgeMultiStoreItems(store, rawIds, forceNoCache = false) {
       const items = data?.items || {};
       const respMarket = data?.market || reg;
       const respIsRef = Boolean(data?.is_ref_market);
-      const batchSrvTs = Number(data?.ts || data?.synced_ts || 0);
+      const batchHasRawTs = data?.ts !== undefined || data?.synced_ts !== undefined;
+      const batchRawTs = data?.ts ?? data?.synced_ts;
+      const batchSrvTsNum = Number(batchRawTs || 0);
+      const batchSrvTs = Number.isFinite(batchSrvTsNum) && batchSrvTsNum > 0 ? batchSrvTsNum : 0;
       const batchNowMs = Date.now();
-      const batchWallMs = effectiveEdgeWallMs(batchSrvTs, batchNowMs);
-      const batchIsExpired = batchSrvTs > 0 && (batchNowMs - batchWallMs) > LIVE_QUOTE_TTL_MS;
+      const batchWallMs = effectiveEdgeWallMs(batchRawTs, batchNowMs);
+      const batchIsExpired = batchHasRawTs && (batchNowMs - batchWallMs) > LIVE_QUOTE_TTL_MS;
       const batchStamp = { ts: batchSrvTs, seq: reqMutSeq, wallMs: batchWallMs };
       Object.assign(mergedOut, items);
       for (const qId of batchIds) {
@@ -11547,8 +11695,11 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   }
 
   // 0. Curated Work Description Panel (shown on #work only — NEVER duplicated on #release!)
-  const descHtml = detail.desc
-    ? `<section class="panel-box work-desc-panel"><h2>作品介绍</h2><p class="work-desc-text">${esc(detail.desc)}</p></section>`
+  const descParas = detail.desc
+    ? String(detail.desc).split(/\n{2,}/).map(s => s.trim()).filter(Boolean)
+    : [];
+  const descHtml = descParas.length
+    ? `<section class="panel-box work-desc-panel"><h2>作品介绍</h2><div class="work-desc-body">${descParas.map(p => `<p class="work-desc-text">${esc(p)}</p>`).join("")}</div></section>`
     : "";
 
   // 3a. Related Works & Honors Panel (Default-expanded upper panel per PROJECT.md §11)
@@ -12200,14 +12351,18 @@ function sanitizeRawNonSteamAllRegPayload(foldStore, rawData) {
     && (rawData.liveCount ?? 0) === 0
   ) {
     const cleanRegs = {};
+    let keptConfirmedLocked = 0;
     for (const [rk, cell] of Object.entries(rawData.regions)) {
-      if (cell && (cell.st === 0 || cell.st === "locked")) {
+      if (cell && (cell.st === 0 || cell.st === "locked") && !cell.anyLive) {
         cleanRegs[rk] = { ...cell, st: -1 };
       } else {
         cleanRegs[rk] = cell;
+        if (cell && (cell.st === 0 || cell.st === "locked") && cell.anyLive) {
+          keptConfirmedLocked += 1;
+        }
       }
     }
-    return { ...rawData, regions: cleanRegs, okCount: 0, lockedCount: 0, allOk: false };
+    return { ...rawData, regions: cleanRegs, okCount: keptConfirmedLocked, lockedCount: keptConfirmedLocked, allOk: false };
   }
   return rawData;
 }
@@ -13143,16 +13298,27 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       };
       let usedNoCache = Boolean(forceRefresh || hadExpiredEviction);
       data = await fetchAllRegOnce(usedNoCache);
-      let rawSrvTs = Number(data?.ts || data?.synced_ts || 0);
-      let rawWallMs = effectiveEdgeWallMs(rawSrvTs, Date.now());
-      if (!usedNoCache && rawSrvTs > 0 && (Date.now() - rawWallMs) > LIVE_QUOTE_TTL_MS) {
+      let rawHasTs = data?.ts !== undefined || data?.synced_ts !== undefined;
+      let rawTsVal = data?.ts ?? data?.synced_ts;
+      let rawSrvTsNum = Number(rawTsVal || 0);
+      let rawSrvTs = Number.isFinite(rawSrvTsNum) && rawSrvTsNum > 0 ? rawSrvTsNum : 0;
+      let rawWallMs = effectiveEdgeWallMs(rawTsVal, Date.now());
+      if (!usedNoCache && rawHasTs && (Date.now() - rawWallMs) > LIVE_QUOTE_TTL_MS) {
         usedNoCache = true;
         data = await fetchAllRegOnce(true);
-        rawSrvTs = Number(data?.ts || data?.synced_ts || 0);
-        rawWallMs = effectiveEdgeWallMs(rawSrvTs, Date.now());
+        rawHasTs = data?.ts !== undefined || data?.synced_ts !== undefined;
+        rawTsVal = data?.ts ?? data?.synced_ts;
+        rawSrvTsNum = Number(rawTsVal || 0);
+        rawSrvTs = Number.isFinite(rawSrvTsNum) && rawSrvTsNum > 0 ? rawSrvTsNum : 0;
+        rawWallMs = effectiveEdgeWallMs(rawTsVal, Date.now());
       }
       data = sanitizeRawNonSteamAllRegPayload(foldStore, data);
-      if (!data || typeof data !== "object" || (data.ok === false && (!data.regions || Object.keys(data.regions).length === 0))) {
+      if (
+        !data
+        || typeof data !== "object"
+        || (data.ok === false && (!data.regions || Object.keys(data.regions).length === 0))
+        || (isSteamFold && data.ok === false && (data.okCount ?? 0) === 0)
+      ) {
         throw new Error(data?.error || "all-regions invalid or ok:false");
       }
       fetchedFresh = true;
@@ -13164,7 +13330,17 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
     const serverTs = Number(data?._serverTs ?? data?.ts ?? data?.synced_ts ?? 0);
     const allRegStamp = { ts: serverTs, seq: data?._reqMutSeq || reqMutSeq, wallMs: snapTs };
     const regs = data?.regions ? { ...data.regions } : {};
-    if (foldStore === "nintendo_eshop" && msid && !Object.keys(MULTISTORE_PRICES?.switch || {}).length) {
+    if (isSteamFold && !STATIC_LIVE_PROMISE && !(LIVE?.steam && Object.keys(LIVE.steam).length)) {
+      await ensureStaticLiveLoaded();
+    } else if (
+      !isSteamFold
+      && msid
+      && !MS_PRICES_PROMISE
+      && (
+        (foldStore === "nintendo_eshop" && !Object.keys(MULTISTORE_PRICES?.switch || {}).length)
+        || (foldStore === "gog" && !Object.keys(MULTISTORE_PRICES?.gog || {}).length)
+      )
+    ) {
       await ensureMultistorePricesLoaded();
     }
     if (!isSteamFold && data && typeof data === "object") {
@@ -13506,12 +13682,17 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       }
       ALL_REGIONS_CACHE.delete(cacheKey);
       delete foldEl._steamAllRegSnap;
-      const failSteamStamp = { ts: 0, seq: ++EDGE_MUT_SEQ, wallMs: nowCatchMs };
+      if (!STATIC_LIVE_PROMISE && !(LIVE?.steam && Object.keys(LIVE.steam).length)) {
+        await ensureStaticLiveLoaded().catch(() => {});
+        if (foldEl.dataset.reqSeq !== String(reqSeq) || !foldEl.isConnected) return;
+      }
+      const failSteamMs = Date.now();
+      const failSteamStamp = { ts: 0, seq: ++EDGE_MUT_SEQ, wallMs: failSteamMs };
       for (const rk of STEAM_NATIVE_REGS) {
         const pSt = REGION_KEYS.includes(rk)
           ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:p:${rk}`)
           : LIVE_FIELD_STAMPS.get(`${sLiveKey}:ext:${rk}`);
-        if (!pSt || isRegStampWallExpired(pSt, nowCatchMs)) {
+        if (!pSt || isRegStampWallExpired(pSt, failSteamMs)) {
           LIVE_STEAM_FETCH_FAILED.set(`${sLiveKey}:${rk}`, failSteamStamp);
         }
       }
@@ -13536,8 +13717,11 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       }
       if (msid) {
         if (
-          (foldStore === "nintendo_eshop" && !Object.keys(MULTISTORE_PRICES?.switch || {}).length)
-          || (foldStore === "gog" && !Object.keys(MULTISTORE_PRICES?.gog || {}).length)
+          !MS_PRICES_PROMISE
+          && (
+            (foldStore === "nintendo_eshop" && !Object.keys(MULTISTORE_PRICES?.switch || {}).length)
+            || (foldStore === "gog" && !Object.keys(MULTISTORE_PRICES?.gog || {}).length)
+          )
         ) {
           await ensureMultistorePricesLoaded().catch(() => {});
           if (foldEl.dataset.reqSeq !== String(reqSeq) || !foldEl.isConnected) return;
@@ -16620,71 +16804,106 @@ async function ensureFullCatalogLoaded() {
   return FULL_CATALOG_PROMISE;
 }
 
+let STATIC_LIVE_PROMISE = null;
+
+function applyStaticLiveOverlay(lateLive) {
+  const hasLiveData = Boolean(
+    lateLive && typeof lateLive === "object"
+    && (Object.keys(lateLive.steam || {}).length || Object.keys(lateLive.oc || {}).length || Object.keys(lateLive.mc || {}).length)
+  );
+  if (!hasLiveData) return false;
+  const existingSteam = LIVE?.steam || {};
+  const nowLateMs = Date.now();
+  const mergedSteam = { ...(lateLive.steam || {}) };
+  for (const [sKey, sRow] of Object.entries(mergedSteam)) {
+    if (Object.prototype.hasOwnProperty.call(existingSteam, sKey)) continue;
+    if (!Array.isArray(sRow) || sRow.length < 8) continue;
+    const cEntry = ALL_REGIONS_CACHE.get(sKey.startsWith("b:") ? `bundle:${sKey.slice(2)}` : `app:${sKey}`);
+    const validCache = (cEntry && (nowLateMs - (cEntry._cachedAt || 0)) <= LIVE_QUOTE_TTL_MS) ? cEntry : null;
+    const hasDel = LIVE_DELIST_STAMP.has(sKey);
+    if (!validCache?.regions && !hasDel) continue;
+    const cleanRow = sRow.slice();
+    let kb = cleanRow.length >= 9 ? (cleanRow[8] ?? 15) : 15;
+    for (const [rk, bit, pIdx] of [["cn", 1, 4], ["hk", 2, 5], ["jp", 4, 6], ["us", 8, 7]]) {
+      if (hasDel && !LIVE_FIELD_STAMPS.has(`${sKey}:p:${rk}`)) {
+        cleanRow[pIdx] = 0;
+      }
+      if (validCache?.regions && (!validCache.regions[rk] || validCache.regions[rk].st === -1)) {
+        if (!LIVE_FIELD_STAMPS.has(`${sKey}:p:${rk}`)) cleanRow[pIdx] = 0;
+        if (!LIVE_FIELD_STAMPS.has(`${sKey}:st2:${rk}`)) kb &= ~bit;
+      }
+    }
+    if (cleanRow.length >= 9) cleanRow[8] = kb;
+    else if (kb !== 15) cleanRow.push(kb);
+    mergedSteam[sKey] = cleanRow;
+  }
+  LIVE = { ...lateLive, steam: { ...mergedSteam, ...existingSteam } };
+  for (const w of ALL_WORKS) applyLiveToWork(w);
+  if (RELEASES) {
+    for (const r of RELEASES) applyLiveToRelease(r);
+  }
+  if (COLLECTION?.offers) syncLiveIntoCollectionOffers();
+  LIVE_SALE_VER += 1;
+  return true;
+}
+
+function ensureStaticLiveLoaded() {
+  if (LIVE?.steam && Object.keys(LIVE.steam).length) {
+    return Promise.resolve(LIVE);
+  }
+  if (STATIC_LIVE_PROMISE) return STATIC_LIVE_PROMISE;
+  STATIC_LIVE_PROMISE = loadJson(`./data/live.json?t=${Math.floor(Date.now() / 300000)}`, 30000)
+    .then(lateLive => {
+      const applied = applyStaticLiveOverlay(lateLive);
+      if (!applied) {
+        STATIC_LIVE_PROMISE = null;
+        return null;
+      }
+      return lateLive;
+    })
+    .catch(() => {
+      STATIC_LIVE_PROMISE = null;
+      return null;
+    });
+  return STATIC_LIVE_PROMISE;
+}
+
 function ensureMultistorePricesLoaded() {
+  if (Object.keys(MULTISTORE_PRICES?.gog || {}).length || Object.keys(MULTISTORE_PRICES?.switch || {}).length) {
+    return Promise.resolve(MULTISTORE_PRICES);
+  }
   if (MS_PRICES_PROMISE) return MS_PRICES_PROMISE;
   MS_PRICES_PROMISE = loadJson("./data/multistore_prices.json", 30000)
     .then(lateMs => {
       if (lateMs && typeof lateMs === "object" && (Object.keys(lateMs.gog || {}).length || Object.keys(lateMs.switch || {}).length)) {
         applyMultistorePricesOverlay(lateMs);
+        return lateMs;
       }
-      return lateMs;
+      MS_PRICES_PROMISE = null;
+      return { gog: {}, switch: {} };
     })
-    .catch(() => ({ gog: {}, switch: {} }));
+    .catch(() => {
+      MS_PRICES_PROMISE = null;
+      return { gog: {}, switch: {} };
+    });
   return MS_PRICES_PROMISE;
 }
 
 function startBackgroundOverlays() {
   if (OVERLAYS_PROMISE) return OVERLAYS_PROMISE;
-  const liveP = loadJson(`./data/live.json?t=${Math.floor(Date.now() / 300000)}`, 30000).catch(() => null);
+  const liveP = ensureStaticLiveLoaded();
   const msP = ensureMultistorePricesLoaded();
   OVERLAYS_PROMISE = Promise.all([liveP, msP]).then(([lateLive, lateMs]) => {
     OVERLAYS_SETTLED = true;
-    let overlayChanged = false;
-    const hasLiveData = Boolean(
+    let overlayChanged = Boolean(
       lateLive && typeof lateLive === "object"
       && (Object.keys(lateLive.steam || {}).length || Object.keys(lateLive.oc || {}).length || Object.keys(lateLive.mc || {}).length)
     );
-    if (hasLiveData) {
-      const existingSteam = LIVE?.steam || {};
-      const nowLateMs = Date.now();
-      const mergedSteam = { ...(lateLive.steam || {}) };
-      for (const [sKey, sRow] of Object.entries(mergedSteam)) {
-        if (Object.prototype.hasOwnProperty.call(existingSteam, sKey)) continue;
-        if (!Array.isArray(sRow) || sRow.length < 8) continue;
-        const cEntry = ALL_REGIONS_CACHE.get(sKey.startsWith("b:") ? `bundle:${sKey.slice(2)}` : `app:${sKey}`);
-        const validCache = (cEntry && (nowLateMs - (cEntry._cachedAt || 0)) <= LIVE_QUOTE_TTL_MS) ? cEntry : null;
-        const hasDel = LIVE_DELIST_STAMP.has(sKey);
-        if (!validCache?.regions && !hasDel) continue;
-        const cleanRow = sRow.slice();
-        let kb = cleanRow.length >= 9 ? (cleanRow[8] ?? 15) : 15;
-        for (const [rk, bit, pIdx] of [["cn", 1, 4], ["hk", 2, 5], ["jp", 4, 6], ["us", 8, 7]]) {
-          if (hasDel && !LIVE_FIELD_STAMPS.has(`${sKey}:p:${rk}`)) {
-            cleanRow[pIdx] = 0;
-          }
-          if (validCache?.regions && (!validCache.regions[rk] || validCache.regions[rk].st === -1)) {
-            if (!LIVE_FIELD_STAMPS.has(`${sKey}:p:${rk}`)) cleanRow[pIdx] = 0;
-            if (!LIVE_FIELD_STAMPS.has(`${sKey}:st2:${rk}`)) kb &= ~bit;
-          }
-        }
-        if (cleanRow.length >= 9) cleanRow[8] = kb;
-        else if (kb !== 15) cleanRow.push(kb);
-        mergedSteam[sKey] = cleanRow;
-      }
-      LIVE = { ...lateLive, steam: { ...mergedSteam, ...existingSteam } };
-      for (const w of ALL_WORKS) applyLiveToWork(w);
-      if (RELEASES) {
-        for (const r of RELEASES) applyLiveToRelease(r);
-      }
-      if (COLLECTION?.offers) syncLiveIntoCollectionOffers();
-      LIVE_SALE_VER += 1;
-      overlayChanged = true;
-    }
     const hasMsData = Boolean(
       lateMs && typeof lateMs === "object"
       && (Object.keys(lateMs.gog || {}).length || Object.keys(lateMs.switch || {}).length)
     );
     if (hasMsData) {
-      applyMultistorePricesOverlay(lateMs);
       overlayChanged = true;
     }
     if (overlayChanged && ROUTE_SEQ > 0) {
