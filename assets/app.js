@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-32";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-33";
 
 const ASSET_VER = (() => {
   try {
@@ -959,8 +959,15 @@ function mergeEdgeItemIntoLive(rawId, rec) {
   const prev = Array.isArray(LIVE.steam[key]) && LIVE.steam[key].length >= 8 ? LIVE.steam[key] : null;
   const hasExplicitPricePayload = Boolean(rec.v3 || rec.p !== undefined || rec.m8 !== undefined);
   const rok = hasExplicitPricePayload ? (rec.rok ?? 15) : 0;
-  const srcMask = rec.m8 ?? rec.v3?.[0] ?? (prev ? (prev[0] ?? 85) : 85);
-  const prevMask = prev ? (prev[0] ?? 0) : 0;
+  const defaultMaskForNew = (() => {
+    const rel0 = !isBundle ? RELEASE_BY_ID.get(`steam:app:${aid}`) : null;
+    if (rel0?.saleCode === 2) return 170;
+    if (rel0?.saleCode === 3) return 255;
+    if (rel0?.saleCode === 0) return 84;
+    return 85;
+  })();
+  const prevMask = prev ? (prev[0] ?? defaultMaskForNew) : defaultMaskForNew;
+  const srcMask = rec.m8 ?? rec.v3?.[0] ?? prevMask;
 
   let nextMask = 0;
   const regPrices = [0, 0, 0, 0];
@@ -1237,6 +1244,8 @@ async function ensureSteamBundlesLoaded() {
   return BUNDLES_PROMISE;
 }
 
+let SUPPRESS_BG_DETAIL_LIVE_FETCH = false;
+
 async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache = false) {
   const now = Date.now();
   const effSteamReg = STEAM_NATIVE_REGS.has(activeRegion) ? activeRegion : "eu";
@@ -1257,14 +1266,9 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     }
   }
   const clean = normTokens.filter(tok => {
-    if (forceNoCache) return true;
+    if (forceNoCache || includePlayers) return true;
     const prevTs = FRESH_ITEM_TS.get(`${tok}:${regScope}`) || 0;
-    if (now - prevTs > 45000) return true;
-    if (includePlayers) {
-      const prevPlTs = FRESH_ITEM_TS.get(`${tok}:players`) || 0;
-      return now - prevPlTs > 45000;
-    }
-    return false;
+    return now - prevTs > 45000;
   }).slice(0, 60);
   if (!clean.length) return {};
 
@@ -1284,11 +1288,11 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     let anyItemVisualChanged = false;
     for (const [k, rec] of Object.entries(items)) {
       const tok = String(k).toLowerCase().startsWith("b:") ? String(k).toLowerCase() : String(Number(k));
-      if (!isOffCore || data.extra_ok !== false) {
+      const hasFreshReg = Boolean(rec && (rec.v3 != null || rec.p !== undefined || rec.m8 !== undefined || (rec.rok != null && rec.rok > 0)));
+      if (hasFreshReg && (!isOffCore || data.extra_ok !== false)) {
         FRESH_ITEM_TS.set(`${tok}:${regScope}`, now);
       }
-      if (regScope !== "core" && data.reg_ok === 15) FRESH_ITEM_TS.set(`${tok}:core`, now);
-      if (includePlayers) FRESH_ITEM_TS.set(`${tok}:players`, now);
+      if (hasFreshReg && regScope !== "core" && data.reg_ok === 15) FRESH_ITEM_TS.set(`${tok}:core`, now);
       const prevSig = offerInfoSig(getSteamRegionInfo(tok, activeRegion));
       const prevRow = LIVE?.steam?.[tok];
       const prevDeck = Array.isArray(prevRow) ? (prevRow[3] ?? null) : null;
@@ -1323,14 +1327,20 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
       if (activeW) {
         const freshDeck = (activeW.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || activeW.deck;
         syncDetailSteamMetaInPlace(wEl, { deckVal: freshDeck, spct: activeW.spct, scnt: activeW.scnt });
-        if (anyPriceChanged) void route(true);
+        if (anyPriceChanged) {
+          SUPPRESS_BG_DETAIL_LIVE_FETCH = true;
+          void route(true).finally(() => { SUPPRESS_BG_DETAIL_LIVE_FETCH = false; });
+        }
       }
     } else if (anyItemVisualChanged && !$("#view-release").hidden) {
       const rEl = $("#release-detail-container");
       const activeR = rEl?.dataset?.renderedReleaseId ? RELEASE_BY_ID.get(rEl.dataset.renderedReleaseId) : null;
       if (activeR) {
         syncDetailSteamMetaInPlace(rEl, { deckVal: activeR.deck, spct: activeR.spct, scnt: activeR.scnt, relObj: activeR });
-        if (anyPriceChanged) void route(true);
+        if (anyPriceChanged) {
+          SUPPRESS_BG_DETAIL_LIVE_FETCH = true;
+          void route(true).finally(() => { SUPPRESS_BG_DETAIL_LIVE_FETCH = false; });
+        }
       }
     }
     return items;
@@ -10158,7 +10168,13 @@ function syncDetailSteamMetaInPlace(container, { deckVal, spct, scnt, relObj = n
   }
   if (relObj) {
     const pillWrap = $(".rel-live-store-pill", container);
-    if (pillWrap) pillWrap.innerHTML = releaseStoreBadgeHtml(relObj, false);
+    if (pillWrap) {
+      const nextPillHtml = releaseStoreBadgeHtml(relObj, false);
+      if (pillWrap._lastPillHtml !== nextPillHtml && pillWrap.innerHTML !== nextPillHtml) {
+        pillWrap.innerHTML = nextPillHtml;
+        pillWrap._lastPillHtml = nextPillHtml;
+      }
+    }
   }
 }
 
@@ -10573,7 +10589,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   `;
   setDetailContainerHtml(container, nextWorkHtml, "renderedWorkId", workId);
   LAST_WORK_DETAIL_CTX = { workId, detail };
-  if (!needBlockingSteam && workSteamAids.length && primaryWorkAid) {
+  if (!SUPPRESS_BG_DETAIL_LIVE_FETCH && !needBlockingSteam && workSteamAids.length && primaryWorkAid) {
     void fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedWorkId !== workId) return;
       const freshDeck = (summary.ownVers ?? []).find(v => v[3] === "verified" || v[3] === "playable")?.[3] || summary.deck;
@@ -11999,8 +12015,10 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
     </div>
   `;
   setDetailContainerHtml(container, nextRelHtml, "renderedReleaseId", releaseId);
+  const initPillWrap = $(".rel-live-store-pill", container);
+  if (initPillWrap) initPillWrap._lastPillHtml = stPill;
 
-  if (needBgSteamRelCcu && relSteamAid) {
+  if (!SUPPRESS_BG_DETAIL_LIVE_FETCH && needBgSteamRelCcu && relSteamAid) {
     void fetchEdgeLiveItems([relSteamAid], true, false).then(() => {
       if (seq !== ROUTE_SEQ || container.dataset.renderedReleaseId !== releaseId) return;
       syncDetailSteamMetaInPlace(container, { deckVal: rel.deck, spct: rel.spct, scnt: rel.scnt, relObj: rel });
