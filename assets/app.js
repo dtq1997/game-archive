@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-45";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-46";
 
 const ASSET_VER = (() => {
   try {
@@ -774,6 +774,7 @@ const MS_SYS_BITS = {
 const LIVE_MS_CACHE = new Map();        // `${store}:${extId}:${reg}` -> live Worker price info
 const LIVE_MS_STAMPS = new Map();       // `${store}:${extId}:${reg}` -> monotonic { ts, seq, wallMs }
 const LIVE_MS_FAILED = new Map();       // `${store}:${extId}:${reg}` -> stamp when expired or failed live lookup
+const LIVE_MS_RETAIL_SET = new Set();   // `${store}:${extId}` confirmed retail_only / noprice_or_retail
 const FRESH_MS_TS = new Map();          // `${store}:${extId}:${reg}` -> unix ms last checked
 
 const EDGE_API = "https://game-archive-live.dtq-game-archive.workers.dev";
@@ -1008,6 +1009,33 @@ function shouldApplyMsField(fieldKey, stamp) {
   return true;
 }
 
+function normalizeMultiStorePriceObj(rec, rk, nowSec = Math.floor(Date.now() / 1000)) {
+  if (!rec || typeof rec !== "object") return rec;
+  if ((rec.d ?? 0) > 0 && (rec.e ?? 0) > 0 && Number(rec.e) <= nowSec) {
+    const origF = (rec.o != null && rec.o > 0) ? rec.o : rec.f;
+    const pReg = rec.priceReg || rec.market || rk;
+    const curC = String(rec.cur || REGION_META[pReg]?.cur || "USD").toUpperCase();
+    const isW = rec.cur ? WHOLE_UNIT_CURS.has(curC) : Boolean(REGION_META[pReg]?.whole);
+    const mainAmt = origF != null ? (isW ? origF : origF / 100) : null;
+    const nextFmt = rec.fmtOrig || (origF != null ? fmtRegPrice(pReg, origF) : "");
+    const nextCny = mainAmt != null
+      ? (pReg === "cn" ? Number(mainAmt.toFixed(2)) : Number((mainAmt * (APPROX_CNY_BY_CUR[curC] ?? 7.24)).toFixed(2)))
+      : null;
+    return {
+      ...rec,
+      pk: "regular",
+      f: origF,
+      o: null,
+      d: 0,
+      e: 0,
+      fmt: nextFmt,
+      fmtOrig: "",
+      cny: nextCny,
+    };
+  }
+  return rec;
+}
+
 function getFreshLiveMsRec(store, extId, reg, nowMs = Date.now()) {
   const key = `${store}:${extId}:${reg}`;
   const rec = LIVE_MS_CACHE.get(key);
@@ -1018,7 +1046,11 @@ function getFreshLiveMsRec(store, extId, reg, nowMs = Date.now()) {
     LIVE_MS_FAILED.set(key, rec._stamp || { ts: 0, seq: 0, wallMs: recWall });
     return null;
   }
-  return rec;
+  const normRec = normalizeMultiStorePriceObj(rec, reg, Math.floor(nowMs / 1000));
+  if (normRec !== rec) {
+    LIVE_MS_CACHE.set(key, normRec);
+  }
+  return normRec;
 }
 
 function evictExpiredMultiStoreCache(store, extId, nowMs = Date.now()) {
@@ -1182,7 +1214,10 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
       ? hasOwnP
       : (v3Val !== undefined && (v3Val !== 0 || st2 !== 1)));
     if (st2 !== 1) {
-      if (st2Applied) shouldApplyLiveField(`${key}:p:${rk}`, appliedDelistFloor || stamp);
+      if (st2Applied) {
+        shouldApplyLiveField(`${key}:p:${rk}`, appliedDelistFloor || stamp);
+        shouldApplyLiveField(`${key}:nonlive:${rk}`, appliedDelistFloor || stamp);
+      }
       regPrices[i] = 0;
     } else if ((rok & okBit) && hasExplicitRegPrice && shouldApplyLiveField(`${key}:p:${rk}`, stamp)) {
       let np = hasOwnP ? rec.p[rk] : v3Val;
@@ -1229,7 +1264,14 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
     for (const [rk, rv] of Object.entries(rec.px)) {
       if (!REGION_KEYS.includes(rk) && REGION_META[rk] && rv && rv.st !== -1 && shouldApplyLiveField(`${key}:ext:${rk}`, stamp)) {
         LIVE_EXTRA_REGIONS.set(`${key}:${rk}`, rv);
-        if (rv.st === 1 || rv.st === "live") LIVE_EXTRA_ANY_LIVE.add(key);
+        if (rv.st === 1 || rv.st === "live") {
+          LIVE_EXTRA_ANY_LIVE.add(key);
+        } else {
+          shouldApplyLiveField(`${key}:nonlive:${rk}`, stamp);
+        }
+        if (Object.prototype.hasOwnProperty.call(rv, "subId")) {
+          shouldApplyLiveField(`${key}:sub:${rk}`, stamp);
+        }
       }
     }
   }
@@ -3315,18 +3357,36 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
   const k = String(extId ?? "").trim();
   if (!store || !k) return null;
   const spStatic = store === "nintendo_eshop" ? MULTISTORE_PRICES?.switch?.[k] : null;
-  const isKnownRetailOnly = fallbackStCode === 5 || spStatic?.[0] === 5;
+  const isKnownRetailOnly = fallbackStCode === 5 || spStatic?.[0] === 5 || LIVE_MS_RETAIL_SET.has(`${store}:${k}`);
   const expectedNsForReg = store === "nintendo_eshop"
     ? (reg === "hk" || reg === "tw" ? spStatic?.[10] : reg === "jp" ? spStatic?.[11] : reg === "us" ? spStatic?.[12] : null)
     : null;
 
   const rawLiveRec = getFreshLiveMsRec(store, k, reg);
-  const liveRec = rawLiveRec && expectedNsForReg && rawLiveRec.nsuid && String(rawLiveRec.nsuid) !== String(expectedNsForReg)
+  let liveRec = rawLiveRec && expectedNsForReg && rawLiveRec.nsuid && String(rawLiveRec.nsuid) !== String(expectedNsForReg)
     ? null
     : rawLiveRec;
+  if (liveRec && store === "nintendo_eshop" && liveRec.isRefMarket && liveRec.priceReg && liveRec.priceReg !== reg) {
+    const refDirect = getFreshLiveMsRec(store, k, liveRec.priceReg);
+    if (refDirect && refDirect.st !== 1 && refDirect.st !== "live") {
+      LIVE_MS_CACHE.delete(`${store}:${k}:${reg}`);
+      liveRec = null;
+    }
+  }
+  const msKey = `${store}:${k}:${reg}`;
   if (!liveRec || liveRec.st === -1) {
-    const msKey = `${store}:${k}:${reg}`;
-    if (LIVE_MS_FAILED.has(msKey) || LIVE_MS_STAMPS.has(msKey)) {
+    if (isKnownRetailOnly) {
+      const mergedNsuids = spStatic
+        ? { hk: spStatic[10] || null, jp: spStatic[11] || null, us: spStatic[12] || null }
+        : undefined;
+      return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "retail_only", mktNote: "", status: "retail_only", onlyHere: false, anyLive: true, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: mergedNsuids };
+    }
+    const hasSwitchCatPriceForReg = store === "nintendo_eshop" && spStatic && spStatic[0] === 1 && (
+      (reg === "hk" && spStatic[1] != null)
+      || (reg === "jp" && spStatic[4] != null)
+      || (reg === "us" && spStatic[7] != null)
+    );
+    if (LIVE_MS_STAMPS.has(msKey) || (LIVE_MS_FAILED.has(msKey) && !hasSwitchCatPriceForReg)) {
       const mergedNsuids = spStatic
         ? { hk: spStatic[10] || null, jp: spStatic[11] || null, us: spStatic[12] || null }
         : undefined;
@@ -3461,12 +3521,13 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
     const anyPriced = hkF != null || jpF != null || usF != null;
     const anyLive = stCode === 1 || hasHk || hasJp || hasUs;
 
+    const isCatFallbackAfterFail = Boolean(!LIVE_MS_STAMPS.has(msKey) && LIVE_MS_FAILED.has(msKey));
     const buildMkt = (pReg, mNote, fVal, oVal, dVal, hasMkt, isRef = false) => {
       if (fVal === 0) {
-        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: "free", isCatalogFallback: isCatFallbackAfterFail, finalVal: 0, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
       }
       if (fVal != null && fVal > 0) {
-        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: dVal > 0 ? "sale" : "regular", finalVal: fVal, origVal: oVal > 0 ? oVal : null, discPct: dVal || 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: dVal > 0 ? "sale" : "regular", isCatalogFallback: isCatFallbackAfterFail, finalVal: fVal, origVal: oVal > 0 ? oVal : null, discPct: dVal || 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
       }
       if (!hasMkt && anyPriced) {
         return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: "unknown", mktNote: mNote, status: "unindexed", onlyHere: false, anyLive: true, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
@@ -5167,11 +5228,16 @@ function defaultMultiStoreUrl(store, extId, inf = null) {
   const k = String(extId ?? "").trim();
   if (!k) return null;
   if (store === "nintendo_eshop") {
+    const pReg = inf?.priceReg || activeRegion;
     const ns = inf?.nsuids || {};
-    if (activeRegion === "jp" && ns.jp) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
-    if (activeRegion === "tw" && (ns.tw || ns.hk)) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw || ns.hk}`;
-    if (["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(activeRegion) && ns.us && /^700\d{11}$/.test(String(ns.us))) {
-      return `https://www.nintendo.com/us/pos-redirect/${ns.us}/?c=US&l=en`;
+    const regNs = ns[pReg] || (pReg === "tw" ? ns.hk : null);
+    if (pReg === "jp" && ns.jp) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
+    if (pReg === "tw" && (ns.tw || ns.hk)) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw || ns.hk}`;
+    if (pReg === "hk" && ns.hk) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
+    if (pReg === "kr" && ns.kr) return `https://store.nintendo.co.kr/${ns.kr}`;
+    if (["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(pReg) && (regNs || ns.us) && /^700\d{11}$/.test(String(regNs || ns.us))) {
+      const ccMap = { us: "US", ca: "CA", mx: "MX", br: "BR", ar: "AR", cl: "CL", co: "CO", pe: "PE" };
+      return `https://www.nintendo.com/us/pos-redirect/${regNs || ns.us}/?c=${ccMap[pReg] || "US"}&l=en`;
     }
     if (ns.hk) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
     if (ns.tw) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw}`;
@@ -5180,16 +5246,16 @@ function defaultMultiStoreUrl(store, extId, inf = null) {
     if (/^700\d{11}$/.test(k)) {
       const spK = MULTISTORE_PRICES?.switch?.[k];
       if (spK?.[12] && !spK?.[10] && !spK?.[11]) return `https://www.nintendo.com/us/pos-redirect/${k}/?c=US&l=en`;
-      if (activeRegion === "jp") return `https://store-jp.nintendo.com/item/software/D${k}`;
-      if (activeRegion === "tw") return `https://ec.nintendo.com/TW/zh/titles/${k}`;
+      if (pReg === "jp") return `https://store-jp.nintendo.com/item/software/D${k}`;
+      if (pReg === "tw") return `https://ec.nintendo.com/TW/zh/titles/${k}`;
       return `https://ec.nintendo.com/HK/zh/titles/${k}`;
     }
     if (k.length === 16 && /^[0-9a-f]+$/i.test(k)) {
-      const cc = activeRegion === "jp" ? "JP"
-        : activeRegion === "tw" ? "TW"
-        : activeRegion === "kr" ? "KR"
-        : ["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(activeRegion) ? "US"
-        : ["eu", "gb", "au", "nz", "pl", "no", "se", "dk", "cz", "hu", "ch", "za", "il"].includes(activeRegion) ? "GB"
+      const cc = pReg === "jp" ? "JP"
+        : pReg === "tw" ? "TW"
+        : pReg === "kr" ? "KR"
+        : ["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(pReg) ? "US"
+        : ["eu", "gb", "au", "nz", "pl", "no", "se", "dk", "cz", "hu", "ch", "za", "il"].includes(pReg) ? "GB"
         : "HK";
       return `https://ec.nintendo.com/apps/${k.toLowerCase()}/${cc}`;
     }
@@ -5228,10 +5294,22 @@ function renderNsoOfferPill(w, compact = false) {
 function renderMultiStoreOfferPill(store, extId, baseStCode = 1, { url = null, prodCode = 0, compact = false, isOwned = false, forcePrice = false } = {}) {
   const stShort = STORE_CHIP_LABELS[store] || CATALOG?.stores?.[store] || store;
   const inf = getMultiStoreOfferInfo(store, extId, activeRegion, baseStCode);
-  const href = url || defaultMultiStoreUrl(store, extId, inf);
+  const pReg = inf?.priceReg || activeRegion;
+  const swK = String(extId ?? "").trim();
+  const nsInf = inf?.nsuids || {};
+  const hasMatchedSwitchRegUrl = store === "nintendo_eshop" && Boolean(
+    (swK.length === 16 && /^[0-9a-f]+$/i.test(swK))
+    || (pReg === "jp" && nsInf.jp)
+    || (pReg === "tw" && (nsInf.tw || nsInf.hk))
+    || (pReg === "hk" && nsInf.hk)
+    || (pReg === "kr" && nsInf.kr)
+    || (["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(pReg) && (nsInf[pReg] || nsInf.us))
+  );
+  const href = hasMatchedSwitchRegUrl
+    ? (defaultMultiStoreUrl(store, extId, inf) || url)
+    : (url || defaultMultiStoreUrl(store, extId, inf));
   const prodTag = prodCode === 3 ? "合集" : prodCode === 1 ? "DLC" : "";
   const mktTag = inf?.mktNote ? ` · ${inf.mktNote}` : "";
-  const pReg = inf?.priceReg || activeRegion;
   const regMeta = REGION_META[pReg] || REGION_META.cn;
 
   const wrapLink = (cls, innerHtml, tip) => href
@@ -5256,22 +5334,24 @@ function renderMultiStoreOfferPill(store, extId, baseStCode = 1, { url = null, p
   if (inf?.priceKind === "sale" && inf.discPct > 0) {
     const finalStr = inf.fmtOverride || fmtRegPrice(pReg, inf.finalVal);
     const origStr = inf.fmtOrigOverride || fmtRegPrice(pReg, inf.origVal, false);
+    const catPrefix = inf.isCatalogFallback ? "目录价 " : "";
     const head = `${stShort}${mktTag}${prodTag ? ` · ${prodTag}` : ""}`;
-    const tip = `${head}（${regMeta.name}）-${inf.discPct}%：现价 ${finalStr}${origStr ? `，原价 ${origStr}` : ""}`;
+    const tip = `${head}（${regMeta.name}${inf.isCatalogFallback ? " · 目录参考价，实时查询未返回" : ""}）-${inf.discPct}%：现价 ${finalStr}${origStr ? `，原价 ${origStr}` : ""}`;
     if (compact) {
-      return wrapLink("badge-steam-sale", `<span class="sale-chip">-${inf.discPct}%</span><span>${esc(head)} ${esc(finalStr)}</span>`, tip);
+      return wrapLink("badge-steam-sale", `<span class="sale-chip">-${inf.discPct}%</span><span>${esc(head)} ${esc(catPrefix + finalStr)}</span>`, tip);
     }
-    return wrapLink("badge-steam-sale", `<span class="sale-chip">-${inf.discPct}%</span><span>${esc(head)}</span>${origStr ? ` <del class="orig-price">${esc(origStr)}</del>` : ""} <strong>${esc(finalStr)}</strong>`, tip);
+    return wrapLink("badge-steam-sale", `<span class="sale-chip">-${inf.discPct}%</span><span>${esc(head)}</span>${origStr ? ` <del class="orig-price">${esc(origStr)}</del>` : ""} <strong>${esc(catPrefix + finalStr)}</strong>`, tip);
   }
 
   let tail = "";
-  if (inf?.priceKind === "free") tail = " · 免费";
-  else if (inf?.priceKind === "regular") tail = ` · ${inf.fmtOverride || fmtRegPrice(pReg, inf.finalVal)}`;
+  const catTag = inf?.isCatalogFallback ? "目录价 " : "";
+  if (inf?.priceKind === "free") tail = ` · ${catTag}免费`;
+  else if (inf?.priceKind === "regular") tail = ` · ${catTag}${inf.fmtOverride || fmtRegPrice(pReg, inf.finalVal)}`;
 
   const cls = store === "gog" || store === "nintendo_eshop" ? "badge-console-ext" : "badge-subtle";
   let label = `${stShort}${mktTag}${prodTag ? ` · ${prodTag}` : ""}${tail}`;
   if (label.length > 28) label = label.slice(0, 27) + "…";
-  const tip = `${stShort}${inf?.mktNote ? `（${inf.mktNote}）` : ""}${tail}`;
+  const tip = `${stShort}${inf?.mktNote ? `（${inf.mktNote}）` : ""}${tail}${inf?.isCatalogFallback ? "（目录参考价，实时查询未返回）" : ""}`;
   return wrapLink(cls, esc(label), tip);
 }
 
@@ -11604,12 +11684,80 @@ function hasExpiredOrUnknownSteamPriceInCache(cEnt, sLiveKey = "", nowMs = Date.
   return { anyPriceExpired, anyUnknownLive };
 }
 
-function recomputeNonSteamAllRegData(baseData, regs) {
-  const entries = Object.entries(regs || {});
+function applySwitchCatalogBackfill(msid, regs, opts = null) {
+  if (!msid || !regs) return regs;
+  const spBack = MULTISTORE_PRICES?.switch?.[msid];
+  if (!spBack || spBack[0] !== 1 || opts?.isKnownRetail) return regs;
+  const strictNs = Boolean(opts?.strictNs);
+  const effHk = opts?.effHk || "";
+  const effJp = opts?.effJp || "";
+  const effUs = opts?.effUs || "";
+  for (const [rk, fIdx, oIdx, dIdx, nsIdx, effNs] of [
+    ["hk", 1, 2, 3, 10, effHk],
+    ["jp", 4, 5, 6, 11, effJp],
+    ["us", 7, 8, 9, 12, effUs],
+  ]) {
+    if (
+      (!regs[rk] || regs[rk].st === -1)
+      && !LIVE_MS_STAMPS.has(`nintendo_eshop:${msid}:${rk}`)
+      && spBack[fIdx] != null
+      && (!strictNs || (effNs && (!spBack[nsIdx] || String(spBack[nsIdx]) === String(effNs))))
+    ) {
+      const fVal = spBack[fIdx];
+      const dVal = Math.max(0, Math.round(Number(spBack[dIdx]) || 0));
+      const curC = REGION_META[rk].cur;
+      const fmtS = fmtRegPrice(rk, fVal);
+      const mainAmt = REGION_META[rk].whole ? fVal : fVal / 100;
+      const cnyV = Number((mainAmt * (APPROX_CNY_BY_CUR[curC] ?? 7.24)).toFixed(2));
+      regs[rk] = {
+        st: 1,
+        pk: fVal === 0 ? "free" : (dVal > 0 ? "sale" : "regular"),
+        free: fVal === 0,
+        f: fVal,
+        o: spBack[oIdx] || null,
+        d: dVal,
+        cur: curC,
+        fmt: fmtS,
+        cny: cnyV,
+        nsuid: effNs || spBack[nsIdx] || null,
+        isCatalogFallback: true,
+      };
+    }
+  }
+  return regs;
+}
+
+function recomputeNonSteamAllRegData(baseData, regs, opts = null) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const store = opts?.store || baseData?.store || "";
+  const msid = opts?.msid || baseData?._msid || "";
+  const isRetailBase = Boolean(
+    baseData?.globalStatus === "retail_only"
+    || baseData?.globalStatus === "noprice_or_retail"
+    || (msid && LIVE_MS_RETAIL_SET.has(`${store}:${msid}`))
+    || (store === "nintendo_eshop" && msid && MULTISTORE_PRICES?.switch?.[msid]?.[0] === 5)
+  );
+  const serverUnknownHint = Boolean(
+    opts?.hintServerUnknown !== undefined
+      ? opts.hintServerUnknown
+      : (baseData?._hintServerUnknown ?? (baseData?.globalStatus === "unknown" && baseData?.allOk === false))
+  );
+  const normRegs = {};
+  for (const [rk, rawC] of Object.entries(regs || {})) {
+    if (!rawC || rawC.st === -1) {
+      normRegs[rk] = rawC ? { ...rawC } : { st: -1 };
+    } else if (rawC.isCatalogFallback) {
+      normRegs[rk] = { ...rawC };
+    } else {
+      normRegs[rk] = normalizeMultiStorePriceObj(rawC, rk, nowSec);
+    }
+  }
+  const entries = Object.entries(normRegs);
   const totalRegions = entries.length || baseData?.totalRegions || 0;
   let realCheckedCount = 0;
   let hasUnchecked = false;
-  const liveEntries = [];
+  const confirmedLiveEntries = [];
+  const catalogLiveEntries = [];
   const upcomingEntries = [];
   const lockedEntries = [];
   for (const [rk, c] of entries) {
@@ -11617,13 +11765,19 @@ function recomputeNonSteamAllRegData(baseData, regs) {
       hasUnchecked = true;
       continue;
     }
-    if (!c.isCatalogFallback) realCheckedCount += 1;
-    if (c.st === 1 || c.st === "live") liveEntries.push([rk, c]);
+    if (c.isCatalogFallback) {
+      hasUnchecked = true;
+      if (c.st === 1 || c.st === "live") catalogLiveEntries.push([rk, c]);
+      continue;
+    }
+    realCheckedCount += 1;
+    if (c.st === 1 || c.st === "live") confirmedLiveEntries.push([rk, c]);
     else if (c.st === 3 || c.st === "upcoming") upcomingEntries.push([rk, c]);
     else if (c.st === 0 || c.st === "locked") lockedEntries.push([rk, c]);
   }
-  const allChecked = !hasUnchecked && totalRegions > 0 && realCheckedCount >= totalRegions;
-  const paidEntries = liveEntries
+  const allChecked = !hasUnchecked && totalRegions > 0 && realCheckedCount >= totalRegions && !serverUnknownHint;
+  const allLiveForLowest = [...confirmedLiveEntries, ...catalogLiveEntries];
+  const paidEntries = allLiveForLowest
     .map(([rk, c]) => {
       let cnyV = c.cny;
       if (cnyV == null && c.f != null && c.f > 0) {
@@ -11647,17 +11801,20 @@ function recomputeNonSteamAllRegData(baseData, regs) {
         isCatalogFallback: Boolean(paidEntries[0][1].isCatalogFallback),
       }
     : null;
-  const isRetailBase = baseData?.globalStatus === "retail_only" || baseData?.globalStatus === "noprice_or_retail";
-  const hasFreeLive = liveEntries.some(([, c]) => c.free || c.pk === "free");
+  const hasConfirmedPaidOrFree = confirmedLiveEntries.some(([, c]) => c.free || c.pk === "free" || (c.f != null && c.f > 0) || Boolean(c.fmt));
   let nextGlobalStatus = "unknown";
-  if (liveEntries.length > 0) {
-    nextGlobalStatus = (paidEntries.length > 0 || hasFreeLive)
+  if (confirmedLiveEntries.length > 0) {
+    nextGlobalStatus = hasConfirmedPaidOrFree
       ? "live"
-      : (isRetailBase ? baseData.globalStatus : "noprice");
+      : (isRetailBase ? (baseData?.globalStatus === "noprice_or_retail" ? "noprice_or_retail" : "retail_only") : "noprice");
   } else if (upcomingEntries.length > 0) {
     nextGlobalStatus = "upcoming";
-  } else if ((isRetailBase || baseData?.globalStatus === "noprice") && allChecked) {
-    nextGlobalStatus = baseData.globalStatus;
+  } else if (isRetailBase) {
+    nextGlobalStatus = baseData?.globalStatus === "noprice_or_retail" ? "noprice_or_retail" : "retail_only";
+  } else if (catalogLiveEntries.length > 0) {
+    nextGlobalStatus = "catalog_fallback";
+  } else if (baseData?.globalStatus === "noprice" && allChecked) {
+    nextGlobalStatus = "noprice";
   } else if (allChecked) {
     nextGlobalStatus = "delisted";
   } else {
@@ -11665,15 +11822,163 @@ function recomputeNonSteamAllRegData(baseData, regs) {
   }
   return {
     ...(baseData || {}),
-    regions: regs,
+    store: store || baseData?.store || "",
+    _msid: msid || baseData?._msid || "",
+    regions: normRegs,
     okCount: realCheckedCount,
     totalRegions,
     allOk: allChecked,
-    liveCount: liveEntries.length,
-    lockedCount: liveEntries.length > 0 ? lockedEntries.length : 0,
+    liveCount: confirmedLiveEntries.length,
+    lockedCount: confirmedLiveEntries.length > 0 ? lockedEntries.length : 0,
     lowest: recomputedLowest,
     globalStatus: nextGlobalStatus,
+    _hintServerUnknown: serverUnknownHint,
+    _regStamps: opts?.regStamps || baseData?._regStamps || {},
+    _backfillOpts: opts?.backfillOpts || baseData?._backfillOpts || null,
   };
+}
+
+function mergeNonSteamAllRegSnapshots(foldStore, msid, prevData, nextData, nextStamp = null, backfillOpts = null) {
+  if (!nextData || !nextData.regions) return prevData || null;
+  const nowMergeMs = Date.now();
+  const nextWallMs = Number(nextStamp?.wallMs || nextData._cachedAt || 0) > 0
+    ? Number(nextStamp?.wallMs || nextData._cachedAt)
+    : nowMergeMs;
+  const effNextStamp = nextStamp
+    ? { ...nextStamp, wallMs: nextWallMs }
+    : {
+        ts: nextData._serverTs ?? Number(nextData.ts || nextData.synced_ts || 0),
+        seq: nextData._reqMutSeq || 0,
+        wallMs: nextWallMs,
+      };
+  const prevTopStamp = prevData ? { ts: prevData._serverTs || 0, seq: prevData._reqMutSeq || 0, wallMs: prevData._cachedAt || 0 } : null;
+  const prevRegs = prevData?.regions || {};
+  const nextRegs = nextData.regions || {};
+  const prevRegStamps = prevData?._regStamps || {};
+  const nextRegStamps = nextData?._regStamps || {};
+  const mergedRegs = {};
+  const mergedRegStamps = {};
+  const allKeys = new Set([...Object.keys(prevRegs), ...Object.keys(nextRegs)]);
+  for (const rk of allKeys) {
+    let pCell = prevRegs[rk];
+    let nCell = nextRegs[rk];
+    let pValid = Boolean(pCell && pCell.st !== -1 && !pCell.isCatalogFallback);
+    let nValid = Boolean(nCell && nCell.st !== -1 && !nCell.isCatalogFallback);
+    let pSt = pValid ? (prevRegStamps[rk] || prevTopStamp) : null;
+    let nSt = nValid ? (nextRegStamps[rk] || effNextStamp) : null;
+    if (pValid && isRegStampWallExpired(pSt, nowMergeMs)) {
+      pCell = { st: -1 };
+      pValid = false;
+      pSt = null;
+    }
+    if (nValid && isRegStampWallExpired(nSt, nowMergeMs)) {
+      nCell = { st: -1 };
+      nValid = false;
+      nSt = null;
+    }
+    const msFloor = msid ? LIVE_MS_STAMPS.get(`${foldStore}:${msid}:${rk}`) : null;
+    if (nValid && msFloor && isStampNewer(msFloor, nSt)) {
+      nCell = { st: -1 };
+      nValid = false;
+      nSt = null;
+    }
+    if (nValid && (!pValid || !isStampNewer(pSt, nSt))) {
+      mergedRegs[rk] = { ...nCell };
+      mergedRegStamps[rk] = nSt;
+    } else if (pValid) {
+      mergedRegs[rk] = { ...pCell };
+      mergedRegStamps[rk] = pSt;
+    } else {
+      mergedRegs[rk] = { st: -1, cur: nCell?.cur || pCell?.cur || REGION_META[rk]?.cur || "", nsuid: nCell?.nsuid || pCell?.nsuid || undefined };
+    }
+  }
+  const nextIsNewerTop = !prevTopStamp || isStampNewer(effNextStamp, prevTopStamp);
+  const baseObj = nextIsNewerTop ? nextData : prevData;
+  const topStamp = nextIsNewerTop ? effNextStamp : prevTopStamp;
+  const isKnownRetail = Boolean(
+    baseObj?.globalStatus === "retail_only"
+    || baseObj?.globalStatus === "noprice_or_retail"
+    || (msid && LIVE_MS_RETAIL_SET.has(`${foldStore}:${msid}`))
+    || (foldStore === "nintendo_eshop" && msid && MULTISTORE_PRICES?.switch?.[msid]?.[0] === 5)
+  );
+  const effBackfillOpts = backfillOpts || prevData?._backfillOpts || null;
+  if (foldStore === "nintendo_eshop" && msid) {
+    applySwitchCatalogBackfill(msid, mergedRegs, { ...(effBackfillOpts || {}), isKnownRetail });
+  }
+  const nextHintUnknown = Boolean(nextData?.globalStatus === "unknown" && nextData?.allOk === false);
+  const prevHintUnknown = Boolean(prevData?._hintServerUnknown ?? (prevData?.globalStatus === "unknown" && prevData?.allOk === false));
+  const hintServerUnknown = nextIsNewerTop
+    ? (nextHintUnknown || (prevHintUnknown && nextData?.globalStatus !== "delisted"))
+    : (prevHintUnknown || (nextHintUnknown && prevData?.globalStatus !== "delisted"));
+  const out = recomputeNonSteamAllRegData(baseObj, mergedRegs, {
+    store: foldStore,
+    msid,
+    regStamps: mergedRegStamps,
+    hintServerUnknown,
+    backfillOpts: effBackfillOpts,
+  });
+  out._serverTs = topStamp?.ts ?? baseObj?._serverTs ?? 0;
+  out._reqMutSeq = topStamp?.seq ?? baseObj?._reqMutSeq ?? 0;
+  out._cachedAt = Math.max(prevData?._cachedAt || 0, effNextStamp.wallMs || nowMergeMs);
+  return out;
+}
+
+function overlayLiveMsOntoNonSteamAllRegData(foldStore, msid, rawData, backfillOpts = null, nowMs = Date.now()) {
+  if (!rawData || !rawData.regions) return rawData;
+  const regs = {};
+  const regStamps = { ...(rawData._regStamps || {}) };
+  const baseStamp = { ts: rawData._serverTs || 0, seq: rawData._reqMutSeq || 0, wallMs: rawData._cachedAt || 0 };
+  const nowSec = Math.floor(nowMs / 1000);
+  for (const [rk, rawC] of Object.entries(rawData.regions)) {
+    const cSt = regStamps[rk] || baseStamp;
+    if (rawC && !rawC.isCatalogFallback && rawC.st !== -1) {
+      if (isRegStampWallExpired(cSt, nowMs)) {
+        regs[rk] = { st: -1, cur: rawC.cur || REGION_META[rk]?.cur || "", nsuid: rawC.nsuid };
+        delete regStamps[rk];
+      } else {
+        regs[rk] = normalizeMultiStorePriceObj(rawC, rk, nowSec);
+      }
+    } else {
+      regs[rk] = { st: -1, cur: rawC?.cur || REGION_META[rk]?.cur || "", nsuid: rawC?.nsuid };
+    }
+    if (msid) {
+      const liveRec = getFreshLiveMsRec(foldStore, msid, rk, nowMs);
+      if (liveRec && !liveRec.isRefMarket && liveRec.st !== -1) {
+        const lSt = liveRec._stamp || null;
+        const curCell = regs[rk];
+        const curValid = Boolean(curCell && curCell.st !== -1 && !curCell.isCatalogFallback);
+        const curSt = curValid ? (regStamps[rk] || baseStamp) : null;
+        if (!curValid || (lSt && isStampNewer(lSt, curSt))) {
+          regs[rk] = {
+            ...liveRec,
+            st: liveRec.st === "live" ? 1 : liveRec.st === "locked" ? 0 : liveRec.st === "delisted" ? 2 : liveRec.st === "upcoming" ? 3 : liveRec.st,
+            isCatalogFallback: false,
+          };
+          if (lSt) regStamps[rk] = lSt;
+        }
+      }
+    }
+  }
+  const isKnownRetail = Boolean(
+    rawData.globalStatus === "retail_only"
+    || rawData.globalStatus === "noprice_or_retail"
+    || (msid && LIVE_MS_RETAIL_SET.has(`${foldStore}:${msid}`))
+    || (foldStore === "nintendo_eshop" && msid && MULTISTORE_PRICES?.switch?.[msid]?.[0] === 5)
+  );
+  const effBackfillOpts = backfillOpts || rawData._backfillOpts || null;
+  if (foldStore === "nintendo_eshop" && msid) {
+    applySwitchCatalogBackfill(msid, regs, { ...(effBackfillOpts || {}), isKnownRetail });
+  }
+  const out = recomputeNonSteamAllRegData(rawData, regs, {
+    store: foldStore,
+    msid,
+    regStamps,
+    backfillOpts: effBackfillOpts,
+  });
+  out._cachedAt = rawData._cachedAt || nowMs;
+  out._serverTs = rawData._serverTs || 0;
+  out._reqMutSeq = rawData._reqMutSeq || 0;
+  return out;
 }
 
 function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKey = "") {
@@ -11728,16 +12033,17 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
       nSt = null;
     }
     const isCoreRk = REGION_KEYS.includes(rk);
+    const maxLiveStamp = (a, b) => (a && (!b || isStampNewer(a, b))) ? a : (b || null);
     const liveStFloor = effKey
       ? (isCoreRk ? LIVE_FIELD_STAMPS.get(`${effKey}:st2:${rk}`) : LIVE_FIELD_STAMPS.get(`${effKey}:ext:${rk}`))
       : null;
     const livePFloor = effKey
       ? (isCoreRk ? LIVE_FIELD_STAMPS.get(`${effKey}:p:${rk}`) : liveStFloor)
       : null;
+    const nonLiveFloor = maxLiveStamp(delistStamp, effKey ? LIVE_FIELD_STAMPS.get(`${effKey}:nonlive:${rk}`) : null);
+    const subFloor = maxLiveStamp(nonLiveFloor, effKey ? LIVE_FIELD_STAMPS.get(`${effKey}:sub:${rk}`) : null);
     const knownStFloor = mergedKnownFloors[rk] || null;
-    const effStFloor = (liveStFloor && (!knownStFloor || isStampNewer(liveStFloor, knownStFloor)))
-      ? liveStFloor
-      : knownStFloor;
+    const effStFloor = maxLiveStamp(liveStFloor, knownStFloor);
     let floorPromotedSt = null;
     if (nValid && effStFloor && isStampNewer(effStFloor, nSt)) {
       const floorStillConfirmedLive = (nCell.st === 1 || nCell.st === "live") && (
@@ -11746,7 +12052,8 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
       );
       if (floorStillConfirmedLive) {
         const origNPriceSt = nCell._priceStamp !== undefined ? nCell._priceStamp : nSt;
-        nCell = { ...nCell, _priceStamp: origNPriceSt };
+        const origNSubSt = nCell._subStamp !== undefined ? nCell._subStamp : (nCell.subId !== undefined ? nSt : null);
+        nCell = { ...nCell, _priceStamp: origNPriceSt, _subStamp: origNSubSt };
         floorPromotedSt = effStFloor;
       } else {
         nCell = { st: -1 };
@@ -11757,21 +12064,38 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
     if (nValid && (nCell.st === 1 || nCell.st === "live") && nCell.pk !== "unknown") {
       const nPSt = nCell._priceStamp !== undefined ? nCell._priceStamp : nSt;
       if (livePFloor && (!nPSt || isStampNewer(livePFloor, nPSt))) {
-        nCell = { ...nCell, pk: "unknown", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: livePFloor };
+        const nSubStCur = nCell._subStamp !== undefined ? nCell._subStamp : (nCell.subId !== undefined ? nSt : null);
+        const clearSubByFloor = Boolean(subFloor && (!nSubStCur || isStampNewer(subFloor, nSubStCur)));
+        nCell = {
+          ...nCell,
+          pk: "unknown",
+          free: false,
+          f: null,
+          o: null,
+          d: 0,
+          e: 0,
+          fmt: "",
+          cny: null,
+          ...(clearSubByFloor ? { subId: null, subName: null, _subStamp: subFloor } : { _subStamp: nSubStCur }),
+          _priceStamp: livePFloor,
+        };
       }
     }
     if (pValid && delistStamp && isStampNewer(delistStamp, pSt)) {
-      pCell = { ...pCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: delistStamp };
+      pCell = { ...pCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: delistStamp, _subStamp: delistStamp };
       pSt = delistStamp;
     }
     if (nValid && delistStamp && isStampNewer(delistStamp, nSt)) {
-      nCell = { ...nCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: delistStamp };
+      nCell = { ...nCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: delistStamp, _subStamp: delistStamp };
       nSt = delistStamp;
     }
     if (nValid && (!pValid || !isStampNewer(pSt, nSt))) {
       const nextOut = { ...nCell };
       if ((nextOut.st === 1 || nextOut.st === "live") && nextOut.pk !== "unknown" && nextOut._priceStamp === undefined) {
         nextOut._priceStamp = nSt;
+      }
+      if ((nextOut.st === 1 || nextOut.st === "live") && nextOut.subId !== undefined && nextOut._subStamp === undefined) {
+        nextOut._subStamp = nSt;
       }
       mergedRegs[rk] = nextOut;
       mergedRegStamps[rk] = (floorPromotedSt && isStampNewer(floorPromotedSt, nSt)) ? floorPromotedSt : nSt;
@@ -11780,10 +12104,13 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
       if ((prevOut.st === 1 || prevOut.st === "live") && prevOut.pk !== "unknown" && prevOut._priceStamp === undefined) {
         prevOut._priceStamp = pSt;
       }
+      if ((prevOut.st === 1 || prevOut.st === "live") && prevOut.subId !== undefined && prevOut._subStamp === undefined) {
+        prevOut._subStamp = pSt;
+      }
       if (nValid && (nCell.st === 1 || nCell.st === "live") && nCell.pk !== "unknown" && (prevOut.st === 1 || prevOut.st === "live")) {
         const nPriceSt = nCell._priceStamp !== undefined ? nCell._priceStamp : nSt;
         const rawPPriceSt = prevOut._priceStamp !== undefined ? prevOut._priceStamp : pSt;
-        const effPPriceSt = (livePFloor && (!rawPPriceSt || isStampNewer(livePFloor, rawPPriceSt))) ? livePFloor : rawPPriceSt;
+        const effPPriceSt = maxLiveStamp(livePFloor, rawPPriceSt);
         if (nPriceSt && (!effPPriceSt || isStampNewer(nPriceSt, effPPriceSt))) {
           prevOut.pk = nCell.pk;
           prevOut.free = nCell.free;
@@ -11794,9 +12121,17 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
           prevOut.cur = nCell.cur;
           prevOut.fmt = nCell.fmt;
           prevOut.cny = nCell.cny;
-          if (nCell.subId !== undefined) prevOut.subId = nCell.subId;
-          if (nCell.subName !== undefined) prevOut.subName = nCell.subName;
           prevOut._priceStamp = nPriceSt;
+        }
+      }
+      if (nValid && (nCell.st === 1 || nCell.st === "live") && (prevOut.st === 1 || prevOut.st === "live") && nCell.subId !== undefined && nCell.subId !== null) {
+        const nSubSt = nCell._subStamp !== undefined ? nCell._subStamp : nSt;
+        const rawPSubSt = prevOut._subStamp !== undefined ? prevOut._subStamp : (prevOut.subId !== undefined ? pSt : null);
+        const effPSubSt = maxLiveStamp(subFloor, rawPSubSt);
+        if (nSubSt && (!effPSubSt || isStampNewer(nSubSt, effPSubSt))) {
+          prevOut.subId = nCell.subId;
+          prevOut.subName = nCell.subName ?? null;
+          prevOut._subStamp = nSubSt;
         }
       }
       mergedRegs[rk] = prevOut;
@@ -11976,9 +12311,11 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
         const extraObj = (extraRaw && typeof extraRaw === "object" && !Array.isArray(extraRaw)) ? extraRaw : null;
         const hasExSubId = Boolean(extraObj && Object.prototype.hasOwnProperty.call(extraObj, "subId"));
         const hasExSubName = Boolean(extraObj && Object.prototype.hasOwnProperty.call(extraObj, "subName"));
+        const prevSubStamp = prevCell?._subStamp !== undefined ? prevCell._subStamp : (prevCell?.subId != null ? cellStamp : null);
         const nextSubMeta = {
           subId: hasExSubId ? extraObj.subId : (prevCell?.subId ?? null),
           subName: hasExSubName ? extraObj.subName : (hasExSubId ? null : (prevCell?.subName ?? null)),
+          _subStamp: hasExSubId ? stStamp : prevSubStamp,
         };
         let appliedCell = false;
         if (freshInf.status === "live") {
@@ -12023,7 +12360,7 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
           }
         } else if (freshInf.status === "locked" || freshInf.status === "delisted" || freshInf.status === "upcoming") {
           const stCodeMap = { locked: 0, delisted: 2, upcoming: 3 };
-          regs[rk] = { ...(prevCell || {}), st: stCodeMap[freshInf.status], pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: rawLivePFloor || latestPerRegStamp || null };
+          regs[rk] = { ...(prevCell || {}), st: stCodeMap[freshInf.status], pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null, _priceStamp: rawLivePFloor || latestPerRegStamp || null, _subStamp: latestPerRegStamp || null };
           appliedCell = true;
         }
         if (appliedCell && latestPerRegStamp) {
@@ -12168,6 +12505,9 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
     }
     return;
   }
+  const backfillOpts = foldStore === "nintendo_eshop"
+    ? { strictNs, effHk, effJp, effUs }
+    : null;
   if (foldEl.dataset.loaded === "1" && !forceRefresh) {
     if (isSteamFold) {
       const sLiveKeyCheck = bundleid ? `b:${bundleid}` : String(appid);
@@ -12194,20 +12534,30 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       if (msid) evictExpiredMultiStoreCache(foldStore, msid, nowCheckMs);
       const msSnap = foldEl._msAllRegSnap;
       const cEnt = ALL_REGIONS_CACHE.get(cacheKey);
-      const msAge = nowCheckMs - (msSnap?._cachedAt || cEnt?._cachedAt || 0);
-      const msFresh = Boolean(msSnap && msSnap.cacheKey === cacheKey && msAge <= LIVE_QUOTE_TTL_MS);
+      const effEnt = (cEnt && nowCheckMs - (cEnt._cachedAt || 0) <= LIVE_QUOTE_TTL_MS) ? cEnt : null;
+      const msAge = nowCheckMs - (effEnt?._cachedAt || msSnap?._cachedAt || 0);
+      const anyMsRegExpired = Boolean(effEnt && Object.values(effEnt._regStamps || {}).some(st => isRegStampWallExpired(st, nowCheckMs)));
+      const msFresh = Boolean(msSnap && msSnap.cacheKey === cacheKey && msAge <= LIVE_QUOTE_TTL_MS && !anyMsRegExpired);
       if (msFresh) {
-        renderAllRegionsFoldDom(foldEl, foldStore, msSnap.data, msSnap.regs, "", null);
+        const freshSrc = effEnt || msSnap.data;
+        renderAllRegionsFoldDom(foldEl, foldStore, freshSrc, { ...(freshSrc?.regions || msSnap.regs) }, "", null);
+        if (msid) {
+          syncVisibleMultiStorePricePanels(foldStore, msid, false);
+          updateRegionUI();
+        }
         return;
       }
       if (msAge > LIVE_QUOTE_TTL_MS) {
         ALL_REGIONS_CACHE.delete(cacheKey);
         delete foldEl._msAllRegSnap;
         bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
-        if (msid) {
-          syncVisibleMultiStorePricePanels(foldStore, msid);
-          updateRegionUI();
-        }
+      } else if (effEnt && msid) {
+        const overlaid = overlayLiveMsOntoNonSteamAllRegData(foldStore, msid, effEnt, backfillOpts, nowCheckMs);
+        if (overlaid) ALL_REGIONS_CACHE.set(cacheKey, overlaid);
+      }
+      if (msid) {
+        syncVisibleMultiStorePricePanels(foldStore, msid);
+        updateRegionUI();
       }
     }
   }
@@ -12215,9 +12565,46 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
   foldEl.dataset.reqSeq = String(reqSeq);
   foldEl.dataset.inflightKey = cacheKey;
   if (forceRefresh) {
-    if (!isSteamFold) ALL_REGIONS_CACHE.delete(cacheKey);
-    delete foldEl._steamAllRegSnap;
-    delete foldEl._msAllRegSnap;
+    if (isSteamFold) {
+      const sLiveKeyForce = bundleid ? `b:${bundleid}` : String(appid);
+      const cEntF = ALL_REGIONS_CACHE.get(cacheKey);
+      const topExpF = !cEntF || (nowCheckMs - (cEntF._cachedAt || 0) > LIVE_QUOTE_TTL_MS);
+      const anyRegExpF = !topExpF && Object.values(cEntF._regStamps || {}).some(st => isRegStampWallExpired(st, nowCheckMs));
+      const { anyPriceExpired: anyPExpF } = !topExpF
+        ? hasExpiredOrUnknownSteamPriceInCache(cEntF, sLiveKeyForce, nowCheckMs)
+        : { anyPriceExpired: false };
+      if (topExpF) {
+        ALL_REGIONS_CACHE.delete(cacheKey);
+        delete foldEl._steamAllRegSnap;
+        bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
+      } else if (anyRegExpF || anyPExpF) {
+        syncLiveOverlayIntoAllRegCache(sLiveKeyForce);
+      }
+      delete foldEl._steamAllRegSnap;
+      syncVisibleSteamPricePanels(sLiveKeyForce, true);
+      updateRegionUI();
+    } else if (msid) {
+      evictExpiredMultiStoreCache(foldStore, msid, nowCheckMs);
+      const cEntF = ALL_REGIONS_CACHE.get(cacheKey);
+      const msSnapF = foldEl._msAllRegSnap;
+      const msAgeF = nowCheckMs - (cEntF?._cachedAt || msSnapF?._cachedAt || 0);
+      const topExpMs = !cEntF || msAgeF > LIVE_QUOTE_TTL_MS;
+      const anyMsRegExpF = !topExpMs && Object.values(cEntF._regStamps || {}).some(st => isRegStampWallExpired(st, nowCheckMs));
+      if (topExpMs) {
+        ALL_REGIONS_CACHE.delete(cacheKey);
+        delete foldEl._msAllRegSnap;
+        bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
+      } else if (anyMsRegExpF) {
+        const overlaidF = overlayLiveMsOntoNonSteamAllRegData(foldStore, msid, cEntF, backfillOpts, nowCheckMs);
+        if (overlaidF) ALL_REGIONS_CACHE.set(cacheKey, overlaidF);
+      }
+      delete foldEl._msAllRegSnap;
+      syncVisibleMultiStorePricePanels(foldStore, msid);
+      updateRegionUI();
+    } else {
+      delete foldEl._steamAllRegSnap;
+      delete foldEl._msAllRegSnap;
+    }
   }
   foldEl.dataset.loaded = "1";
   let cachedEntry = ALL_REGIONS_CACHE.get(cacheKey);
@@ -12229,12 +12616,15 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
   const prePriceStatus = (isSteamFold && cachedEntry)
     ? hasExpiredOrUnknownSteamPriceInCache(cachedEntry, sLiveKeyPre, nowCheckMs)
     : { anyPriceExpired: false, anyUnknownLive: false };
+  const preMsRegExpired = Boolean(!isSteamFold && cachedEntry && Object.values(cachedEntry._regStamps || {}).some(st => isRegStampWallExpired(st, nowCheckMs)));
   const hasCompleteCached = Boolean(
     !forceRefresh
     && cachedEntry
     && cachedEntry.ok
     && !prePriceStatus.anyPriceExpired
     && !prePriceStatus.anyUnknownLive
+    && !preMsRegExpired
+    && cachedEntry.allOk !== false
     && (cachedEntry.allOk || ((cachedEntry.totalRegions ?? 0) > 0 && (cachedEntry.okCount ?? 0) >= cachedEntry.totalRegions))
   );
   if (inlineStatEl && !hasCompleteCached) {
@@ -12279,55 +12669,12 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
     const serverTs = Number(data?._serverTs ?? data?.ts ?? data?.synced_ts ?? 0);
     const allRegStamp = { ts: serverTs, seq: data?._reqMutSeq || reqMutSeq, wallMs: snapTs };
     const regs = data?.regions ? { ...data.regions } : {};
-    if (foldStore === "nintendo_eshop" && msid) {
-      if (!Object.keys(MULTISTORE_PRICES?.switch || {}).length) {
-        await ensureMultistorePricesLoaded();
-      }
-      const spBack = MULTISTORE_PRICES?.switch?.[msid];
-      if (spBack && spBack[0] === 1) {
-        for (const [rk, fIdx, oIdx, dIdx, nsIdx, effNs] of [
-          ["hk", 1, 2, 3, 10, effHk],
-          ["jp", 4, 5, 6, 11, effJp],
-          ["us", 7, 8, 9, 12, effUs],
-        ]) {
-          if (
-            (!regs[rk] || regs[rk].st === -1)
-            && !LIVE_MS_STAMPS.has(`nintendo_eshop:${msid}:${rk}`)
-            && spBack[fIdx] != null
-            && (!strictNs || (effNs && (!spBack[nsIdx] || String(spBack[nsIdx]) === String(effNs))))
-          ) {
-            const fVal = spBack[fIdx];
-            const dVal = Math.max(0, Math.round(Number(spBack[dIdx]) || 0));
-            const curC = REGION_META[rk].cur;
-            const fmtS = fmtRegPrice(rk, fVal);
-            const mainAmt = REGION_META[rk].whole ? fVal : fVal / 100;
-            const cnyV = Number((mainAmt * (APPROX_CNY_BY_CUR[curC] ?? 7.24)).toFixed(2));
-            regs[rk] = {
-              st: 1,
-              pk: fVal === 0 ? "free" : (dVal > 0 ? "sale" : "regular"),
-              free: fVal === 0,
-              f: fVal,
-              o: spBack[oIdx] || null,
-              d: dVal,
-              cur: curC,
-              fmt: fmtS,
-              cny: cnyV,
-              nsuid: effNs || spBack[nsIdx] || null,
-              isCatalogFallback: true,
-            };
-          }
-        }
-      }
+    if (foldStore === "nintendo_eshop" && msid && !Object.keys(MULTISTORE_PRICES?.switch || {}).length) {
+      await ensureMultistorePricesLoaded();
     }
     if (!isSteamFold && data && typeof data === "object") {
-      data = recomputeNonSteamAllRegData(data, regs);
-      if (fetchedFresh && data.ok && data.allOk) {
-        const prevCached = ALL_REGIONS_CACHE.get(cacheKey);
-        const curStamp = { ts: data._serverTs || 0, seq: data._reqMutSeq || 0 };
-        const prevStamp = prevCached ? { ts: prevCached._serverTs || 0, seq: prevCached._reqMutSeq || 0 } : null;
-        if (!prevStamp || isStampNewer(curStamp, prevStamp)) {
-          ALL_REGIONS_CACHE.set(cacheKey, data);
-        }
+      if (msid && (data.globalStatus === "retail_only" || data.globalStatus === "noprice_or_retail")) {
+        LIVE_MS_RETAIL_SET.add(`${foldStore}:${msid}`);
       }
     }
     if (isSteamFold) {
@@ -12481,55 +12828,77 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       return;
     } else if (msid) {
       const prevMsActSig = fetchedFresh ? offerInfoSig(getMultiStoreOfferInfo(foldStore, msid, activeRegion)) : "";
-      const spCur = foldStore === "nintendo_eshop" ? MULTISTORE_PRICES?.switch?.[msid] : null;
-      for (const [rk, rv] of Object.entries(regs)) {
-        const msKey = `${foldStore}:${msid}:${rk}`;
-        if (rv && rv.st !== -1 && !rv.isCatalogFallback) {
-          const expStaticNs = spCur
-            ? (rk === "hk" || rk === "tw" ? spCur[10] : rk === "jp" ? spCur[11] : rk === "us" ? spCur[12] : null)
-            : null;
-          if (expStaticNs && rv.nsuid && String(rv.nsuid) !== String(expStaticNs)) continue;
-          if (shouldApplyMsField(msKey, allRegStamp)) {
-            LIVE_MS_CACHE.set(msKey, { ...rv, _ts: snapTs, _wallMs: snapTs, _stamp: allRegStamp });
-            LIVE_MS_FAILED.delete(msKey);
-          }
-        } else if (!rv || rv.st === -1) {
-          if (!getFreshLiveMsRec(foldStore, msid, rk, snapTs)) {
-            LIVE_MS_FAILED.set(msKey, allRegStamp);
-          }
-        }
-      }
-      if (foldStore === "nintendo_eshop") {
-        const cnKey = `nintendo_eshop:${msid}:cn`;
-        const refSlot = (regs.hk?.st === 1 && !regs.hk?.isCatalogFallback)
-          ? ["hk", "港服"]
-          : (regs.jp?.st === 1 && !regs.jp?.isCatalogFallback)
-            ? ["jp", "日服"]
-            : (regs.us?.st === 1 && !regs.us?.isCatalogFallback)
-              ? ["us", "美服"]
+      const prevCachedMs = ALL_REGIONS_CACHE.get(cacheKey);
+      const validPrevMs = (prevCachedMs && Date.now() - (prevCachedMs._cachedAt || 0) <= LIVE_QUOTE_TTL_MS) ? prevCachedMs : null;
+      const mergedMsData = fetchedFresh
+        ? (mergeNonSteamAllRegSnapshots(foldStore, msid, validPrevMs, data, allRegStamp, backfillOpts) || data)
+        : (overlayLiveMsOntoNonSteamAllRegData(foldStore, msid, data, backfillOpts) || data);
+      const effMsRegs = mergedMsData?.regions ? { ...mergedMsData.regions } : { ...regs };
+      const effMsStamp = {
+        ts: mergedMsData?._serverTs || serverTs,
+        seq: mergedMsData?._reqMutSeq || allRegStamp.seq,
+        wallMs: mergedMsData?._cachedAt || snapTs,
+      };
+      if (fetchedFresh) {
+        const spCur = foldStore === "nintendo_eshop" ? MULTISTORE_PRICES?.switch?.[msid] : null;
+        for (const [rk, rv] of Object.entries(regs)) {
+          const msKey = `${foldStore}:${msid}:${rk}`;
+          if (rv && rv.st !== -1 && !rv.isCatalogFallback) {
+            const expStaticNs = spCur
+              ? (rk === "hk" || rk === "tw" ? spCur[10] : rk === "jp" ? spCur[11] : rk === "us" ? spCur[12] : null)
               : null;
-        if (refSlot && shouldApplyMsField(cnKey, allRegStamp)) {
-          LIVE_MS_CACHE.set(cnKey, {
-            ...regs[refSlot[0]],
-            priceReg: refSlot[0],
-            isRefMarket: true,
-            localSt: -1,
-            mktNote: refSlot[1],
-            _ts: snapTs,
-            _wallMs: snapTs,
-            _stamp: allRegStamp,
-          });
-          LIVE_MS_FAILED.delete(cnKey);
-        } else if (!refSlot && !Object.values(regs).some(c => c?.isCatalogFallback)) {
-          if (data?.allOk && data?.globalStatus === "delisted" && shouldApplyMsField(cnKey, allRegStamp)) {
-            LIVE_MS_CACHE.set(cnKey, { st: 2, _ts: snapTs, _wallMs: snapTs, _stamp: allRegStamp });
+            if (expStaticNs && rv.nsuid && String(rv.nsuid) !== String(expStaticNs)) continue;
+            if (shouldApplyMsField(msKey, allRegStamp)) {
+              const normRv = normalizeMultiStorePriceObj(rv, rk, Math.floor(snapTs / 1000));
+              LIVE_MS_CACHE.set(msKey, { ...normRv, _ts: snapTs, _wallMs: snapTs, _stamp: allRegStamp });
+              LIVE_MS_FAILED.delete(msKey);
+            }
+          } else if (!rv || rv.st === -1) {
+            if (!getFreshLiveMsRec(foldStore, msid, rk, snapTs)) {
+              LIVE_MS_FAILED.set(msKey, allRegStamp);
+            }
+          }
+        }
+        if (foldStore === "nintendo_eshop") {
+          const cnKey = `nintendo_eshop:${msid}:cn`;
+          const refSlot = (effMsRegs.hk?.st === 1 && !effMsRegs.hk?.isCatalogFallback)
+            ? ["hk", "港服"]
+            : (effMsRegs.jp?.st === 1 && !effMsRegs.jp?.isCatalogFallback)
+              ? ["jp", "日服"]
+              : (effMsRegs.us?.st === 1 && !effMsRegs.us?.isCatalogFallback)
+                ? ["us", "美服"]
+                : null;
+          if (refSlot && shouldApplyMsField(cnKey, effMsStamp)) {
+            const normRef = normalizeMultiStorePriceObj(effMsRegs[refSlot[0]], refSlot[0], Math.floor(snapTs / 1000));
+            LIVE_MS_CACHE.set(cnKey, {
+              ...normRef,
+              priceReg: refSlot[0],
+              isRefMarket: true,
+              localSt: -1,
+              mktNote: refSlot[1],
+              _ts: snapTs,
+              _wallMs: snapTs,
+              _stamp: effMsStamp,
+            });
             LIVE_MS_FAILED.delete(cnKey);
-          } else if (!getFreshLiveMsRec("nintendo_eshop", msid, "cn", snapTs)) {
-            LIVE_MS_FAILED.set(cnKey, allRegStamp);
+          } else if (!refSlot && shouldApplyMsField(cnKey, effMsStamp)) {
+            LIVE_MS_CACHE.delete(cnKey);
+            if (mergedMsData?.allOk && mergedMsData?.globalStatus === "delisted") {
+              LIVE_MS_CACHE.set(cnKey, { st: 2, _ts: snapTs, _wallMs: snapTs, _stamp: effMsStamp });
+              LIVE_MS_FAILED.delete(cnKey);
+            } else {
+              LIVE_MS_FAILED.set(cnKey, effMsStamp);
+            }
           }
         }
       }
-      syncVisibleMultiStorePricePanels(foldStore, msid);
+      const postMsData = overlayLiveMsOntoNonSteamAllRegData(foldStore, msid, mergedMsData, backfillOpts) || mergedMsData;
+      if (postMsData && (postMsData.ok || postMsData.globalStatus === "retail_only" || postMsData.globalStatus === "catalog_fallback")) {
+        ALL_REGIONS_CACHE.set(cacheKey, postMsData);
+      }
+      data = postMsData;
+      Object.assign(regs, postMsData?.regions || {});
+      syncVisibleMultiStorePricePanels(foldStore, msid, false);
       const nextMsActSig = fetchedFresh ? offerInfoSig(getMultiStoreOfferInfo(foldStore, msid, activeRegion)) : prevMsActSig;
       if (fetchedFresh && nextMsActSig !== prevMsActSig) {
         updateRegionUI();
@@ -12543,14 +12912,21 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         }
       }
       if (foldEl.dataset.reqSeq !== String(reqSeq)) return;
+    } else if (!isSteamFold && data && typeof data === "object") {
+      data = recomputeNonSteamAllRegData(data, regs, { store: foldStore });
     }
     if (foldEl.dataset.reqSeq !== String(reqSeq) || !foldEl.isConnected) return;
-    renderAllRegionsFoldDom(foldEl, foldStore, data, regs, "", null);
+    renderAllRegionsFoldDom(foldEl, foldStore, data, { ...(data?.regions || regs) }, "", null);
   } catch {
     if (foldEl.dataset.reqSeq !== String(reqSeq) || !foldEl.isConnected) return;
     const nowCatchMs = Date.now();
     const cachedFallback = ALL_REGIONS_CACHE.get(cacheKey);
-    const validCachedFallback = (cachedFallback && cachedFallback.ok && nowCatchMs - (cachedFallback._cachedAt || 0) <= LIVE_QUOTE_TTL_MS && (cachedFallback.okCount ?? 0) > 0)
+    const validCachedFallback = (
+      cachedFallback
+      && (cachedFallback.ok || cachedFallback.globalStatus === "retail_only" || cachedFallback.globalStatus === "catalog_fallback")
+      && nowCatchMs - (cachedFallback._cachedAt || 0) <= LIVE_QUOTE_TTL_MS
+      && ((cachedFallback.okCount ?? 0) > 0 || cachedFallback.globalStatus === "retail_only" || cachedFallback.globalStatus === "catalog_fallback")
+    )
       ? cachedFallback
       : null;
     if (isSteamFold) {
@@ -12577,17 +12953,22 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       updateRegionUI();
     } else {
       if (msid) evictExpiredMultiStoreCache(foldStore, msid, nowCatchMs);
-      if (validCachedFallback && validCachedFallback.regions) {
+      const rawMsSnapFb = foldEl._msAllRegSnap?.cacheKey === cacheKey ? foldEl._msAllRegSnap : null;
+      const validMsSnapFb = (rawMsSnapFb?.data && nowCatchMs - (rawMsSnapFb._cachedAt || rawMsSnapFb.data._cachedAt || 0) <= LIVE_QUOTE_TTL_MS)
+        ? rawMsSnapFb
+        : null;
+      const fbMsData = validCachedFallback || validMsSnapFb?.data || null;
+      if (fbMsData && fbMsData.regions) {
         foldEl.dataset.loaded = "1";
-        renderAllRegionsFoldDom(foldEl, foldStore, validCachedFallback, { ...validCachedFallback.regions }, "", null);
+        renderAllRegionsFoldDom(foldEl, foldStore, fbMsData, { ...fbMsData.regions }, "", null);
         if (msid) {
-          syncVisibleMultiStorePricePanels(foldStore, msid);
+          syncVisibleMultiStorePricePanels(foldStore, msid, false);
           updateRegionUI();
         }
         return;
       }
       if (msid) {
-        syncVisibleMultiStorePricePanels(foldStore, msid);
+        syncVisibleMultiStorePricePanels(foldStore, msid, false);
         updateRegionUI();
       }
     }
@@ -12625,18 +13006,39 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
       }
     }
   } else {
-    foldEl._msAllRegSnap = { foldStore, data, regs: { ...regs }, cacheKey: foldEl.dataset.allregKey || "", _cachedAt: data?._cachedAt || Date.now() };
+    const foldMsid = foldEl.dataset.allregMsid || "";
+    const foldCacheKey = foldEl.dataset.allregKey || "";
+    if (foldMsid) {
+      data = overlayLiveMsOntoNonSteamAllRegData(foldStore, foldMsid, data, null, Date.now()) || data;
+      Object.assign(regs, data.regions || {});
+      if (foldCacheKey && ALL_REGIONS_CACHE.has(foldCacheKey)) {
+        const prevC = ALL_REGIONS_CACHE.get(foldCacheKey);
+        if (prevC && Date.now() - (prevC._cachedAt || 0) <= LIVE_QUOTE_TTL_MS) {
+          ALL_REGIONS_CACHE.set(foldCacheKey, { ...data, _cachedAt: prevC._cachedAt });
+        } else {
+          ALL_REGIONS_CACHE.delete(foldCacheKey);
+        }
+      }
+    }
+    foldEl._msAllRegSnap = { foldStore, data, regs: { ...regs }, cacheKey: foldCacheKey, _cachedAt: data?._cachedAt || Date.now() };
   }
   const isRetailGlobal = data.globalStatus === "retail_only" || data.globalStatus === "noprice_or_retail";
   const isNopriceGlobal = data.globalStatus === "noprice";
+  const isCatalogFallbackGlobal = data.globalStatus === "catalog_fallback";
   const regionPool = foldStore === "steam"
     ? GLOBAL_REGIONS_LIST.filter(rm => STEAM_NATIVE_REGS.has(rm.code))
     : GLOBAL_REGIONS_LIST.filter(rm => Object.prototype.hasOwnProperty.call(regs, rm.code));
   const totR = data.totalRegions || regionPool.length || STEAM_NATIVE_REGS.size;
   const okR = data.okCount ?? totR;
   const low = data.lowest;
-  const allCheckedLive = okR === totR && (data.liveCount ?? 0) === totR;
-  const lowPrefix = okR === totR ? "最低付费价" : "已查地区最低价";
+  const hasUnknownLivePrice = regionPool.some(rm => {
+    const rc = regs[rm.code];
+    return rc && (rc.st === 1 || rc.st === "live") && (rc.pk === "unknown" || (!rc.free && rc.pk !== "free" && rc.pk !== "noprice" && !rc.fmt));
+  });
+  const hasCatalogFallbackPrice = regionPool.some(rm => Boolean(regs[rm.code]?.isCatalogFallback));
+  const allPricesConfirmed = okR === totR && !hasUnknownLivePrice && !hasCatalogFallbackPrice && data.allOk !== false;
+  const allCheckedLive = allPricesConfirmed && (data.liveCount ?? 0) === totR;
+  const lowPrefix = allPricesConfirmed ? "最低付费价" : "已查地区最低价";
   const normSt = s => (s === 1 || s === "live" ? "live" : s === 3 || s === "upcoming" ? "upcoming" : s === 2 || s === "delisted" ? "delisted" : s === 0 || s === "locked" ? "locked" : "unknown");
   const upcomingPoolCount = regionPool.filter(rm => normSt((regs[rm.code] || { st: -1 }).st) === "upcoming").length;
   const allCheckedUpcoming = okR === totR && upcomingPoolCount === totR;
@@ -12648,6 +13050,9 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
       inlineStatEl.innerHTML = `实体卡带或外设套装发行（无单独数字版标价） · 展开查看 ▾`;
     } else if (isNopriceGlobal) {
       inlineStatEl.innerHTML = `数字商店暂无单独售价 · 展开查看 ▾`;
+    } else if (isCatalogFallbackGlobal) {
+      const catLowInline = low ? ` · 目录参考最低：${esc(low.name)} ${esc(low.fmt)}（约 ¥${Number(low.cny).toFixed(1)}）` : "";
+      inlineStatEl.innerHTML = `暂未查到实时价格${catLowInline} · 展开查看 ▾`;
     } else if (data.globalStatus === "delisted") {
       inlineStatEl.innerHTML = `各地区均已下架 · 展开查看 ▾`;
     } else if (data.globalStatus === "upcoming") {
@@ -12666,21 +13071,23 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
     ? `<span class="badge badge-retail">实体卡带或外设套装发行 · 数字商店无单独售价</span>`
     : isNopriceGlobal
       ? `<span class="badge badge-subtle">数字商店暂无单独标价</span>`
-      : data.globalStatus === "delisted"
-        ? `<span class="badge badge-delisted">所查地区均无在售价格</span>`
-        : data.globalStatus === "upcoming"
-          ? `<span class="badge badge-upcoming">${allCheckedUpcoming ? "即将发售（暂未公布价格）" : "部分地区即将发售"}</span>`
-          : data.globalStatus === "unknown"
-            ? `<span class="badge badge-retro">已查询地区暂无价格（部分地区未返回结果）</span>`
-            : allCheckedLive
-              ? `<span class="badge badge-steam-link">所查地区均在售</span>`
-              : `<span class="badge badge-steam-link">${data.liveCount ?? 0} 个地区在售</span>`;
+      : isCatalogFallbackGlobal
+        ? `<span class="badge badge-retro">实时查询未返回结果（以下为目录参考价）</span>`
+        : data.globalStatus === "delisted"
+          ? `<span class="badge badge-delisted">所查地区均无在售价格</span>`
+          : data.globalStatus === "upcoming"
+            ? `<span class="badge badge-upcoming">${allCheckedUpcoming ? "即将发售（暂未公布价格）" : "部分地区即将发售"}</span>`
+            : data.globalStatus === "unknown"
+              ? `<span class="badge badge-retro">已查询地区暂无价格（部分地区未返回结果）</span>`
+              : allCheckedLive
+                ? `<span class="badge badge-steam-link">所查地区均在售</span>`
+                : `<span class="badge badge-steam-link">${data.liveCount ?? 0} 个地区在售</span>`;
   const lockBadge = (data.lockedCount ?? 0) > 0 && data.globalStatus === "live"
     ? `<span class="badge badge-cn-locked">${data.lockedCount} 个地区不可购买</span>`
     : "";
   const lowD = low ? Math.max(0, Math.round(Number(low.d) || 0)) : 0;
   const lowBadge = low
-    ? `<span class="badge badge-share" title="按参考汇率折算人民币价格">${lowPrefix}：${esc(low.name)} ${esc(low.fmt)}（约 ¥${Number(low.cny).toFixed(1)}${lowD ? ` · -${lowD}%` : ""}${low.isCatalogFallback ? " · 目录参考价" : ""}）</span>`
+    ? `<span class="badge badge-share" title="按参考汇率折算人民币价格">${isCatalogFallbackGlobal ? "目录参考最低" : lowPrefix}：${esc(low.name)} ${esc(low.fmt)}（约 ¥${Number(low.cny).toFixed(1)}${lowD ? ` · -${lowD}%` : ""}${!isCatalogFallbackGlobal && low.isCatalogFallback ? " · 目录参考价" : ""}）</span>`
     : "";
   const effSteamCurKey = STEAM_NATIVE_REGS.has(activeRegion) ? activeRegion : "eu";
   const baselineSubId = foldStore === "steam"
@@ -12692,11 +13099,7 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
   const subDiffMetaBadge = distinctSubs.size > 1
     ? `<span class="badge badge-gold" title="不同地区在售的 Steam 结算包（SubID）不完全相同，可能存在语言支持、内容删减或运行地区差异">跨区结算包 ${distinctSubs.size} 种${baselineSubId ? `（基准 Sub #${baselineSubId}）` : ""}</span>`
     : "";
-  const hasUnknownLivePrice = regionPool.some(rm => {
-    const rc = regs[rm.code];
-    return rc && (rc.st === 1 || rc.st === "live") && (rc.pk === "unknown" || (!rc.free && rc.pk !== "free" && rc.pk !== "noprice" && !rc.fmt));
-  });
-  const retryBtn = (okR < totR || hasUnknownLivePrice)
+  const retryBtn = (!allPricesConfirmed || data.globalStatus === "unknown" || isCatalogFallbackGlobal)
     ? `<button type="button" class="btn-retry-allreg badge badge-subtle" style="cursor:pointer">↻ 重新查询</button>`
     : "";
 
@@ -12809,9 +13212,10 @@ function refreshLoadedAllRegionsFoldsInRoot(root = document) {
   }
 }
 
-function syncVisibleMultiStorePricePanels(store, msid) {
+function syncVisibleMultiStorePricePanels(store, msid, refreshFolds = true) {
   if (!store || !msid) return;
   const sMsid = String(msid).trim().toLowerCase();
+  const nowSyncMs = Date.now();
   const rEl = $("#release-detail-container");
   if (rEl && !$("#view-release")?.hidden) {
     const renderedRid = rEl.dataset?.renderedReleaseId || "";
@@ -12830,6 +13234,16 @@ function syncVisibleMultiStorePricePanels(store, msid) {
       }
     }
   }
+  if (refreshFolds) {
+    for (const [ck, cVal] of [...ALL_REGIONS_CACHE.entries()]) {
+      if (!ck.startsWith(`${store}:`)) continue;
+      if (String(cVal?._msid || "").trim().toLowerCase() !== sMsid && !ck.toLowerCase().startsWith(`${store}:${sMsid}`)) continue;
+      if (cVal && cVal.regions && nowSyncMs - (cVal._cachedAt || 0) <= LIVE_QUOTE_TTL_MS) {
+        const overlaid = overlayLiveMsOntoNonSteamAllRegData(store, msid, cVal, null, nowSyncMs);
+        if (overlaid) ALL_REGIONS_CACHE.set(ck, overlaid);
+      }
+    }
+  }
   for (const root of [rEl, $("#work-detail-container")]) {
     if (!root || root.closest("section")?.hidden) continue;
     for (const msGridEl of $$(".ms-reg-price-grid[data-msid]", root)) {
@@ -12839,6 +13253,26 @@ function syncVisibleMultiStorePricePanels(store, msid) {
           msGridEl.dataset.msid,
           Number(msGridEl.dataset.baseSt || 1)
         );
+      }
+    }
+    if (refreshFolds) {
+      for (const foldEl of $$('.all-regions-fold[data-loaded="1"]', root)) {
+        if ((foldEl.dataset.allregStore || "") !== store) continue;
+        if (String(foldEl.dataset.allregMsid || "").trim().toLowerCase() !== sMsid) continue;
+        const curKey = foldEl.dataset.allregKey || "";
+        const msSnap = foldEl._msAllRegSnap;
+        const cEnt = curKey ? ALL_REGIONS_CACHE.get(curKey) : null;
+        const freshData = (cEnt && nowSyncMs - (cEnt._cachedAt || 0) <= LIVE_QUOTE_TTL_MS)
+          ? cEnt
+          : (msSnap && msSnap.cacheKey === curKey && nowSyncMs - (msSnap._cachedAt || 0) <= LIVE_QUOTE_TTL_MS ? msSnap.data : null);
+        if (freshData && freshData.regions && foldEl.querySelector(".all-regions-grid")) {
+          const wasInflight = Boolean(foldEl.dataset.inflightKey);
+          renderAllRegionsFoldDom(foldEl, store, freshData, { ...freshData.regions }, "", null);
+          if (wasInflight) {
+            const inl = $(".all-reg-inline-stat", foldEl);
+            if (inl) inl.textContent = "正在查询各地区价格… ▾";
+          }
+        }
       }
     }
   }
@@ -13016,18 +13450,22 @@ function renderMultiStoreFourRegionCardsInnerHtml(store, extId, baseStCode) {
       stateLine = `暂未收录${m.name}商店编号与标价`;
     } else if (inf.priceKind === "free") {
       priceLine = "免费";
+      if (inf.isCatalogFallback) stateLine = "目录参考价（实时查询未返回）";
     } else if (inf.priceKind === "noprice") {
       stateLine = "暂无单独数字版售价";
     } else if (inf.priceKind === "sale") {
       isSale = true;
       const dPct = Math.max(0, Math.round(Number(inf.discPct) || 0));
-      stateLine = `${inf.mktNote ? `${inf.mktNote} · ` : ""}特卖 -${dPct}%`;
+      stateLine = inf.isCatalogFallback
+        ? `目录参考价 · 特卖 -${dPct}%（实时查询未返回）`
+        : `${inf.mktNote ? `${inf.mktNote} · ` : ""}特卖 -${dPct}%`;
       priceLine = inf.fmtOverride || fmtRegPrice(inf.priceReg || rk, inf.finalVal);
       const origS = inf.fmtOrigOverride || fmtRegPrice(inf.priceReg || rk, inf.origVal, false);
       const endS = fmtSaleEnd(inf.endTs);
       subLine = [origS ? `原价 ${origS}` : "", endS ? `截止 ${endS}` : ""].filter(Boolean).join(" · ");
     } else if (inf.priceKind === "regular") {
       priceLine = inf.fmtOverride || fmtRegPrice(inf.priceReg || rk, inf.finalVal);
+      if (inf.isCatalogFallback) stateLine = "目录参考价（实时查询未返回）";
     } else if (inf?.livePendingOrFailed) {
       priceLine = "待查询";
       stateLine = "暂未查到价格";
