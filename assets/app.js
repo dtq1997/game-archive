@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-27";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-28";
 
 const ASSET_VER = (() => {
   try {
@@ -386,6 +386,13 @@ const FACET_CHIP_LABELS = {
     online_vs: "在线对战",
     single: "单人可玩",
     single_only: "纯单人作品",
+  },
+  dur: {
+    short: "短篇 (<5h)",
+    medium: "中短篇 (5–15h)",
+    long: "中长篇 (15–40h)",
+    xlong: "长篇 (40h+)",
+    open: "无固定主线",
   },
 };
 
@@ -3094,8 +3101,14 @@ function hydrateWork(row, isVnSpecialist = false) {
   };
 
   if (isVnSpecialist) {
-    const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw, taxNumsRaw] = row;
+    const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw, taxNumsRaw, ptRaw] = row;
     const mpPacked = mpPackedRaw ?? 0;
+    const ptFlags = Array.isArray(ptRaw) ? (ptRaw[1] || 0) : 0;
+    const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 10 : null;
+    const ptMode = ptFlags & 7;
+    const ptBucket = (ptFlags >> 3) & 7;
+    const ptLow = Boolean(ptFlags & 64);
+    const ptSig = Array.isArray(ptRaw) ? `${ptRaw[0]}:${ptRaw[1]}` : "";
     const { taxSet, displayGenres } = reconstructTax(taxNumsRaw, mpPacked, true);
     return {
       id, title, subtitle, year, cov, icon: null,
@@ -3109,14 +3122,21 @@ function hydrateWork(row, isVnSpecialist = false) {
       specMask: 0, specHl: null, poolMask: 0, poolTags: [],
       resSeriesIds: [], resGroupMask: 0,
       mpPacked,
+      ptMain, ptMode, ptBucket, ptLow, ptSig,
       acq: acq ?? null, acqMask: acqMask ?? 0,
       tier: "specialist_vn",
       _search: null,
       _searchParts: [title, subtitle, dev, acq?.[1]],
     };
   }
-  const [id, title, subtitle, year, cov, icon, taxOrGenresRaw, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic, mpPackedRaw] = row;
+  const [id, title, subtitle, year, cov, icon, taxOrGenresRaw, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic, mpPackedRaw, ptRaw] = row;
   const mpPacked = mpPackedRaw ?? 0;
+  const ptFlags = Array.isArray(ptRaw) ? (ptRaw[1] || 0) : 0;
+  const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 10 : null;
+  const ptMode = ptFlags & 7;
+  const ptBucket = (ptFlags >> 3) & 7;
+  const ptLow = Boolean(ptFlags & 64);
+  const ptSig = Array.isArray(ptRaw) ? `${ptRaw[0]}:${ptRaw[1]}` : "";
   const isTaxNums = Array.isArray(taxOrGenresRaw) && (taxOrGenresRaw.length === 0 || typeof taxOrGenresRaw[0] === "number");
   const { taxSet, displayGenres } = isTaxNums
     ? reconstructTax(taxOrGenresRaw, mpPacked, false)
@@ -3199,6 +3219,7 @@ function hydrateWork(row, isVnSpecialist = false) {
     resSeriesIds,
     resGroupMask,
     mpPacked,
+    ptMain, ptMode, ptBucket, ptLow, ptSig,
     acq: acq ?? null,
     acqMask: acqMask ?? 0,
     tier: "mainstream",
@@ -3342,6 +3363,165 @@ function matchesResVal(w, rv) {
   return Boolean(w.resSeriesIds?.includes(rv));
 }
 
+const VN_BUCKET_LABELS = {
+  1: "2 小时以内",
+  2: "约 2–10 小时",
+  3: "约 10–30 小时",
+  4: "约 30–50 小时",
+  5: "50 小时以上",
+};
+const VN_BUCKET_SHORT = {
+  1: "<2h",
+  2: "2–10h",
+  3: "10–30h",
+  4: "30–50h",
+  5: "50h+",
+};
+
+function fmtPlaytimeHours(h) {
+  if (!(h > 0)) return "";
+  if (h < 1) {
+    const mins = Math.max(5, Math.round((h * 60) / 5) * 5);
+    return `约 ${mins} 分钟`;
+  }
+  if (h < 20) {
+    const r = Math.round(h * 2) / 2;
+    return `${Number.isInteger(r) ? r : r.toFixed(1)} 小时`;
+  }
+  return `${Math.round(h)} 小时`;
+}
+
+function formatCardPlaytime(w, verbose = false) {
+  if (!w || !w.ptMode) return "";
+  if ((w.ptMode === 1 || w.ptMode === 2 || w.ptMode === 3) && w.ptMain > 0) {
+    if (verbose) {
+      const pfx = w.ptMode === 2 ? "首通" : w.ptMode === 3 ? "全通" : "主线";
+      return `${pfx} ${fmtPlaytimeHours(w.ptMain)}`;
+    }
+    if (w.ptMain < 1) {
+      const mins = Math.max(5, Math.round((w.ptMain * 60) / 5) * 5);
+      return `约${mins}分`;
+    }
+    if (w.ptMain < 20) {
+      const r = Math.round(w.ptMain * 2) / 2;
+      return `${Number.isInteger(r) ? r : r.toFixed(1)}h`;
+    }
+    return `${Math.round(w.ptMain)}h`;
+  }
+  if (w.ptMode === 4 && w.ptBucket > 0) {
+    return verbose ? (VN_BUCKET_LABELS[w.ptBucket] || "") : (VN_BUCKET_SHORT[w.ptBucket] || "");
+  }
+  if (w.ptMode === 5) {
+    return verbose ? "无固定主线" : "";
+  }
+  return "";
+}
+
+function matchesDurVal(w, dv) {
+  if (!dv) return true;
+  if (!w || !w.ptMode) return false;
+  if (dv === "open") return w.ptMode === 5;
+  if ((w.ptMode === 1 || w.ptMode === 2 || w.ptMode === 3) && w.ptMain > 0) {
+    if (dv === "short") return w.ptMain < 5;
+    if (dv === "medium") return w.ptMain >= 5 && w.ptMain < 15;
+    if (dv === "long") return w.ptMain >= 15 && w.ptMain < 40;
+    if (dv === "xlong") return w.ptMain >= 40;
+    return false;
+  }
+  if (w.ptMode === 4 && w.ptBucket > 0) {
+    if (dv === "short") return w.ptBucket === 1;
+    if (dv === "medium") return w.ptBucket === 2;
+    if (dv === "long") return w.ptBucket === 3;
+    if (dv === "xlong") return w.ptBucket === 4 || w.ptBucket === 5;
+    return false;
+  }
+  return false;
+}
+
+function workDurSortTuple(w, dir) {
+  if (!w || !w.ptMode) return [3, 0, -getWorkRankScore(w)];
+  if ((w.ptMode === 1 || w.ptMode === 2 || w.ptMode === 3) && w.ptMain > 0) {
+    return [w.ptLow ? 1 : 0, dir * w.ptMain, -getWorkRankScore(w)];
+  }
+  if (w.ptMode === 4 && w.ptBucket > 0) {
+    return [2, dir * w.ptBucket, -getWorkRankScore(w)];
+  }
+  return [3, 0, -getWorkRankScore(w)];
+}
+
+function renderWorkPlaytimeHtml(detail, summary) {
+  const pt = detail?.pt || null;
+  if (!pt) {
+    if (summary?.ptMode === 5) {
+      return {
+        stripHtml: "",
+        kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>无固定通关流程 <span class="pt-inline-note">（按单局对战或自由游玩计）</span></dd></div>`,
+      };
+    }
+    return { stripHtml: "", kvRowHtml: "" };
+  }
+  if (pt.m === "open") {
+    return {
+      stripHtml: "",
+      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>无固定通关流程 <span class="pt-inline-note">（按单局对战或自由游玩计）</span></dd></div>`,
+    };
+  }
+  if (pt.m === "vn_est") {
+    const bText = VN_BUCKET_LABELS[pt.b] || "";
+    if (!bText) return { stripHtml: "", kvRowHtml: "" };
+    return {
+      stripHtml: "",
+      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>${esc(bText)} <span class="pt-inline-note">（VNDB 篇幅分档，暂无实测均值）</span></dd></div>`,
+    };
+  }
+  const cells = [];
+  if (pt.m === "vn") {
+    if (pt.t1 > 0) cells.push(["全通均值", fmtPlaytimeHours(pt.t1), true]);
+    if (pt.tf > 0) cells.push(["快读推进", fmtPlaytimeHours(pt.tf), false]);
+    if (pt.t2 > 0) cells.push(["常规阅读", fmtPlaytimeHours(pt.t2), false]);
+    if (pt.t3 > 0) cells.push(["细读全收集", fmtPlaytimeHours(pt.t3), false]);
+  } else if (pt.m === "loop") {
+    if (pt.t1 > 0) cells.push(["首通目标", fmtPlaytimeHours(pt.t1), true]);
+    if (pt.t2 > 0) cells.push(["深度游玩", fmtPlaytimeHours(pt.t2), false]);
+    if (pt.t3 > 0) cells.push(["全收集", fmtPlaytimeHours(pt.t3), false]);
+  } else {
+    const isIgdbTri = pt.s === "igdb" && pt.t1 > 0 && pt.t2 > 0;
+    const l1 = isIgdbTri ? "仅推主线" : "主线通关";
+    const l2 = isIgdbTri ? "常规通关" : "主线 + 支线";
+    const l3 = "全收集";
+    if (pt.t1 > 0) cells.push([l1, fmtPlaytimeHours(pt.t1), true]);
+    if (pt.t2 > 0) cells.push([l2, fmtPlaytimeHours(pt.t2), false]);
+    if (pt.t3 > 0) cells.push([l3, fmtPlaytimeHours(pt.t3), false]);
+  }
+  if (!cells.length) return { stripHtml: "", kvRowHtml: "" };
+  let srcNote = "多源校核参考";
+  if (pt.s === "vndb") {
+    srcNote = pt.n ? `VNDB ${fmtNum(pt.n)} 人实测${pt.low ? " · 样本较少" : ""}` : "VNDB 玩家实测";
+  } else if (pt.s === "hltb") {
+    srcNote = "HLTB 玩家统计";
+  } else if (pt.s === "igdb") {
+    srcNote = `${pt.n ? `IGDB ${fmtNum(pt.n)} 人统计` : "IGDB 玩家统计"}${pt.low ? " · 样本较少" : ""}`;
+  }
+  if (cells.length === 1) {
+    return {
+      stripHtml: "",
+      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd><strong>${esc(cells[0][0])} ${esc(cells[0][1])}</strong> <span class="pt-inline-note">（${esc(srcNote)}）</span></dd></div>`,
+    };
+  }
+  return {
+    stripHtml: `<div class="playtime-strip" aria-label="游玩时长参考">
+      <div class="playtime-strip-head">
+        <span class="playtime-strip-title">游玩时长</span>
+        <span class="playtime-strip-src">${esc(srcNote)}</span>
+      </div>
+      <div class="playtime-strip-grid">
+        ${cells.map(([lbl, val, isPri]) => `<div class="playtime-cell${isPri ? " is-primary" : ""}"><span class="playtime-cell-lbl">${esc(lbl)}</span><strong class="playtime-cell-val">${esc(val)}</strong></div>`).join("")}
+      </div>
+    </div>`,
+    kvRowHtml: "",
+  };
+}
+
 function matchesSingleWorkPreds(w, f, skipYear = false) {
   if (!w) return false;
   const serSet = f.seriesSet instanceof Set ? f.seriesSet : (f.series ? new Set([f.series]) : new Set());
@@ -3360,6 +3540,8 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
   const xgserSet = f.xgseries instanceof Set ? f.xgseries : new Set();
   const yrSet = skipYear ? new Set() : (f.years instanceof Set ? f.years : (f.year ? new Set([f.year]) : new Set()));
   const xyrSet = skipYear ? new Set() : (f.xyears instanceof Set ? f.xyears : new Set());
+  const durSet = f.durs instanceof Set ? f.durs : (f.dur ? new Set([f.dur]) : new Set());
+  const xdurSet = f.xdurs instanceof Set ? f.xdurs : new Set();
 
   // 1. Series + Award (preserve exact joint series+award semantics when both positive sets are active!)
   if (serSet.size > 0) {
@@ -3412,13 +3594,17 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
   for (const xy of xyrSet) {
     if (matchesYearFilter(w.year, xy)) return false;
   }
+  if (durSet.size > 0 && ![...durSet].some(dv => matchesDurVal(w, dv))) return false;
+  for (const xdv of xdurSet) {
+    if (matchesDurVal(w, xdv)) return false;
+  }
   return true;
 }
 
 function hasAnyNegWorkFilter(f) {
   return Boolean(
     f.xawards?.size || f.xseries?.size || f.xdoms?.size
-    || f.xquals?.size || f.xres?.size || f.xgenres?.size || f.xgseries?.size
+    || f.xquals?.size || f.xres?.size || f.xgenres?.size || f.xgseries?.size || f.xdurs?.size
   );
 }
 
@@ -3432,6 +3618,7 @@ function matchesNegWorkVeto(w, f) {
   for (const xrv of (f.xres || [])) if (matchesResVal(w, xrv)) return true;
   for (const xg of (f.xgenres || [])) if (matchesWorkTaxon(w, xg)) return true;
   for (const xgs of (f.xgseries || [])) if (workMatchesGameSeries(w.id, xgs)) return true;
+  for (const xdur of (f.xdurs || [])) if (matchesDurVal(w, xdur)) return true;
   return false;
 }
 
@@ -4146,6 +4333,8 @@ function parseFacetsFromParams(viewName, params) {
     xgenres: new Set([...splitCsvSet(params.get("xtag")), ...splitCsvSet(params.get("xgenre"))].map(resolveTaxonFilterKey).filter(Boolean)),
     years: splitCsvSet(rawYr),
     xyears: splitCsvSet(params.get("xyear")),
+    durs: splitCsvSet(params.get("dur")),
+    xdurs: splitCsvSet(params.get("xdur")),
 
     stores: splitCsvSet(params.get("store")),
     xstores: splitCsvSet(params.get("xstore")),
@@ -4230,7 +4419,7 @@ function parseFacetsFromParams(viewName, params) {
   // Ensure disjoint positive vs negative within each facet (negative wins if both supplied)
   for (const [pos, neg] of [
     [f.rkinds, f.xrkinds], [f.awards, f.xawards], [f.seriesSet, f.xseries], [f.gseriesSet, f.xgseries], [f.doms, f.xdoms],
-    [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.stores, f.xstores],
+    [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.durs, f.xdurs], [f.stores, f.xstores],
     [f.prods, f.xprods], [f.avails, f.xavails], [f.deals, f.xdeals], [f.owns, f.xowns], [f.mps, f.xmps], [f.systems, f.xsystems],
   ]) {
     for (const x of neg) pos.delete(x);
@@ -4248,6 +4437,7 @@ function syncSingleFacetMirrors(f) {
   f.res = firstSetVal(f.resSet);
   f.genre = firstSetVal(f.genres);
   f.year = firstSetVal(f.years);
+  f.dur = firstSetVal(f.durs);
   f.store = firstSetVal(f.stores);
   f.prod = firstSetVal(f.prods);
   f.avail = firstSetVal(f.avails);
@@ -4279,6 +4469,7 @@ function facetsToParams(f, mode) {
   emitPair("res", "xres", f.resSet, f.xres);
   emitPair("tag", "xtag", f.genres, f.xgenres);
   emitPair("year", "xyear", f.years, f.xyears);
+  emitPair("dur", "xdur", f.durs, f.xdurs);
   if (mode === "works" && f.incVn) p.set("vn", "1");
   emitPair("store", "xstore", f.stores, f.xstores);
   emitPair("prod", "xprod", f.prods, f.xprods);
@@ -5522,7 +5713,22 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
   const deckToShow = versToDisplay.length ? deckOwned : w.deck;
   const platText = w.plats.slice(0, 3).map(p => SYS_SHORT[p] || p).join(" · ") + (w.plats.length > 3 ? ` +${w.plats.length - 3}` : "");
   const hasCardAcq = Boolean(showAcq && verSummary.cardAcq);
-  const rightMeta = hasCardAcq ? verSummary.cardAcq : formatQualityMeta(w, platText);
+  const inCollView = $("#view-collection")?.hidden === false;
+  const activeSortNow = inCollView ? ($("#coll-sort")?.value || "") : (ACTIVE_FACETS?.sort || "");
+  const durSortActive = activeSortNow === "dur_asc" || activeSortNow === "dur_desc";
+  const durFilterActive = inCollView ? Boolean($("#coll-dur")?.value) : Boolean(ACTIVE_FACETS?.durs?.size);
+  const qualMetaText = formatQualityMeta(w, platText);
+  let rightMeta = "";
+  if (durSortActive || durFilterActive) {
+    const ptVerbose = formatCardPlaytime(w, true);
+    const qBrief = formatQualityMeta(w, "");
+    rightMeta = ptVerbose ? (qBrief ? `${ptVerbose} · ${qBrief}` : ptVerbose) : (hasCardAcq ? verSummary.cardAcq : qualMetaText);
+  } else if (hasCardAcq) {
+    rightMeta = verSummary.cardAcq;
+  } else {
+    const ptShort = (!w.ptLow || w.ptMode === 4) ? formatCardPlaytime(w, false) : "";
+    rightMeta = ptShort ? (qualMetaText ? `${qualMetaText} · ${ptShort}` : ptShort) : qualMetaText;
+  }
   const stLink = workAcquisitionHtml(w, true, showOwnedPrice, matchedSteamOff, matchedMsOff);
   const multiSteamBadge = (!ACTIVE_FACETS?.xstores?.has("steam") && w.stAll.length > 1) ? `<span class="badge badge-subtle" title="关联 ${w.stAll.length} 个 Steam 版本或合集商品">${w.stAll.length} 个 Steam 商品</span>` : "";
   const inCatalogView = $("#view-catalog")?.hidden === false;
@@ -5597,6 +5803,7 @@ function renderGameTable(items, getVers = w => w.ownVers, getSteamOff = () => nu
     const stLink = workAcquisitionHtml(w, false, true, getSteamOff(w), getMsOff(w));
     const hlHtml = effectiveWorkAwardLines(w).map(h => `<div class="table-award-hl">${esc(h)}</div>`).join("");
     const qualTag = formatQualityMeta(w, "");
+    const ptTableLbl = formatCardPlaytime(w, true);
     const ownStatusPill = directVers.length
       ? shareBadgeFromVers(directVers, false)
       : ownsOtherOnly
@@ -5614,7 +5821,7 @@ function renderGameTable(items, getVers = w => w.ownVers, getSteamOff = () => nu
           </span>
         </a>
       </td>
-      <td>${w.year ?? "—"}</td>
+      <td>${w.year ?? "—"}${ptTableLbl ? `<div style="font-size:0.74rem;color:#64748b;margin-top:2px;white-space:nowrap">${esc(ptTableLbl)}</div>` : ""}</td>
       <td>${esc(w.plats.slice(0, 4).map(p => SYS_SHORT[p] || p).join("、")) || "—"}</td>
       <td>
         ${awardBadgeHtml(w.wins, w.noms, w.awMask, w.awBrk) || (w.thinky ? `<span class="badge badge-thinky">Thinky 精选</span>` : "") || (qualTag ? `<span class="badge badge-subtle">${esc(qualTag)}</span>` : "—")}
@@ -6114,6 +6321,13 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
     copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (a.year ?? 0) - (b.year ?? 0) || cmpZh(a.title, b.title));
   } else if (mode === "rating") {
     copy.sort((a, b) => getWorkRatingScore(b) - getWorkRatingScore(a) || getWorkRankScore(b) - getWorkRankScore(a) || cmpZh(a.title, b.title));
+  } else if (mode === "dur_asc" || mode === "dur_desc") {
+    const dir = mode === "dur_asc" ? 1 : -1;
+    copy.sort((a, b) => {
+      const ta = workDurSortTuple(a, dir);
+      const tb = workDurSortTuple(b, dir);
+      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a.title, b.title);
+    });
   } else if (mode === "awards") {
     copy.sort((a, b) => (b.wins * 5 + b.noms) - (a.wins * 5 + a.noms) || (b.ownVers.length ? 1 : 0) - (a.ownVers.length ? 1 : 0) || getWorkRankScore(b) - getWorkRankScore(a) || cmpZh(a.title, b.title));
   } else if (mode === "consensus") {
@@ -6173,6 +6387,14 @@ function sortReleases(list, mode) {
     });
   } else if (mode === "rating") {
     copy.sort((a, b) => computeReleaseRatingScore(b) - computeReleaseRatingScore(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
+  } else if (mode === "dur_asc" || mode === "dur_desc") {
+    const dir = mode === "dur_asc" ? 1 : -1;
+    const relDurTup = r => (r.kind === "game" && r.primaryWork) ? workDurSortTuple(r.primaryWork, dir) : [4, kindPrio[r.kind] ?? 9, 0];
+    copy.sort((a, b) => {
+      const ta = relDurTup(a);
+      const tb = relDurTup(b);
+      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a.name, b.name);
+    });
   } else if (mode === "awards") {
     copy.sort((a, b) => {
       const pa = (a.primaryWork?.wins ?? 0) * 5 + (a.primaryWork?.noms ?? 0);
@@ -6443,6 +6665,7 @@ function syncFacetControlsUI(f, mode) {
   const facetSetPairs = {
     award: [f.awards, f.xawards],
     res: [f.resSet, f.xres],
+    dur: [f.durs, f.xdurs],
     store: [f.stores, f.xstores],
     prod: [f.prods, f.xprods],
     avail: [f.avails, f.xavails],
@@ -6526,6 +6749,7 @@ function syncFacetControlsUI(f, mode) {
     return `${fLbl}：${tn.nameZh}`;
   });
   pushSetChips(f.years, f.xyears, v => `年份：${fmtYearDisp(v)}`);
+  pushSetChips(f.durs, f.xdurs, v => `时长：${FACET_CHIP_LABELS.dur[v] || v}`);
   if (mode === "works" && f.incVn) {
     chips.push({ label: "显示更多视觉小说", exc: false, flip: null, clear: () => { f.incVn = false; } });
   }
@@ -6594,7 +6818,7 @@ function isBootableWorksView(f, rawPage) {
     f.awards.size || f.xawards.size || f.seriesSet.size || f.xseries.size
     || f.gseriesSet.size || f.xgseries.size || f.doms.size || f.xdoms.size
     || f.resSet.size || f.xres.size || f.genres.size || f.xgenres.size
-    || f.years.size || f.xyears.size || f.stores.size || f.xstores.size
+    || f.years.size || f.xyears.size || f.durs.size || f.xdurs.size || f.stores.size || f.xstores.size
     || f.prods.size || f.xprods.size || f.avails.size || f.xavails.size
     || f.deals.size || f.xdeals.size || f.owns.size || f.xowns.size
     || f.systems.size || f.xsystems.size || f.mps.size || f.xmps.size
@@ -6674,9 +6898,9 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const xRelNatureTags = [...f.xgenres].filter(t => t.startsWith("rel."));
   const workOnlyGenres = new Set([...f.genres].filter(t => !t.startsWith("rel.")));
   const workOnlyXGenres = new Set([...f.xgenres].filter(t => !t.startsWith("rel.")));
-  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.gseriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size);
+  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.gseriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size || f.durs.size);
   const posWorkOnly = hasPosWorkFilter
-    ? { ...f, genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xgseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set() }
+    ? { ...f, genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xgseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set(), xdurs: new Set() }
     : null;
   const negWorkOnly = { ...f, xgenres: workOnlyXGenres };
   const hasNegWork = hasAnyNegWorkFilter(negWorkOnly);
@@ -6742,6 +6966,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
     if (xRelNatureTags.length && xRelNatureTags.some(rt => Boolean((rel.rtaxMask || 0) & (RTAX_BIT_BY_ID.get(rt) || 0)))) return false;
 
     if (hasPosWorkFilter) {
+      if (f.durs.size > 0 && rel.kind !== "game") return false;
       if (!rel.allWorks.length || !rel.allWorks.some(w => matchesSingleWorkPreds(w, posWorkOnly, true))) return false;
     }
     if (hasNegWork && rel.allWorks.some(w => matchesNegWorkVeto(w, negWorkOnly))) return false;
@@ -7040,7 +7265,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   if (visSwIds.length && needEdgeSwWork) void fetchEdgeMultiStoreItems("nintendo_eshop", visSwIds, false);
   if (visGgIds.length && needEdgeGogWork) void fetchEdgeMultiStoreItems("gog", visGgIds, false);
 
-  const hasStrictWorkOnlyPred = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.genres.size);
+  const hasStrictWorkOnlyPred = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.genres.size || f.durs.size);
   if (f.q.trim() && !hasStrictWorkOnlyPred) {
     void (async () => {
       const rawExtra = await searchFullSteamUniverse(f.q.trim());
@@ -8089,9 +8314,12 @@ function renderCollectionView(params) {
   const honor = params.get("honor") || (params.get("awarded") === "1" ? "any_award" : "");
   const mp = params.get("mp") ?? "";
   const xmps = splitCsvSet(params.get("xmp"));
+  const dur = params.get("dur") ?? "";
+  const xdurs = splitCsvSet(params.get("xdur"));
+  if (dur) xdurs.delete(dur);
   const VALID_COLL_SORTS = new Set([
     "acq_desc", "acq_asc", "prestige", "awards", "consensus", "rating",
-    "disc_desc", "price_asc", "price_desc", "newest", "oldest", "title",
+    "dur_asc", "dur_desc", "disc_desc", "price_asc", "price_desc", "newest", "oldest", "title",
   ]);
   const rawSort = params.get("sort") || "acq_desc";
   const sort = VALID_COLL_SORTS.has(rawSort) ? rawSort : "acq_desc";
@@ -8105,12 +8333,13 @@ function renderCollectionView(params) {
   form.elements.acq_year.value = acqYear;
   form.elements.honor.value = honor;
   if (form.elements.mp) form.elements.mp.value = mp;
+  if (form.elements.dur) form.elements.dur.value = dur;
   $("#coll-sort").value = sort;
 
   $$(".store-card").forEach(c => c.classList.toggle("active", c.dataset.pickStore === store));
 
   const tokens = normSearch(q).split(/\s+/).filter(Boolean);
-  $("#coll-reset").hidden = !(q || store || collTags.size || collXTags.size || share || kind || system || acqYear || honor || mp || xmps.size);
+  $("#coll-reset").hidden = !(q || store || collTags.size || collXTags.size || share || kind || system || acqYear || honor || mp || xmps.size || dur || xdurs.size);
 
   if (collMode === "works") {
     const verPred = { store, share, system, acqYear, mp, xmps };
@@ -8121,6 +8350,8 @@ function renderCollectionView(params) {
       if (collTags.size && ![...collTags].every(t => matchesWorkTaxon(w, t))) return false;
       if (collXTags.size && [...collXTags].some(xt => matchesWorkTaxon(w, xt))) return false;
       if (!matchesCollHonor(w, honor)) return false;
+      if (dur && !matchesDurVal(w, dur)) return false;
+      if (xdurs.size && [...xdurs].some(xd => matchesDurVal(w, xd))) return false;
       if (tokens.length && !tokens.every(t => workSearchText(w).includes(t))) return false;
       matchedVersMap.set(w.id, mv);
       return true;
@@ -8167,6 +8398,8 @@ function renderCollectionView(params) {
     if (workInclude.length && !linkedWorks.some(lw => workInclude.every(t => matchesWorkTaxon(lw, t)))) return false;
     if (workExclude.length && linkedWorks.some(lw => workExclude.some(xt => matchesWorkTaxon(lw, xt)))) return false;
     if (honor && !linkedWorks.some(lw => matchesCollHonor(lw, honor))) return false;
+    if (dur && (oKind !== "game" || !linkedWorks.some(lw => matchesDurVal(lw, dur)))) return false;
+    if (xdurs.size && linkedWorks.some(lw => [...xdurs].some(xd => matchesDurVal(lw, xd)))) return false;
     if ((mp || xmps.size) && !matchesMpSets(o[18] ?? 0, mp ? new Set([mp]) : null, xmps)) return false;
     if (acqYear) {
       if (acqYear === "dated" && !oAcq) return false;
@@ -8298,6 +8531,18 @@ function renderCollectionView(params) {
       return computeReleaseRatingScore({ store: oStore, kind: oKind, spct, scnt, primaryWork });
     };
     matchedOffers.sort((a, b) => offerRating(b) - offerRating(a) || cmpZh(a[2], b[2]));
+  } else if (sort === "dur_asc" || sort === "dur_desc") {
+    const dir = sort === "dur_asc" ? 1 : -1;
+    const offerDurTup = o => {
+      if (o[1] !== "game") return [4, 0, 0];
+      const w = WORK_BY_ID.get(o[11]) || (Array.isArray(o[17]) && o[17].length ? WORK_BY_ID.get(o[17][0]) : null);
+      return w ? workDurSortTuple(w, dir) : [3, 0, 0];
+    };
+    matchedOffers.sort((a, b) => {
+      const ta = offerDurTup(a);
+      const tb = offerDurTup(b);
+      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a[2], b[2]);
+    });
   } else if (sort === "disc_desc") {
     const infos = new Map(matchedOffers.map(o => [o, collOfferPriceInfo(o)]));
     matchedOffers.sort((a, b) => {
@@ -8403,7 +8648,7 @@ function syncCollFromForm(changedField = "") {
   if (collMode === "offers" || (kindV && kindV !== "game")) next.set("mode", "offers");
   const q = form.elements.q.value.trim();
   if (q) next.set("q", q);
-  for (const sel of ["store", "share", "kind", "system", "acq_year", "honor", "mp"]) {
+  for (const sel of ["store", "share", "kind", "system", "acq_year", "honor", "mp", "dur"]) {
     if (form.elements[sel]?.value) next.set(sel, form.elements[sel].value);
   }
   if (changedField === "tag") {
@@ -8417,6 +8662,7 @@ function syncCollFromForm(changedField = "") {
     if (prevXTags) next.set("xtag", prevXTags);
   }
   if (curParams.get("xmp")) next.set("xmp", curParams.get("xmp"));
+  if (changedField !== "dur" && curParams.get("xdur")) next.set("xdur", curParams.get("xdur"));
   const sort = $("#coll-sort").value;
   if (sort && sort !== "acq_desc") next.set("sort", sort);
   navigate("collection", next, true);
@@ -9722,7 +9968,6 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     effOc ? `<span class="badge badge-subtle">OpenCritic ${effOc}</span>` : "",
     effVndb ? `<span class="badge badge-subtle">VNDB ${(effVndb / 100).toFixed(2)}${effVndbV ? `（${fmtNum(effVndbV)} 人评分）` : ""}</span>` : "",
     effSpct != null ? `<span class="badge badge-subtle">Steam 好评率 ${effSpct}%（${fmtNum(effScnt)} 篇评测）</span>` : "",
-    detail.hltb ? `<span class="badge badge-subtle">主线约 ${detail.hltb.toFixed(1)} 小时</span>` : "",
   ].filter(Boolean).join("");
 
   const ownedStoreNames = [...new Set(ownVers.map(v => STORE_CHIP_LABELS[v[0]] || CATALOG.stores[v[0]] || v[0]))];
@@ -9974,6 +10219,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const mpSideHtml = renderWorkMpSideCard(detail);
   const isPureSinglePlayer = Boolean(!mpSideHtml && detail.mp && ((detail.mp.m || 0) & MP_BITS.SINGLE));
   const workTaxPanelHtml = renderWorkTaxonomyPanelHtml(detail, summary);
+  const workPt = renderWorkPlaytimeHtml(detail, summary);
   const workLineageCtx = buildWorkLineageContextHtml(detail, summary, workId);
   const seriesStripHtml = renderSeriesStripNavHtml(detail, workId);
   document.title = `${detail.t} · 游戏数据库`;
@@ -9986,11 +10232,13 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
         ${cleanNames.length ? `<p class="detail-subtitles">${esc(cleanNames.join(" / "))}</p>` : ""}
         <div class="detail-badges">${badges}</div>
         ${workTaxPanelHtml}
+        ${workPt.stripHtml}
         <dl class="kv-grid">
           <div><dt>首发日期</dt><dd>${esc(String(detail.date || summary.year || "日期不详").replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, ""))}</dd></div>
           <div><dt>开发团队</dt><dd>${esc(cleanDevs.join("、") || "未注明")}</dd></div>
           <div><dt>发行方</dt><dd>${esc(cleanPubs.join("、") || "未注明")}</dd></div>
           ${isPureSinglePlayer ? `<div><dt>游玩人数</dt><dd>单人</dd></div>` : ""}
+          ${workPt.kvRowHtml}
           ${workLineageCtx.kvRowsHtml}
           ${detail.school ? `<div style="grid-column: 1 / -1"><dt>创作院校</dt><dd>${esc(detail.school)}</dd></div>` : ""}
           ${detail.origin ? `<div style="grid-column: 1 / -1"><dt>创作背景</dt><dd>${esc(detail.origin)}</dd></div>` : ""}
@@ -12931,7 +13179,7 @@ function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null) {
       changeFlag
       && (prev.title !== fresh.title || prev.subtitle !== fresh.subtitle || prev.year !== fresh.year
         || prev.cov !== fresh.cov || prev.wins !== fresh.wins || prev.noms !== fresh.noms
-        || prev.hasDesc !== nextHasDesc)
+        || prev.hasDesc !== nextHasDesc || prev.ptSig !== fresh.ptSig)
     ) {
       changeFlag.changed = true;
     }
@@ -13426,6 +13674,7 @@ async function boot() {
       const map = {
         award: [ACTIVE_FACETS.awards, ACTIVE_FACETS.xawards],
         res: [ACTIVE_FACETS.resSet, ACTIVE_FACETS.xres],
+        dur: [ACTIVE_FACETS.durs, ACTIVE_FACETS.xdurs],
         store: [ACTIVE_FACETS.stores, ACTIVE_FACETS.xstores],
         prod: [ACTIVE_FACETS.prods, ACTIVE_FACETS.xprods],
         avail: [ACTIVE_FACETS.avails, ACTIVE_FACETS.xavails],
