@@ -991,6 +991,67 @@ function isStampNewer(a, b) {
 
 const LIVE_QUOTE_TTL_MS = 300000;
 
+function effectiveEdgeWallMs(serverTsSec, nowMs = Date.now()) {
+  const sMs = Number(serverTsSec || 0) * 1000;
+  if (sMs > 0) {
+    const ageMs = nowMs - sMs;
+    if (ageMs >= 0 && ageMs <= 6 * 3600 * 1000) return sMs;
+  }
+  return nowMs;
+}
+
+let PROMO_EXPIRY_TIMER = null;
+let PROMO_EXPIRY_TARGET_MS = 0;
+
+function schedulePromoExpiryRefresh(endTsSec) {
+  const eSec = Number(endTsSec || 0);
+  if (!(eSec > 0)) return;
+  const nowMs = Date.now();
+  const fireAtMs = eSec * 1000 + 200;
+  const delayMs = fireAtMs - nowMs;
+  if (!(delayMs > 0 && delayMs <= 6 * 3600 * 1000)) return;
+  if (PROMO_EXPIRY_TIMER && PROMO_EXPIRY_TARGET_MS > 0 && PROMO_EXPIRY_TARGET_MS <= fireAtMs) return;
+  if (PROMO_EXPIRY_TIMER) clearTimeout(PROMO_EXPIRY_TIMER);
+  PROMO_EXPIRY_TARGET_MS = fireAtMs;
+  PROMO_EXPIRY_TIMER = setTimeout(() => {
+    PROMO_EXPIRY_TIMER = null;
+    PROMO_EXPIRY_TARGET_MS = 0;
+    const rEl = $("#release-detail-container");
+    if (rEl && !$("#view-release")?.hidden) {
+      const rid = rEl.dataset?.renderedReleaseId || "";
+      const activeR = rid
+        ? (getKnownReleaseById(rid) || (rEl._renderedRelObj?.id === rid ? rEl._renderedRelObj : null))
+        : null;
+      if (activeR) {
+        if (activeR.store === "steam") {
+          const tok = getSteamLiveTokenForRelease(activeR);
+          if (tok) syncVisibleSteamPricePanels(tok, true);
+        } else if (activeR.extId) {
+          syncVisibleMultiStorePricePanels(activeR.store, activeR.extId, true);
+        }
+      }
+      refreshLoadedAllRegionsFoldsInRoot(rEl);
+      updateRegionUI();
+    }
+    const wEl = $("#work-detail-container");
+    if (wEl && !$("#view-work")?.hidden) {
+      refreshLoadedAllRegionsFoldsInRoot(wEl);
+      for (const msGridEl of $$(".ms-reg-price-grid[data-msid]", wEl)) {
+        if (msGridEl.dataset.store && msGridEl.dataset.msid) {
+          syncVisibleMultiStorePricePanels(msGridEl.dataset.store, msGridEl.dataset.msid, false);
+        }
+      }
+      for (const stGridEl of $$(".reg-price-grid[data-aid]", wEl)) {
+        if (stGridEl.dataset.aid) {
+          syncVisibleSteamPricePanels(stGridEl.dataset.aid, true);
+        }
+      }
+      SUPPRESS_BG_LIVE_SEQ = ROUTE_SEQ + 1;
+      void route(true);
+    }
+  }, Math.max(50, fireAtMs - Date.now()));
+}
+
 function isRegStampWallExpired(st, nowMs = Date.now()) {
   if (!st) return false;
   const w = Number(st.wallMs || 0);
@@ -1585,7 +1646,7 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
     });
     if (!resp.ok) return {};
     const data = await resp.json();
-    const stamp = { ts: Number(data?.ts || 0), seq: reqSeq };
+    const stamp = { ts: Number(data?.ts || 0), seq: reqSeq, wallMs: effectiveEdgeWallMs(Number(data?.ts || 0), Date.now()) };
     const items = data?.items || {};
     let gotLiveUpdate = false;
     let anyActivePriceChanged = false;
@@ -1770,13 +1831,27 @@ async function fetchEdgeMultiStoreItems(store, rawIds, forceNoCache = false) {
       const resp = await fetch(`${EDGE_API}/v1/multistore-items?${qs.toString()}`, {
         signal: AbortSignal.timeout(5500),
       });
-      if (!resp.ok) continue;
+      if (!resp.ok) {
+        const failWallMs = Date.now();
+        const failStamp = { ts: 0, seq: reqMutSeq, wallMs: failWallMs };
+        for (const qId of batchIds) {
+          for (const extK of (queryToExtKeys.get(qId) || [qId])) {
+            const msKey = `${store}:${extK}:${reg}`;
+            if (!getFreshLiveMsRec(store, extK, reg, failWallMs)) {
+              LIVE_MS_FAILED.set(msKey, failStamp);
+              syncVisibleMultiStorePricePanels(store, extK, false);
+            }
+          }
+        }
+        continue;
+      }
       const data = await resp.json();
       const items = data?.items || {};
       const respMarket = data?.market || reg;
       const respIsRef = Boolean(data?.is_ref_market);
-      const batchWallMs = Date.now();
-      const batchStamp = { ts: Number(data?.ts || data?.synced_ts || 0), seq: reqMutSeq, wallMs: batchWallMs };
+      const batchSrvTs = Number(data?.ts || data?.synced_ts || 0);
+      const batchWallMs = effectiveEdgeWallMs(batchSrvTs, Date.now());
+      const batchStamp = { ts: batchSrvTs, seq: reqMutSeq, wallMs: batchWallMs };
       Object.assign(mergedOut, items);
       for (const qId of batchIds) {
         const extList = queryToExtKeys.get(qId) || [qId];
@@ -1800,18 +1875,49 @@ async function fetchEdgeMultiStoreItems(store, rawIds, forceNoCache = false) {
               });
               LIVE_MS_FAILED.delete(msKey);
             }
+            if (isRef && effPriceReg && effPriceReg !== reg) {
+              const directKey = `${store}:${extK}:${effPriceReg}`;
+              if (shouldApplyMsField(directKey, batchStamp)) {
+                LIVE_MS_CACHE.set(directKey, {
+                  ...rec,
+                  priceReg: effPriceReg,
+                  isRefMarket: false,
+                  localSt: rec.st,
+                  mktNote: "",
+                  _ts: batchWallMs,
+                  _wallMs: batchWallMs,
+                  _stamp: batchStamp,
+                });
+                LIVE_MS_FAILED.delete(directKey);
+              }
+            }
             const nextSig = offerInfoSig(getMultiStoreOfferInfo(store, extK, reg));
             if (nextSig !== prevSig) {
               gotUpdate = true;
               syncVisibleMultiStorePricePanels(store, extK);
             }
           } else {
-            FRESH_MS_TS.set(`${store}:${extK}:${reg}`, now - 40000);
+            const failKey = `${store}:${extK}:${reg}`;
+            FRESH_MS_TS.set(failKey, now - 40000);
+            if (!getFreshLiveMsRec(store, extK, reg, Date.now())) {
+              LIVE_MS_FAILED.set(failKey, { ts: batchSrvTs, seq: reqMutSeq, wallMs: Date.now() });
+              syncVisibleMultiStorePricePanels(store, extK, false);
+            }
           }
         }
       }
     } catch {
-      // ignore transient batch error
+      const failWallMs = Date.now();
+      const failStamp = { ts: 0, seq: ++EDGE_MUT_SEQ, wallMs: failWallMs };
+      for (const qId of batchIds) {
+        for (const extK of (queryToExtKeys.get(qId) || [qId])) {
+          const msKey = `${store}:${extK}:${reg}`;
+          if (!getFreshLiveMsRec(store, extK, reg, failWallMs)) {
+            LIVE_MS_FAILED.set(msKey, failStamp);
+            syncVisibleMultiStorePricePanels(store, extK, false);
+          }
+        }
+      }
     }
   }
   if (gotUpdate && !$("#view-catalog").hidden) {
@@ -3146,6 +3252,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
           if ((validExtraRaw.pk === "sale" || validExtraRaw.pk === "regular") && validExtraRaw.f > 0) {
             let fv = validExtraRaw.f, ov = validExtraRaw.o > 0 ? validExtraRaw.o : null, dv = validExtraRaw.d ?? 0, ev = validExtraRaw.e ?? 0;
             if (dv > 0 && ev > 0 && ev <= Math.floor(Date.now() / 1000)) { fv = ov > 0 ? ov : fv; ov = null; dv = 0; ev = 0; }
+            else if (dv > 0 && ev > 0) { schedulePromoExpiryRefresh(ev); }
             return { reg, priceReg: effReg, curCode: exCur, whole: exWhole, cnyOverride: dv > 0 ? (validExtraRaw.cny ?? null) : null, status: "live", onlyHere: exOnlyHere, anyLive: true, priceKind: dv > 0 ? "sale" : "regular", finalVal: fv, origVal: ov, discPct: dv, endTs: ev, lowFlag: 0, spct, scnt, deck };
           }
           return { reg, priceReg: effReg, curCode: exCur, whole: exWhole, status: "live", onlyHere: exOnlyHere, anyLive: true, priceKind: validExtraRaw.pk === "noprice" ? "noprice" : "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
@@ -3168,6 +3275,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
       if (Array.isArray(validExtraRaw) && validExtraRaw[0]) {
         let fv = validExtraRaw[0], ov = validExtraRaw[1] > 0 ? validExtraRaw[1] : null, dv = validExtraRaw[2] ?? 0, ev = validExtraRaw[3] ?? 0;
         if (dv > 0 && ev > 0 && ev <= Math.floor(Date.now() / 1000)) { fv = ov > 0 ? ov : fv; ov = null; dv = 0; ev = 0; }
+        else if (dv > 0 && ev > 0) { schedulePromoExpiryRefresh(ev); }
         return { reg, priceReg: effReg, curCode: REGION_META[effReg]?.cur || "USD", whole: Boolean(REGION_META[effReg]?.whole), status: "live", onlyHere: exOnlyHereCompact, anyLive: true, priceKind: dv > 0 ? "sale" : "regular", finalVal: fv, origVal: ov, discPct: dv, endTs: ev, lowFlag: 0, spct, scnt, deck };
       }
     }
@@ -3297,6 +3405,8 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     discPct = 0;
     endTs = 0;
     lowFlag = 0;
+  } else if (discPct > 0 && endTs > 0) {
+    schedulePromoExpiryRefresh(endTs);
   }
 
   return {
@@ -3357,10 +3467,19 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
   const k = String(extId ?? "").trim();
   if (!store || !k) return null;
   const spStatic = store === "nintendo_eshop" ? MULTISTORE_PRICES?.switch?.[k] : null;
+  const gpStatic = store === "gog" ? MULTISTORE_PRICES?.gog?.[k] : null;
+  const staticSwNsuids = spStatic
+    ? { hk: spStatic[10] || null, jp: spStatic[11] || null, us: spStatic[12] || null, eu: spStatic[13] || null, kr: spStatic[14] || null }
+    : undefined;
   const isKnownRetailOnly = fallbackStCode === 5 || spStatic?.[0] === 5 || LIVE_MS_RETAIL_SET.has(`${store}:${k}`);
   const expectedNsForReg = store === "nintendo_eshop"
     ? (reg === "hk" || reg === "tw" ? spStatic?.[10] : reg === "jp" ? spStatic?.[11] : reg === "us" ? spStatic?.[12] : null)
     : null;
+
+  const isConfirmedNonLiveMs = (candReg) => {
+    const r = getFreshLiveMsRec(store, k, candReg);
+    return Boolean(r && r.st !== -1 && r.st !== 1 && r.st !== "live");
+  };
 
   const rawLiveRec = getFreshLiveMsRec(store, k, reg);
   let liveRec = rawLiveRec && expectedNsForReg && rawLiveRec.nsuid && String(rawLiveRec.nsuid) !== String(expectedNsForReg)
@@ -3368,28 +3487,46 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
     : rawLiveRec;
   if (liveRec && store === "nintendo_eshop" && liveRec.isRefMarket && liveRec.priceReg && liveRec.priceReg !== reg) {
     const refDirect = getFreshLiveMsRec(store, k, liveRec.priceReg);
-    if (refDirect && refDirect.st !== 1 && refDirect.st !== "live") {
+    if (refDirect && refDirect.st !== 1 && refDirect.st !== "live" && !isStampNewer(liveRec._stamp, refDirect._stamp)) {
       LIVE_MS_CACHE.delete(`${store}:${k}:${reg}`);
       liveRec = null;
     }
   }
   const msKey = `${store}:${k}:${reg}`;
+  if ((!liveRec || liveRec.st === -1) && store === "nintendo_eshop" && !SWITCH_NATIVE_REGS.has(reg) && !isKnownRetailOnly) {
+    const refCandidates = [["hk", "港服"], ["jp", "日服"], ["us", "美服"]];
+    for (const [candReg, candNote] of refCandidates) {
+      const candRec = getFreshLiveMsRec(store, k, candReg);
+      if (candRec && (candRec.st === 1 || candRec.st === "live")) {
+        liveRec = {
+          ...candRec,
+          priceReg: candReg,
+          isRefMarket: true,
+          localSt: -1,
+          mktNote: candNote,
+        };
+        break;
+      }
+    }
+  }
   if (!liveRec || liveRec.st === -1) {
     if (isKnownRetailOnly) {
-      const mergedNsuids = spStatic
-        ? { hk: spStatic[10] || null, jp: spStatic[11] || null, us: spStatic[12] || null }
-        : undefined;
-      return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "retail_only", mktNote: "", status: "retail_only", onlyHere: false, anyLive: true, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: mergedNsuids };
+      return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "retail_only", mktNote: "", status: "retail_only", onlyHere: false, anyLive: true, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: staticSwNsuids };
     }
-    const hasSwitchCatPriceForReg = store === "nintendo_eshop" && spStatic && spStatic[0] === 1 && (
-      (reg === "hk" && spStatic[1] != null)
-      || (reg === "jp" && spStatic[4] != null)
-      || (reg === "us" && spStatic[7] != null)
-    );
-    if (LIVE_MS_STAMPS.has(msKey) || (LIVE_MS_FAILED.has(msKey) && !hasSwitchCatPriceForReg)) {
-      const mergedNsuids = spStatic
-        ? { hk: spStatic[10] || null, jp: spStatic[11] || null, us: spStatic[12] || null }
-        : undefined;
+    const hasStaticCatPriceForReg = store === "nintendo_eshop"
+      ? Boolean(spStatic && spStatic[0] === 1 && (
+          (reg === "hk" && spStatic[1] != null)
+          || (reg === "jp" && spStatic[4] != null)
+          || (reg === "us" && spStatic[7] != null)
+          || (!SWITCH_NATIVE_REGS.has(reg) && [["hk", spStatic[1]], ["jp", spStatic[4]], ["us", spStatic[7]]].some(([cr, fv]) => fv != null && !isConfirmedNonLiveMs(cr)))
+        ))
+      : store === "gog"
+        ? Boolean(gpStatic && gpStatic[0] !== 2 && gpStatic[0] !== 3 && (
+            (reg === "cn" && gpStatic[0] !== 4 && gpStatic[1] != null)
+            || (reg === "us" && gpStatic[4] != null)
+          ))
+        : false;
+    if (LIVE_MS_STAMPS.has(msKey) || (LIVE_MS_FAILED.has(msKey) && !hasStaticCatPriceForReg)) {
       return {
         store,
         reg,
@@ -3406,7 +3543,7 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
         origVal: null,
         discPct: 0,
         endTs: 0,
-        nsuids: mergedNsuids,
+        nsuids: staticSwNsuids,
       };
     }
   }
@@ -3439,9 +3576,14 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
     const pk = liveRec.pk || (liveRec.free ? "free" : liveRec.d > 0 ? "sale" : liveRec.f > 0 ? "regular" : "unknown");
     const recCur = String(liveRec.cur || REGION_META[pReg]?.cur || "USD").toUpperCase();
     const recWhole = liveRec.cur ? WHOLE_UNIT_CURS.has(recCur) : Boolean(REGION_META[pReg]?.whole);
-    const mergedNsuids = spStatic
-      ? { hk: spStatic[10] || null, jp: spStatic[11] || null, us: spStatic[12] || null, ...(liveRec.nsuid ? { [reg]: liveRec.nsuid, [pReg]: liveRec.nsuid } : {}) }
+    const mergedNsuids = staticSwNsuids
+      ? { ...staticSwNsuids, ...(liveRec.nsuid ? { [reg]: liveRec.nsuid, [pReg]: liveRec.nsuid } : {}) }
       : (liveRec.nsuid ? { [reg]: liveRec.nsuid, [pReg]: liveRec.nsuid } : undefined);
+    const outDisc = liveRec.d ?? 0;
+    const outEnd = liveRec.e ?? 0;
+    if (st === "live" && outDisc > 0 && outEnd > 0) {
+      schedulePromoExpiryRefresh(outEnd);
+    }
     return {
       store,
       reg,
@@ -3457,8 +3599,8 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
       priceKind: st === "live" ? pk : "none",
       finalVal: liveRec.f ?? (pk === "free" ? 0 : null),
       origVal: liveRec.o ?? null,
-      discPct: liveRec.d ?? 0,
-      endTs: liveRec.e ?? 0,
+      discPct: outDisc,
+      endTs: outEnd,
       fmtOverride: liveRec.fmt || "",
       fmtOrigOverride: liveRec.fmtOrig || "",
       cnyOverride: liveRec.cny ?? null,
@@ -3467,7 +3609,7 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
   }
 
   if (store === "gog") {
-    const gp = MULTISTORE_PRICES?.gog?.[k];
+    const gp = gpStatic;
     const stCode = gp?.[0] ?? fallbackStCode;
     if (stCode === 2) {
       return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "delisted", mktNote: "", status: "delisted", onlyHere: false, anyLive: false, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0 };
@@ -3478,33 +3620,35 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
     const cnF = gp?.[1] ?? null, cnO = gp?.[2] ?? null, cnD = gp?.[3] ?? 0;
     const usF = gp?.[4] ?? null, usO = gp?.[5] ?? null, usD = gp?.[6] ?? 0;
     const anyLive = stCode !== 2 && (cnF != null || usF != null || stCode === 1 || stCode === 4);
+    const isGogCatFallback = Boolean(!LIVE_MS_STAMPS.has(msKey) && LIVE_MS_FAILED.has(msKey));
     if (reg === "cn") {
       if (stCode === 4) {
         return { store, reg, priceReg: "cn", isRefMarket: false, localStatus: "locked", mktNote: "", status: "locked", onlyHere: false, anyLive: true, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0 };
       }
       if (cnF === 0) {
-        return { store, reg, priceReg: "cn", isRefMarket: false, localStatus: "live", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0 };
+        return { store, reg, priceReg: "cn", isRefMarket: false, localStatus: "live", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: "free", isCatalogFallback: isGogCatFallback, finalVal: 0, origVal: null, discPct: 0, endTs: 0 };
       }
       if (cnF != null && cnF > 0) {
-        return { store, reg, priceReg: "cn", isRefMarket: false, localStatus: "live", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: cnD > 0 ? "sale" : "regular", finalVal: cnF, origVal: cnO > 0 ? cnO : null, discPct: cnD, endTs: 0 };
+        return { store, reg, priceReg: "cn", isRefMarket: false, localStatus: "live", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: cnD > 0 ? "sale" : "regular", isCatalogFallback: isGogCatFallback, finalVal: cnF, origVal: cnO > 0 ? cnO : null, discPct: cnD, endTs: 0 };
       }
     } else if (reg === "us") {
       if (usF === 0) {
-        return { store, reg, priceReg: "us", isRefMarket: false, localStatus: "live", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0 };
+        return { store, reg, priceReg: "us", isRefMarket: false, localStatus: "live", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: "free", isCatalogFallback: isGogCatFallback, finalVal: 0, origVal: null, discPct: 0, endTs: 0 };
       }
       if (usF != null && usF > 0) {
-        return { store, reg, priceReg: "us", isRefMarket: false, localStatus: "live", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: usD > 0 ? "sale" : "regular", finalVal: usF, origVal: usO > 0 ? usO : null, discPct: usD, endTs: 0 };
+        return { store, reg, priceReg: "us", isRefMarket: false, localStatus: "live", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: usD > 0 ? "sale" : "regular", isCatalogFallback: isGogCatFallback, finalVal: usF, origVal: usO > 0 ? usO : null, discPct: usD, endTs: 0 };
       }
     }
     return { store, reg, priceReg: reg, isRefMarket: false, localStatus: anyLive ? "unknown" : "delisted", mktNote: "", status: anyLive ? "live" : "delisted", onlyHere: false, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0 };
   }
 
   if (store === "nintendo_eshop") {
-    const sp = MULTISTORE_PRICES?.switch?.[k];
+    const sp = spStatic;
     const stCode = sp?.[0] ?? fallbackStCode;
-    const nsuidHk = sp?.[10] || null, nsuidJp = sp?.[11] || null, nsuidUs = sp?.[12] || null;
+    const nsuidHk = sp?.[10] || null, nsuidJp = sp?.[11] || null, nsuidUs = sp?.[12] || null, nsuidEu = sp?.[13] || null, nsuidKr = sp?.[14] || null;
+    const allSwNsuids = { hk: nsuidHk, jp: nsuidJp, us: nsuidUs, eu: nsuidEu, kr: nsuidKr };
     if (stCode === 5) {
-      return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "retail_only", mktNote: "", status: "retail_only", onlyHere: false, anyLive: true, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+      return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "retail_only", mktNote: "", status: "retail_only", onlyHere: false, anyLive: true, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
     }
     if (stCode === 2) {
       return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "delisted", mktNote: "", status: "delisted", onlyHere: false, anyLive: false, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0 };
@@ -3521,30 +3665,38 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
     const anyPriced = hkF != null || jpF != null || usF != null;
     const anyLive = stCode === 1 || hasHk || hasJp || hasUs;
 
-    const isCatFallbackAfterFail = Boolean(!LIVE_MS_STAMPS.has(msKey) && LIVE_MS_FAILED.has(msKey));
     const buildMkt = (pReg, mNote, fVal, oVal, dVal, hasMkt, isRef = false) => {
+      const pRegKey = `${store}:${k}:${pReg}`;
+      const isCatFallbackAfterFail = Boolean(
+        (!LIVE_MS_STAMPS.has(msKey) && LIVE_MS_FAILED.has(msKey))
+        || (isRef && !LIVE_MS_STAMPS.has(pRegKey) && LIVE_MS_FAILED.has(pRegKey))
+      );
       if (fVal === 0) {
-        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: "free", isCatalogFallback: isCatFallbackAfterFail, finalVal: 0, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: "free", isCatalogFallback: isCatFallbackAfterFail, finalVal: 0, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
       }
       if (fVal != null && fVal > 0) {
-        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: dVal > 0 ? "sale" : "regular", isCatalogFallback: isCatFallbackAfterFail, finalVal: fVal, origVal: oVal > 0 ? oVal : null, discPct: dVal || 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: dVal > 0 ? "sale" : "regular", isCatalogFallback: isCatFallbackAfterFail, finalVal: fVal, origVal: oVal > 0 ? oVal : null, discPct: dVal || 0, endTs: 0, nsuids: allSwNsuids };
       }
       if (!hasMkt && anyPriced) {
-        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: "unknown", mktNote: mNote, status: "unindexed", onlyHere: false, anyLive: true, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: "unknown", mktNote: mNote, status: "unindexed", onlyHere: false, anyLive: true, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
       }
-      return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: anyLive ? (hasMkt && !isRef ? "live" : "unknown") : "delisted", mktNote: mNote, status: anyLive ? "live" : "delisted", onlyHere: false, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+      return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: anyLive ? (hasMkt && !isRef ? "live" : "unknown") : "delisted", mktNote: mNote, status: anyLive ? "live" : "delisted", onlyHere: false, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
     };
 
     if (reg === "hk") return buildMkt("hk", "", hkF, hkO, hkD, hasHk, false);
     if (reg === "jp") return buildMkt("jp", "", jpF, jpO, jpD, hasJp, false);
     if (reg === "us") return buildMkt("us", "", usF, usO, usD, hasUs, false);
     if (!SWITCH_NATIVE_REGS.has(reg)) {
-      if (hkF != null) return buildMkt("hk", "港服", hkF, hkO, hkD, true, true);
-      if (jpF != null) return buildMkt("jp", "日服", jpF, jpO, jpD, true, true);
-      if (usF != null) return buildMkt("us", "美服", usF, usO, usD, true, true);
+      if (hkF != null && !isConfirmedNonLiveMs("hk")) return buildMkt("hk", "港服", hkF, hkO, hkD, true, true);
+      if (jpF != null && !isConfirmedNonLiveMs("jp")) return buildMkt("jp", "日服", jpF, jpO, jpD, true, true);
+      if (usF != null && !isConfirmedNonLiveMs("us")) return buildMkt("us", "美服", usF, usO, usD, true, true);
+      const anyConfirmedNonLive = isConfirmedNonLiveMs("hk") || isConfirmedNonLiveMs("jp") || isConfirmedNonLiveMs("us");
+      if (anyConfirmedNonLive) {
+        return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "unknown", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: "unknown", livePendingOrFailed: true, finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
+      }
       return buildMkt("hk", "港服", null, null, 0, true, true);
     }
-    return { store, reg, priceReg: reg, isRefMarket: false, localStatus: anyLive ? "unknown" : "delisted", mktNote: "", status: anyLive ? "live" : "delisted", onlyHere: false, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: { hk: nsuidHk, jp: nsuidJp, us: nsuidUs } };
+    return { store, reg, priceReg: reg, isRefMarket: false, localStatus: anyLive ? "unknown" : "delisted", mktNote: "", status: anyLive ? "live" : "delisted", onlyHere: false, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
   }
 
   const st = fallbackStCode === 5 ? "retail_only" : fallbackStCode === 2 ? "delisted" : fallbackStCode === 3 ? "upcoming" : "live";
@@ -5224,6 +5376,23 @@ function facetsToParams(f, mode) {
 
 /* ==================== CLEAN STORE & PRICE PILL RENDERING ==================== */
 
+const PAL_SWITCH_MKTS = {
+  gb: { cc: "GB", lang: "en" },
+  eu: { cc: "DE", lang: "de" },
+  au: { cc: "AU", lang: "en" },
+  nz: { cc: "NZ", lang: "en" },
+  pl: { cc: "PL", lang: "pl" },
+  no: { cc: "NO", lang: "no" },
+  se: { cc: "SE", lang: "sv" },
+  dk: { cc: "DK", lang: "da" },
+  cz: { cc: "CZ", lang: "cs" },
+  hu: { cc: "HU", lang: "hu" },
+  ch: { cc: "CH", lang: "de" },
+  za: { cc: "ZA", lang: "en" },
+  il: { cc: "IL", lang: "en" },
+};
+const AMERICAS_SWITCH_CC = { us: "US", ca: "CA", mx: "MX", br: "BR", ar: "AR", cl: "CL", co: "CO", pe: "PE" };
+
 function defaultMultiStoreUrl(store, extId, inf = null) {
   const k = String(extId ?? "").trim();
   if (!k) return null;
@@ -5231,14 +5400,43 @@ function defaultMultiStoreUrl(store, extId, inf = null) {
     const pReg = inf?.priceReg || activeRegion;
     const ns = inf?.nsuids || {};
     const regNs = ns[pReg] || (pReg === "tw" ? ns.hk : null);
+    const isHexTid = k.length === 16 && /^[0-9a-f]+$/i.test(k);
     if (pReg === "jp" && ns.jp) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
     if (pReg === "tw" && (ns.tw || ns.hk)) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw || ns.hk}`;
     if (pReg === "hk" && ns.hk) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
     if (pReg === "kr" && ns.kr) return `https://store.nintendo.co.kr/${ns.kr}`;
-    if (["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(pReg) && (regNs || ns.us) && /^700\d{11}$/.test(String(regNs || ns.us))) {
-      const ccMap = { us: "US", ca: "CA", mx: "MX", br: "BR", ar: "AR", cl: "CL", co: "CO", pe: "PE" };
-      return `https://www.nintendo.com/us/pos-redirect/${regNs || ns.us}/?c=${ccMap[pReg] || "US"}&l=en`;
+    if (AMERICAS_SWITCH_CC[pReg] && (regNs || ns.us) && /^700\d{11}$/.test(String(regNs || ns.us))) {
+      return `https://www.nintendo.com/us/pos-redirect/${regNs || ns.us}/?c=${AMERICAS_SWITCH_CC[pReg]}&l=en`;
     }
+    if (PAL_SWITCH_MKTS[pReg]) {
+      const { cc, lang } = PAL_SWITCH_MKTS[pReg];
+      const palNs = regNs || ns.eu;
+      if ((pReg === "au" || pReg === "nz") && palNs && /^700\d{11}$/.test(String(palNs))) {
+        return `https://ec.nintendo.com/${cc}/en/titles/${palNs}`;
+      }
+      if (isHexTid) return `https://ec.nintendo.com/apps/${k.toLowerCase()}/${cc}`;
+      if (palNs && /^700\d{11}$/.test(String(palNs))) {
+        return `https://ec.nintendo.com/${cc}/${lang}/titles/${palNs}`;
+      }
+    }
+    if (isHexTid) {
+      const cc = pReg === "jp" ? "JP"
+        : pReg === "tw" ? "TW"
+        : pReg === "kr" ? "KR"
+        : AMERICAS_SWITCH_CC[pReg] ? AMERICAS_SWITCH_CC[pReg]
+        : PAL_SWITCH_MKTS[pReg] ? PAL_SWITCH_MKTS[pReg].cc
+        : "HK";
+      return `https://ec.nintendo.com/apps/${k.toLowerCase()}/${cc}`;
+    }
+    const isRegConfirmedNonLive = (cr) => {
+      const r = getFreshLiveMsRec("nintendo_eshop", k, cr);
+      return Boolean(r && r.st !== -1 && r.st !== 1 && r.st !== "live");
+    };
+    if (ns.hk && !isRegConfirmedNonLive("hk")) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
+    if (ns.tw && !isRegConfirmedNonLive("tw")) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw}`;
+    if (ns.jp && !isRegConfirmedNonLive("jp")) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
+    if (ns.us && /^700\d{11}$/.test(String(ns.us)) && !isRegConfirmedNonLive("us")) return `https://www.nintendo.com/us/pos-redirect/${ns.us}/?c=US&l=en`;
+    if (ns.eu && /^700\d{11}$/.test(String(ns.eu)) && !isRegConfirmedNonLive("eu")) return `https://ec.nintendo.com/GB/en/titles/${ns.eu}`;
     if (ns.hk) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
     if (ns.tw) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw}`;
     if (ns.jp) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
@@ -5249,15 +5447,6 @@ function defaultMultiStoreUrl(store, extId, inf = null) {
       if (pReg === "jp") return `https://store-jp.nintendo.com/item/software/D${k}`;
       if (pReg === "tw") return `https://ec.nintendo.com/TW/zh/titles/${k}`;
       return `https://ec.nintendo.com/HK/zh/titles/${k}`;
-    }
-    if (k.length === 16 && /^[0-9a-f]+$/i.test(k)) {
-      const cc = pReg === "jp" ? "JP"
-        : pReg === "tw" ? "TW"
-        : pReg === "kr" ? "KR"
-        : ["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(pReg) ? "US"
-        : ["eu", "gb", "au", "nz", "pl", "no", "se", "dk", "cz", "hu", "ch", "za", "il"].includes(pReg) ? "GB"
-        : "HK";
-      return `https://ec.nintendo.com/apps/${k.toLowerCase()}/${cc}`;
     }
     return null;
   }
@@ -5303,7 +5492,8 @@ function renderMultiStoreOfferPill(store, extId, baseStCode = 1, { url = null, p
     || (pReg === "tw" && (nsInf.tw || nsInf.hk))
     || (pReg === "hk" && nsInf.hk)
     || (pReg === "kr" && nsInf.kr)
-    || (["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(pReg) && (nsInf[pReg] || nsInf.us))
+    || (AMERICAS_SWITCH_CC[pReg] && (nsInf[pReg] || nsInf.us))
+    || (PAL_SWITCH_MKTS[pReg] && (nsInf[pReg] || nsInf.eu))
   );
   const href = hasMatchedSwitchRegUrl
     ? (defaultMultiStoreUrl(store, extId, inf) || url)
@@ -11634,7 +11824,9 @@ function recomputeSteamAllRegData(baseData, regs, regStamps = null, topStamp = n
     _baseAllRegStamp: opts?.baseAllRegStamp || baseData?._baseAllRegStamp || topStamp || null,
     _serverTs: topStamp?.ts ?? baseData?._serverTs ?? 0,
     _reqMutSeq: topStamp?.seq ?? baseData?._reqMutSeq ?? 0,
-    _cachedAt: opts?.preserveCachedAt && baseData?._cachedAt ? baseData._cachedAt : Math.max(baseData?._cachedAt || 0, Date.now()),
+    _cachedAt: opts?.preserveCachedAt && baseData?._cachedAt
+      ? baseData._cachedAt
+      : Math.max(Number(opts?.prevCachedAt || 0), Number(topStamp?.wallMs || baseData?._cachedAt || 0) || Date.now()),
   };
 }
 
@@ -11727,6 +11919,27 @@ function applySwitchCatalogBackfill(msid, regs, opts = null) {
   return regs;
 }
 
+function sanitizeRawNonSteamAllRegPayload(foldStore, rawData) {
+  if (!rawData || typeof rawData !== "object" || !rawData.regions) return rawData;
+  if (
+    foldStore === "gog"
+    && rawData.globalStatus === "unknown"
+    && rawData.allOk === false
+    && (rawData.liveCount ?? 0) === 0
+  ) {
+    const cleanRegs = {};
+    for (const [rk, cell] of Object.entries(rawData.regions)) {
+      if (cell && (cell.st === 0 || cell.st === "locked")) {
+        cleanRegs[rk] = { ...cell, st: -1 };
+      } else {
+        cleanRegs[rk] = cell;
+      }
+    }
+    return { ...rawData, regions: cleanRegs, okCount: 0, lockedCount: 0, allOk: false };
+  }
+  return rawData;
+}
+
 function recomputeNonSteamAllRegData(baseData, regs, opts = null) {
   const nowSec = Math.floor(Date.now() / 1000);
   const store = opts?.store || baseData?.store || "";
@@ -11736,11 +11949,6 @@ function recomputeNonSteamAllRegData(baseData, regs, opts = null) {
     || baseData?.globalStatus === "noprice_or_retail"
     || (msid && LIVE_MS_RETAIL_SET.has(`${store}:${msid}`))
     || (store === "nintendo_eshop" && msid && MULTISTORE_PRICES?.switch?.[msid]?.[0] === 5)
-  );
-  const serverUnknownHint = Boolean(
-    opts?.hintServerUnknown !== undefined
-      ? opts.hintServerUnknown
-      : (baseData?._hintServerUnknown ?? (baseData?.globalStatus === "unknown" && baseData?.allOk === false))
   );
   const normRegs = {};
   for (const [rk, rawC] of Object.entries(regs || {})) {
@@ -11775,7 +11983,7 @@ function recomputeNonSteamAllRegData(baseData, regs, opts = null) {
     else if (c.st === 3 || c.st === "upcoming") upcomingEntries.push([rk, c]);
     else if (c.st === 0 || c.st === "locked") lockedEntries.push([rk, c]);
   }
-  const allChecked = !hasUnchecked && totalRegions > 0 && realCheckedCount >= totalRegions && !serverUnknownHint;
+  const allChecked = !hasUnchecked && totalRegions > 0 && realCheckedCount >= totalRegions;
   const allLiveForLowest = [...confirmedLiveEntries, ...catalogLiveEntries];
   const paidEntries = allLiveForLowest
     .map(([rk, c]) => {
@@ -11822,6 +12030,7 @@ function recomputeNonSteamAllRegData(baseData, regs, opts = null) {
   }
   return {
     ...(baseData || {}),
+    ok: Boolean(baseData?.ok || realCheckedCount > 0 || confirmedLiveEntries.length > 0 || catalogLiveEntries.length > 0 || isRetailBase),
     store: store || baseData?.store || "",
     _msid: msid || baseData?._msid || "",
     regions: normRegs,
@@ -11832,7 +12041,6 @@ function recomputeNonSteamAllRegData(baseData, regs, opts = null) {
     lockedCount: confirmedLiveEntries.length > 0 ? lockedEntries.length : 0,
     lowest: recomputedLowest,
     globalStatus: nextGlobalStatus,
-    _hintServerUnknown: serverUnknownHint,
     _regStamps: opts?.regStamps || baseData?._regStamps || {},
     _backfillOpts: opts?.backfillOpts || baseData?._backfillOpts || null,
   };
@@ -11905,16 +12113,10 @@ function mergeNonSteamAllRegSnapshots(foldStore, msid, prevData, nextData, nextS
   if (foldStore === "nintendo_eshop" && msid) {
     applySwitchCatalogBackfill(msid, mergedRegs, { ...(effBackfillOpts || {}), isKnownRetail });
   }
-  const nextHintUnknown = Boolean(nextData?.globalStatus === "unknown" && nextData?.allOk === false);
-  const prevHintUnknown = Boolean(prevData?._hintServerUnknown ?? (prevData?.globalStatus === "unknown" && prevData?.allOk === false));
-  const hintServerUnknown = nextIsNewerTop
-    ? (nextHintUnknown || (prevHintUnknown && nextData?.globalStatus !== "delisted"))
-    : (prevHintUnknown || (nextHintUnknown && prevData?.globalStatus !== "delisted"));
   const out = recomputeNonSteamAllRegData(baseObj, mergedRegs, {
     store: foldStore,
     msid,
     regStamps: mergedRegStamps,
-    hintServerUnknown,
     backfillOpts: effBackfillOpts,
   });
   out._serverTs = topStamp?.ts ?? baseObj?._serverTs ?? 0;
@@ -12160,6 +12362,7 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
     failStamps: mergedFailStamps,
     knownFloorStamps: mergedKnownFloors,
     hintNotDelisted: hintNotDelistedMerge,
+    prevCachedAt: prevData?._cachedAt || 0,
   });
 }
 
@@ -12508,6 +12711,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
   const backfillOpts = foldStore === "nintendo_eshop"
     ? { strictNs, effHk, effJp, effUs }
     : null;
+  let hadExpiredEviction = false;
   if (foldEl.dataset.loaded === "1" && !forceRefresh) {
     if (isSteamFold) {
       const sLiveKeyCheck = bundleid ? `b:${bundleid}` : String(appid);
@@ -12522,10 +12726,12 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         return;
       }
       if (topExpired) {
+        hadExpiredEviction = true;
         ALL_REGIONS_CACHE.delete(cacheKey);
         delete foldEl._steamAllRegSnap;
         bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
       } else {
+        if (anyRegExpired || anyPriceExpired) hadExpiredEviction = true;
         syncLiveOverlayIntoAllRegCache(sLiveKeyCheck);
       }
       syncVisibleSteamPricePanels(sLiveKeyCheck, true);
@@ -12548,10 +12754,12 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         return;
       }
       if (msAge > LIVE_QUOTE_TTL_MS) {
+        hadExpiredEviction = true;
         ALL_REGIONS_CACHE.delete(cacheKey);
         delete foldEl._msAllRegSnap;
         bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
       } else if (effEnt && msid) {
+        if (anyMsRegExpired) hadExpiredEviction = true;
         const overlaid = overlayLiveMsOntoNonSteamAllRegData(foldStore, msid, effEnt, backfillOpts, nowCheckMs);
         if (overlaid) ALL_REGIONS_CACHE.set(cacheKey, overlaid);
       }
@@ -12609,6 +12817,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
   foldEl.dataset.loaded = "1";
   let cachedEntry = ALL_REGIONS_CACHE.get(cacheKey);
   if (cachedEntry && nowCheckMs - (cachedEntry._cachedAt || 0) > LIVE_QUOTE_TTL_MS) {
+    hadExpiredEviction = true;
     ALL_REGIONS_CACHE.delete(cacheKey);
     cachedEntry = null;
   }
@@ -12654,16 +12863,19 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
       } else {
         baseQs = appid ? `appid=${encodeURIComponent(appid)}` : `bundleid=${encodeURIComponent(bundleid)}`;
       }
-      const qs = forceRefresh ? `${baseQs}&nocache=1` : baseQs;
+      const qs = (forceRefresh || hadExpiredEviction) ? `${baseQs}&nocache=1` : baseQs;
       const resp = await fetch(`${EDGE_API}/v1/all-regions?${qs}`, { signal: AbortSignal.timeout(28000) });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       data = await resp.json();
-      fetchedFresh = true;
-      if (data && typeof data === "object") {
-        data._cachedAt = Date.now();
-        data._reqMutSeq = reqMutSeq;
-        data._serverTs = Number(data.ts || data.synced_ts || 0);
+      data = sanitizeRawNonSteamAllRegPayload(foldStore, data);
+      if (!data || typeof data !== "object" || (data.ok === false && (!data.regions || Object.keys(data.regions).length === 0))) {
+        throw new Error(data?.error || "all-regions invalid or ok:false");
       }
+      fetchedFresh = true;
+      const rawSrvTs = Number(data.ts || data.synced_ts || 0);
+      data._serverTs = rawSrvTs;
+      data._cachedAt = effectiveEdgeWallMs(rawSrvTs, Date.now());
+      data._reqMutSeq = reqMutSeq;
     }
     const snapTs = data?._cachedAt || nowMs;
     const serverTs = Number(data?._serverTs ?? data?.ts ?? data?.synced_ts ?? 0);
@@ -12869,16 +13081,19 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
                 ? ["us", "美服"]
                 : null;
           if (refSlot && shouldApplyMsField(cnKey, effMsStamp)) {
-            const normRef = normalizeMultiStorePriceObj(effMsRegs[refSlot[0]], refSlot[0], Math.floor(snapTs / 1000));
+            const refReg = refSlot[0];
+            const refOriginStamp = mergedMsData?._regStamps?.[refReg] || allRegStamp;
+            const refWallMs = Number(refOriginStamp?.wallMs || snapTs);
+            const normRef = normalizeMultiStorePriceObj(effMsRegs[refReg], refReg, Math.floor(Date.now() / 1000));
             LIVE_MS_CACHE.set(cnKey, {
               ...normRef,
-              priceReg: refSlot[0],
+              priceReg: refReg,
               isRefMarket: true,
               localSt: -1,
               mktNote: refSlot[1],
-              _ts: snapTs,
-              _wallMs: snapTs,
-              _stamp: effMsStamp,
+              _ts: refWallMs,
+              _wallMs: refWallMs,
+              _stamp: { ...effMsStamp, wallMs: refWallMs },
             });
             LIVE_MS_FAILED.delete(cnKey);
           } else if (!refSlot && shouldApplyMsField(cnKey, effMsStamp)) {
@@ -12923,7 +13138,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
     const cachedFallback = ALL_REGIONS_CACHE.get(cacheKey);
     const validCachedFallback = (
       cachedFallback
-      && (cachedFallback.ok || cachedFallback.globalStatus === "retail_only" || cachedFallback.globalStatus === "catalog_fallback")
+      && (cachedFallback.ok || (cachedFallback.okCount ?? 0) > 0 || cachedFallback.globalStatus === "retail_only" || cachedFallback.globalStatus === "catalog_fallback")
       && nowCatchMs - (cachedFallback._cachedAt || 0) <= LIVE_QUOTE_TTL_MS
       && ((cachedFallback.okCount ?? 0) > 0 || cachedFallback.globalStatus === "retail_only" || cachedFallback.globalStatus === "catalog_fallback")
     )
@@ -12968,6 +13183,23 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         return;
       }
       if (msid) {
+        if (
+          (foldStore === "nintendo_eshop" && !Object.keys(MULTISTORE_PRICES?.switch || {}).length)
+          || (foldStore === "gog" && !Object.keys(MULTISTORE_PRICES?.gog || {}).length)
+        ) {
+          await ensureMultistorePricesLoaded().catch(() => {});
+          if (foldEl.dataset.reqSeq !== String(reqSeq) || !foldEl.isConnected) return;
+        }
+        const failCatchMs = Date.now();
+        const failCatchStamp = { ts: 0, seq: ++EDGE_MUT_SEQ, wallMs: failCatchMs };
+        const failRegs = foldStore === "nintendo_eshop"
+          ? new Set([...SWITCH_NATIVE_REGS, "cn", activeRegion])
+          : new Set([...GLOBAL_REGIONS_LIST.map(r => r.code), activeRegion]);
+        for (const rk of failRegs) {
+          if (!getFreshLiveMsRec(foldStore, msid, rk, failCatchMs)) {
+            LIVE_MS_FAILED.set(`${foldStore}:${msid}:${rk}`, failCatchStamp);
+          }
+        }
         syncVisibleMultiStorePricePanels(foldStore, msid, false);
         updateRegionUI();
       }
@@ -13140,7 +13372,8 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
         ? `<span class="subid-diff-tag" title="${esc(`该区结算包 Sub #${cell.subId}${cell.subName ? `（${cell.subName}）` : ""} 与基准包 Sub #${baselineSubId} 不同，购买前请注意语言或内容差异`)}">不同结算包 Sub #${cell.subId}</span>`
         : "";
       if (cell.pk === "free" || cell.free) {
-        rightHtml = `<strong>免费</strong>${subTag}`;
+        const catFallbackTxt = cell.isCatalogFallback ? `<small style="color:#64748b">目录参考价</small>` : "";
+        rightHtml = `<strong>免费</strong>${subTag}${catFallbackTxt}`;
       } else if (cell.fmt) {
         const dPct = Math.max(0, Math.round(Number(cell.d) || 0));
         const discTxt = dPct ? `<span class="badge badge-share" style="padding:1px 5px;font-size:0.68rem;margin-right:3px">-${dPct}%</span>` : "";
@@ -13170,6 +13403,12 @@ function renderAllRegionsFoldDom(foldEl, foldStore, rawData, baseRegs, sLiveKey 
   $(".btn-retry-allreg", bodyEl)?.addEventListener("click", () => {
     void loadAllRegionsIntoFold(foldEl, true);
   });
+  const nowArmSec = Math.floor(Date.now() / 1000);
+  for (const rc of Object.values(regs)) {
+    if (rc && (rc.d ?? 0) > 0 && (rc.e ?? 0) > nowArmSec) {
+      schedulePromoExpiryRefresh(rc.e);
+    }
+  }
 }
 
 function refreshLoadedAllRegionsFoldsInRoot(root = document) {
@@ -16088,456 +16327,578 @@ function startBackgroundOverlays() {
   return OVERLAYS_PROMISE;
 }
 
-async function boot() {
-  try {
-    const initRawHash = (location.hash || "#works").slice(1);
-    const [initViewRaw, initQs = ""] = initRawHash.split("?");
-    const initParams = new URLSearchParams(initQs);
-    const initView = ["works", "catalog", "releases", "taxonomy", "tag", "series", "awards", "collection", "work", "release"].includes(initViewRaw)
-      ? initViewRaw
-      : "works";
-    const needInitReleases = initView === "releases" || initView === "release";
-    const needInitAwards = initView === "awards" || initView === "release" || initView === "work";
-    const needInitPools = initView === "awards" && (initParams.get("mode") === "pools" || Boolean(initParams.get("pool")));
-    const needInitResources = initView === "awards" && (initParams.get("mode") === "resources" || Boolean(initParams.get("rseries")));
-    const needInitColl = initView === "collection";
-    const needInitSeries = initView === "series";
-    if (initView === "work" || initView === "release") {
-      void ensureAwardsLoaded().catch(() => {});
-      void ensurePriceLowsLoaded().catch(() => {});
-      if (initView === "work") void ensureSeriesLoaded().catch(() => {});
+let BOOT_READY = false;
+let BOOT_PROMISE = null;
+let BOOT_DOM_BOUND = false;
+let CATALOG_FILTERS_BOUND = false;
+
+function syncBootViewVisibilityForHash() {
+  const raw = (location.hash || "#works").slice(1);
+  const [viewRaw, qs = ""] = raw.split("?");
+  const params = new URLSearchParams(qs);
+  const view = ["works", "catalog", "releases", "taxonomy", "tag", "series", "awards", "collection", "work", "release"].includes((viewRaw || "").toLowerCase())
+    ? viewRaw.toLowerCase()
+    : "works";
+  const viewToSec = {
+    works: "view-catalog",
+    catalog: "view-catalog",
+    releases: "view-catalog",
+    awards: "view-awards",
+    collection: "view-collection",
+    work: "view-work",
+    release: "view-release",
+    taxonomy: "view-taxonomy",
+    tag: "view-tag",
+    series: "view-series",
+  };
+  const navMap = {
+    works: "works",
+    catalog: "works",
+    releases: "releases",
+    awards: "awards",
+    collection: "collection",
+    work: "works",
+    release: "releases",
+    taxonomy: "taxonomy",
+    tag: "taxonomy",
+    series: "series",
+  };
+  const targetId = viewToSec[view] || "view-catalog";
+  const navKey = navMap[view] || "works";
+  for (const secId of ["view-catalog", "view-awards", "view-collection", "view-work", "view-release", "view-taxonomy", "view-tag", "view-series"]) {
+    const sec = document.getElementById(secId);
+    if (sec) sec.hidden = secId !== targetId;
+  }
+  $$(".main-nav a").forEach(a => {
+    if (a.getAttribute("data-nav") === navKey) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  const isBrowserView = view === "works" || view === "releases" || view === "catalog";
+  const boxEl = isBrowserView ? $("#cat-results")
+    : view === "work" ? $("#work-detail-container")
+    : view === "release" ? $("#release-detail-container")
+    : view === "taxonomy" ? $("#taxonomy-container")
+    : view === "tag" ? $("#tag-detail-container")
+    : view === "series" ? $("#series-container")
+    : view === "awards" ? ((params.get("mode") === "pools" || params.get("pool")) ? $("#pl-results") : ((params.get("mode") === "resources" || params.get("rseries")) ? $("#res-results") : $("#aw-results")))
+    : $("#coll-results");
+  return { view, params, isBrowserView, targetId, boxEl };
+}
+
+function renderBootErrorIntoActiveView() {
+  const { isBrowserView, boxEl } = syncBootViewVisibilityForHash();
+  const errHtml = `<div class="empty-state">页面数据加载失败，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" data-retry-route="1">重新加载</button></div>`;
+  if (isBrowserView) {
+    setCatalogCountHtml("加载失败");
+    setCatalogResultsHtml(errHtml, "");
+    const box = $("#cat-results");
+    if (box) {
+      box._lastListSig = "";
+      box.querySelector("[data-retry-route]")?.addEventListener("click", () => void boot());
     }
+    const pag = $("#cat-pagination");
+    if (pag) pag.innerHTML = "";
+  } else if (boxEl) {
+    boxEl.innerHTML = errHtml;
+    boxEl.querySelector("[data-retry-route]")?.addEventListener("click", () => void boot());
+  }
+}
 
-    // Stage 1: tiny critical-path boot (~85 KB gz) so first cards paint immediately even on slow links
-    const [bootData, taxData] = await Promise.all([
-      loadJson("./data/boot_catalog.json", 15000).catch(() => null),
-      loadJson("./data/taxonomy.json", 15000).catch(() => null),
-    ]);
-    initTaxonomyIndex(taxData);
+function bindBootDomListenersOnce() {
+  if (BOOT_DOM_BOUND) return;
+  BOOT_DOM_BOUND = true;
+  $("#btn-live-sync")?.addEventListener("click", () => { if (BOOT_READY) void triggerManualLiveSync(); });
 
-    if (bootData && Array.isArray(bootData.works) && bootData.works.length) {
-      CATALOG = bootData;
-      CATALOG_PARTIAL = true;
-      SW2_NS_EXT_SET = new Set(Array.isArray(bootData.sw2_ns) ? bootData.sw2_ns : []);
-      DESC_WID_SET = new Set(Array.isArray(bootData.desc_wids) ? bootData.desc_wids : []);
-      RES_SERIES_LIST = Array.isArray(bootData.res_series) ? bootData.res_series : [];
-      RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
-      seedBootScores(bootData.boot_scores, bootData.port_lag);
-      MAINSTREAM_WORKS = bootData.works.map(r => hydrateWork(r, false));
-      BOOT_WORKS_SUBSET = MAINSTREAM_WORKS.slice();
-      ALL_WORKS = MAINSTREAM_WORKS;
-      for (const w of MAINSTREAM_WORKS) indexWorkIntoLookupMaps(w);
-    } else {
-      const { fullCat, hydratedMain } = await fetchAndHydrateFullCatalog(
-        ensureScoringConfigLoaded().catch(() => null),
-      );
-      CATALOG = fullCat;
-      CATALOG_PARTIAL = false;
-      MAINSTREAM_WORKS = hydratedMain;
-      ALL_WORKS = MAINSTREAM_WORKS;
-      rebuildAllWorkLookupMaps();
-      rebuildSwitchOrdAnchors();
-      if (!hasScoringConfig()) scheduleScoringConfigRetry();
+  // Global 40-region compact dropdown picker
+  const regPicker = $("#region-picker");
+  const regTrigger = $("#btn-region-trigger");
+  const regPopover = $("#region-popover");
+  const regFilterQ = $("#region-filter-q");
+  const closeRegPopover = () => {
+    if (!regPopover || regPopover.hidden) return;
+    regPopover.hidden = true;
+    regTrigger?.setAttribute("aria-expanded", "false");
+  };
+  regTrigger?.addEventListener("click", e => {
+    e.stopPropagation();
+    const willOpen = Boolean(regPopover?.hidden);
+    if (regPopover) regPopover.hidden = !willOpen;
+    regTrigger.setAttribute("aria-expanded", String(willOpen));
+    if (willOpen && regFilterQ) {
+      regFilterQ.value = "";
+      renderRegionPickerLists("");
     }
-
-    const initNeedsImmediateFull = CATALOG_PARTIAL && (() => {
-      if (initView === "works" || initView === "catalog") {
-        const parsed = parseFacetsFromParams(initView, initParams);
-        return parsed.mode !== "works" || !isBootableWorksView(parsed.f, initParams.get("page"));
-      }
-      if (initView === "work") return !WORK_BY_ID.has(initParams.get("id") || "");
-      if (initView === "taxonomy") return false;
-      if (initView === "series" && !initParams.get("id")) return false;
-      return true;
-    })();
-
-    const kickStage2 = () => {
-      startBackgroundOverlays();
-      if (CATALOG_PARTIAL) {
-        void ensureFullCatalogLoaded().then(() => initEdgeBootstrap()).catch(() => {});
-      } else {
-        void initEdgeBootstrap();
-      }
-      void ensureSeriesLoaded().then(serLoaded => {
-        if (serLoaded) refreshSeriesDependentActiveView();
-      });
-    };
-
-    if (initNeedsImmediateFull) {
-      if (needInitReleases) void ensureReleasesLoaded().catch(() => {});
-      if (needInitAwards) void ensureAwardsLoaded().catch(() => {});
-      if (needInitPools) void ensurePoolsLoaded().catch(() => {});
-      if (needInitResources) void ensureResourcesLoaded().catch(() => {});
-      if (needInitColl) void ensureCollectionLoaded().catch(() => {});
-      if (needInitSeries) void ensureSeriesLoaded().catch(() => {});
-      void ensureFullCatalogLoaded().catch(() => {});
-      startBackgroundOverlays();
-    } else if (needInitSeries) {
-      void ensureSeriesLoaded().catch(() => {});
-    }
-    initCatalogFilters();
-    $("#btn-live-sync")?.addEventListener("click", () => void triggerManualLiveSync());
-
-    // Global 40-region compact dropdown picker
-    const regPicker = $("#region-picker");
-    const regTrigger = $("#btn-region-trigger");
-    const regPopover = $("#region-popover");
-    const regFilterQ = $("#region-filter-q");
-    const closeRegPopover = () => {
-      if (!regPopover || regPopover.hidden) return;
-      regPopover.hidden = true;
-      regTrigger?.setAttribute("aria-expanded", "false");
-    };
-    regTrigger?.addEventListener("click", e => {
+  });
+  regFilterQ?.addEventListener("input", e => {
+    renderRegionPickerLists(e.target.value);
+  });
+  regPopover?.addEventListener("click", e => {
+    const storeTabBtn = e.target.closest("button[data-reg-store]");
+    if (storeTabBtn) {
       e.stopPropagation();
-      const willOpen = Boolean(regPopover?.hidden);
-      if (regPopover) regPopover.hidden = !willOpen;
-      regTrigger.setAttribute("aria-expanded", String(willOpen));
-      if (willOpen && regFilterQ) {
-        regFilterQ.value = "";
-        renderRegionPickerLists("");
+      activeRegStoreFilter = storeTabBtn.dataset.regStore || "";
+      renderRegionPickerLists(regFilterQ?.value || "");
+      return;
+    }
+    const btn = e.target.closest("button[data-region]");
+    if (!btn || !REGION_META[btn.dataset.region]) return;
+    activeRegion = btn.dataset.region;
+    safeStorageSet("ga_region", activeRegion);
+    closeRegPopover();
+    updateRegionUI();
+    if (!BOOT_READY) return;
+    if (!$("#view-catalog").hidden && ACTIVE_FACETS) {
+      pushFacetState();
+    } else {
+      const rawH = location.hash.slice(1) || "works";
+      const [vName, qStr = ""] = rawH.split("?");
+      const hp = new URLSearchParams(qStr);
+      if (hp.has("reg")) {
+        if (activeRegion && activeRegion !== "cn") hp.set("reg", activeRegion);
+        else hp.delete("reg");
+        const nq = hp.toString();
+        history.replaceState(null, "", `#${vName}${nq ? `?${nq}` : ""}`);
       }
-    });
-    regFilterQ?.addEventListener("input", e => {
-      renderRegionPickerLists(e.target.value);
-    });
-    regPopover?.addEventListener("click", e => {
-      const storeTabBtn = e.target.closest("button[data-reg-store]");
-      if (storeTabBtn) {
-        e.stopPropagation();
-        activeRegStoreFilter = storeTabBtn.dataset.regStore || "";
-        renderRegionPickerLists(regFilterQ?.value || "");
-        return;
-      }
-      const btn = e.target.closest("button[data-region]");
-      if (!btn || !REGION_META[btn.dataset.region]) return;
-      activeRegion = btn.dataset.region;
-      safeStorageSet("ga_region", activeRegion);
-      closeRegPopover();
-      updateRegionUI();
-      if (!$("#view-catalog").hidden && ACTIVE_FACETS) {
-        pushFacetState();
-      } else {
-        const rawH = location.hash.slice(1) || "works";
-        const [vName, qStr = ""] = rawH.split("?");
-        const hp = new URLSearchParams(qStr);
-        if (hp.has("reg")) {
-          if (activeRegion && activeRegion !== "cn") hp.set("reg", activeRegion);
-          else hp.delete("reg");
-          const nq = hp.toString();
-          history.replaceState(null, "", `#${vName}${nq ? `?${nq}` : ""}`);
-        }
-        void route(true);
-      }
-    });
-    document.addEventListener("click", e => {
-      const edTab = e.target.closest("button.edition-tab-btn");
-      if (edTab) {
-        const grp = edTab.closest(".edition-allreg-group");
-        const foldEl = grp ? $(".all-regions-fold", grp) : null;
-        if (!foldEl) return;
-        $$("button.edition-tab-btn", grp).forEach(b => {
-          const isSel = b === edTab;
-          b.classList.toggle("active", isSel);
-          b.setAttribute("aria-selected", String(isSel));
-        });
-        const st = edTab.dataset.edStore || "steam";
-        const msid = edTab.dataset.edMsid || "";
-        const appid = edTab.dataset.edAppid || "";
-        const bundleid = edTab.dataset.edBundleid || "";
-        const lbl = edTab.dataset.edLabel || "";
-        const storeLbl = st === "nintendo_eshop" ? "Nintendo eShop" : st === "gog" ? "GOG" : "Steam";
-        const nsHk = edTab.dataset.nsuidHk || "";
-        const nsJp = edTab.dataset.nsuidJp || "";
-        const nsUs = edTab.dataset.nsuidUs || "";
-        const strictNs = edTab.dataset.strictNsuids === "1";
-        const nextKey = buildAllRegCacheKey({
-          store: st,
-          msid,
-          appid,
-          bundleid,
-          nsuidHk: nsHk,
-          nsuidJp: nsJp,
-          nsuidUs: nsUs,
-          strictNsuids: strictNs,
-        });
-        if (foldEl.dataset.allregKey === nextKey) {
-          OPEN_ALLREG_KEYS.add(nextKey);
-          foldEl.open = true;
-          void loadAllRegionsIntoFold(foldEl, false);
-          return;
-        }
-        foldEl.dataset.allregStore = st;
-        foldEl.dataset.allregMsid = msid;
-        foldEl.dataset.allregAppid = appid;
-        foldEl.dataset.allregBundleid = bundleid;
-        foldEl.dataset.allregKey = nextKey;
-        foldEl.dataset.nsuidHk = nsHk;
-        foldEl.dataset.nsuidJp = nsJp;
-        foldEl.dataset.nsuidUs = nsUs;
-        foldEl.dataset.strictNsuids = strictNs ? "1" : "0";
-        foldEl.dataset.loaded = "0";
-        delete foldEl.dataset.inflightKey;
-        delete foldEl._steamAllRegSnap;
-        delete foldEl._msAllRegSnap;
-        const sumTitle = $(".all-reg-summary-title", foldEl);
-        if (sumTitle) sumTitle.textContent = `查看 ${storeLbl} 各地区价格${lbl ? ` · ${lbl}` : ""}`;
-        const inlineSt = $(".all-reg-inline-stat", foldEl);
-        if (inlineSt) inlineSt.textContent = "正在查询各地区价格… ▾";
-        const bodyEl = $(".all-regions-body", foldEl);
-        if (bodyEl) bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
+      void route(true);
+    }
+  });
+  document.addEventListener("click", e => {
+    const edTab = e.target.closest("button.edition-tab-btn");
+    if (edTab) {
+      const grp = edTab.closest(".edition-allreg-group");
+      const foldEl = grp ? $(".all-regions-fold", grp) : null;
+      if (!foldEl) return;
+      $$("button.edition-tab-btn", grp).forEach(b => {
+        const isSel = b === edTab;
+        b.classList.toggle("active", isSel);
+        b.setAttribute("aria-selected", String(isSel));
+      });
+      const st = edTab.dataset.edStore || "steam";
+      const msid = edTab.dataset.edMsid || "";
+      const appid = edTab.dataset.edAppid || "";
+      const bundleid = edTab.dataset.edBundleid || "";
+      const lbl = edTab.dataset.edLabel || "";
+      const storeLbl = st === "nintendo_eshop" ? "Nintendo eShop" : st === "gog" ? "GOG" : "Steam";
+      const nsHk = edTab.dataset.nsuidHk || "";
+      const nsJp = edTab.dataset.nsuidJp || "";
+      const nsUs = edTab.dataset.nsuidUs || "";
+      const strictNs = edTab.dataset.strictNsuids === "1";
+      const nextKey = buildAllRegCacheKey({
+        store: st,
+        msid,
+        appid,
+        bundleid,
+        nsuidHk: nsHk,
+        nsuidJp: nsJp,
+        nsuidUs: nsUs,
+        strictNsuids: strictNs,
+      });
+      if (foldEl.dataset.allregKey === nextKey) {
         OPEN_ALLREG_KEYS.add(nextKey);
         foldEl.open = true;
         void loadAllRegionsIntoFold(foldEl, false);
         return;
       }
-      if (regPopover && !regPopover.hidden && !regPicker?.contains(e.target)) {
-        closeRegPopover();
-      }
-    });
-    document.addEventListener("keydown", e => {
-      if (e.key === "Escape") closeRegPopover();
-    });
-    document.addEventListener("toggle", e => {
-      const el = e.target;
-      if (el instanceof HTMLDetailsElement && el.classList.contains("all-regions-fold")) {
-        const k = el.dataset.allregKey || "";
-        if (k) {
-          if (el.open) OPEN_ALLREG_KEYS.add(k);
-          else OPEN_ALLREG_KEYS.delete(k);
-        }
-        if (el.open) void loadAllRegionsIntoFold(el);
-      }
-    }, true);
-
-    // Facet drawer toggle & facet pill handlers
-    $("#btn-toggle-facets").addEventListener("click", () => {
-      facetDrawerOpen = !facetDrawerOpen;
-      $("#facet-drawer").hidden = !facetDrawerOpen;
-      $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
-    });
-
-    const cycleTriStateFacet = (posSet, negSet, val, forceExclude = false, exclusiveFamPrefix = "") => {
-      if (val === "") {
-        posSet.clear();
-        negSet.clear();
-        return;
-      }
-      if (forceExclude) {
-        posSet.delete(val);
-        if (negSet.has(val)) negSet.delete(val);
-        else negSet.add(val);
-        return;
-      }
-      if (posSet.has(val)) {
-        posSet.delete(val);
-        negSet.add(val);
-      } else if (negSet.has(val)) {
-        negSet.delete(val);
-      } else {
-        if (exclusiveFamPrefix) {
-          for (const ex of [...posSet]) {
-            if (ex.startsWith(exclusiveFamPrefix)) posSet.delete(ex);
-          }
-        }
-        posSet.add(val);
-      }
-    };
-
-    const getFacetSetsForPill = pill => {
-      if (pill.dataset.rkind !== undefined) {
-        return { pos: ACTIVE_FACETS.rkinds, neg: ACTIVE_FACETS.xrkinds, val: pill.dataset.rkind, fam: "" };
-      }
-      if (pill.dataset.qual) {
-        const qk = pill.dataset.qual;
-        const fam = qk.startsWith("mc_") ? "mc_" : qk.startsWith("oc_") ? "oc_" : qk.startsWith("vndb_") ? "vndb_" : "";
-        return { pos: ACTIVE_FACETS.quals, neg: ACTIVE_FACETS.xquals, val: qk, fam };
-      }
-      const group = pill.closest("[data-facet]");
-      if (!group) return null;
-      const map = {
-        award: [ACTIVE_FACETS.awards, ACTIVE_FACETS.xawards],
-        res: [ACTIVE_FACETS.resSet, ACTIVE_FACETS.xres],
-        dur: [ACTIVE_FACETS.durs, ACTIVE_FACETS.xdurs],
-        store: [ACTIVE_FACETS.stores, ACTIVE_FACETS.xstores],
-        prod: [ACTIVE_FACETS.prods, ACTIVE_FACETS.xprods],
-        avail: [ACTIVE_FACETS.avails, ACTIVE_FACETS.xavails],
-        deal: [ACTIVE_FACETS.deals, ACTIVE_FACETS.xdeals],
-        own: [ACTIVE_FACETS.owns, ACTIVE_FACETS.xowns],
-        mp: [ACTIVE_FACETS.mps, ACTIVE_FACETS.xmps],
-      };
-      const pair = map[group.dataset.facet];
-      return pair ? { pos: pair[0], neg: pair[1], val: pill.dataset.val, fam: "" } : null;
-    };
-
-    $("#facet-drawer").addEventListener("click", e => {
-      const pill = e.target.closest("button.fpill");
-      if (!pill || !ACTIVE_FACETS) return;
-      if (pill.id === "f-include-vn") {
-        ACTIVE_FACETS.incVn = !ACTIVE_FACETS.incVn;
-        pushFacetState();
-        return;
-      }
-      const target = getFacetSetsForPill(pill);
-      if (target) {
-        cycleTriStateFacet(target.pos, target.neg, target.val, Boolean(e.altKey), target.fam);
-        pushFacetState();
-      }
-    });
-
-    $("#facet-drawer").addEventListener("contextmenu", e => {
-      const pill = e.target.closest("button.fpill");
-      if (!pill || !ACTIVE_FACETS || pill.id === "f-include-vn") return;
-      const target = getFacetSetsForPill(pill);
-      if (target && target.val !== "") {
-        e.preventDefault();
-        cycleTriStateFacet(target.pos, target.neg, target.val, true, target.fam);
-        pushFacetState();
-      }
-    });
-
-    const bindSelectToSet = (selId, posProp, negProp) => {
-      $(selId).addEventListener("change", e => {
-        if (!ACTIVE_FACETS) return;
-        const v = e.target.value;
-        const posSet = ACTIVE_FACETS[posProp];
-        const negSet = ACTIVE_FACETS[negProp];
-        if (!v) {
-          posSet.clear();
-        } else {
-          negSet.delete(v);
-          posSet.add(v);
-        }
-        pushFacetState();
-      });
-    };
-    bindSelectToSet("#f-award-series", "seriesSet", "xseries");
-    bindSelectToSet("#f-domain", "doms", "xdoms");
-    if ($("#f-resource")) bindSelectToSet("#f-resource", "resSet", "xres");
-    bindSelectToSet("#f-genre", "genres", "xgenres");
-    bindSelectToSet("#f-year", "years", "xyears");
-    bindSelectToSet("#f-system", "systems", "xsystems");
-
-    let qTimer;
-    const catQ = $("#cat-q");
-    catQ.addEventListener("input", e => {
-      if (e.isComposing) return;
-      clearTimeout(qTimer);
-      qTimer = setTimeout(() => {
-        if (ACTIVE_FACETS) { ACTIVE_FACETS.q = catQ.value; pushFacetState(); }
-      }, 160);
-    });
-    catQ.addEventListener("compositionend", () => {
-      if (ACTIVE_FACETS) { ACTIVE_FACETS.q = catQ.value; pushFacetState(); }
-    });
-    $("#cat-sort").addEventListener("change", e => {
-      if (ACTIVE_FACETS) { ACTIVE_FACETS.sort = e.target.value; pushFacetState(); }
-    });
-
-    $$("[data-layout]").forEach(btn => btn.addEventListener("click", () => {
-      currentLayout = btn.dataset.layout;
-      $$("[data-layout]").forEach(b => b.classList.toggle("active", b.dataset.layout === currentLayout));
-      void route(true);
-    }));
-
-    $$("[data-award-mode]").forEach(btn => btn.addEventListener("click", () => {
-      const m = btn.dataset.awardMode;
-      const next = new URLSearchParams();
-      if (m === "explorer" || m === "pools" || m === "resources") next.set("mode", m);
-      navigate("awards", next, false);
-    }));
-    const awForm = $("#award-form");
-    awForm.elements.q.addEventListener("input", e => {
-      if (e.isComposing) return;
-      clearTimeout(qTimer);
-      qTimer = setTimeout(() => syncAwardsFromForm("q"), 160);
-    });
-    awForm.addEventListener("change", e => { if (e.target.name !== "q") syncAwardsFromForm(e.target.name); });
-    awForm.addEventListener("submit", e => e.preventDefault());
-    awForm.addEventListener("reset", e => {
-      e.preventDefault();
-      navigate("awards", new URLSearchParams("mode=explorer"), false);
-    });
-
-    const plForm = $("#pool-form");
-    plForm.elements.q.addEventListener("input", e => {
-      if (e.isComposing) return;
-      clearTimeout(qTimer);
-      qTimer = setTimeout(() => syncPoolsFromForm("q"), 160);
-    });
-    plForm.addEventListener("change", e => { if (e.target.name !== "q") syncPoolsFromForm(e.target.name); });
-    plForm.addEventListener("submit", e => e.preventDefault());
-    plForm.addEventListener("reset", e => {
-      e.preventDefault();
-      navigate("awards", new URLSearchParams("mode=pools"), false);
-    });
-
-    const resForm = $("#res-form");
-    if (resForm) {
-      resForm.elements.q.addEventListener("input", e => {
-        if (e.isComposing) return;
-        clearTimeout(qTimer);
-        qTimer = setTimeout(() => syncResourcesFromForm("q"), 160);
-      });
-      resForm.addEventListener("change", e => { if (e.target.name !== "q") syncResourcesFromForm(e.target.name); });
-      resForm.addEventListener("submit", e => e.preventDefault());
-      resForm.addEventListener("reset", e => {
-        e.preventDefault();
-        navigate("awards", new URLSearchParams("mode=resources"), false);
-      });
+      foldEl.dataset.allregStore = st;
+      foldEl.dataset.allregMsid = msid;
+      foldEl.dataset.allregAppid = appid;
+      foldEl.dataset.allregBundleid = bundleid;
+      foldEl.dataset.allregKey = nextKey;
+      foldEl.dataset.nsuidHk = nsHk;
+      foldEl.dataset.nsuidJp = nsJp;
+      foldEl.dataset.nsuidUs = nsUs;
+      foldEl.dataset.strictNsuids = strictNs ? "1" : "0";
+      foldEl.dataset.loaded = "0";
+      delete foldEl.dataset.inflightKey;
+      delete foldEl._steamAllRegSnap;
+      delete foldEl._msAllRegSnap;
+      const sumTitle = $(".all-reg-summary-title", foldEl);
+      if (sumTitle) sumTitle.textContent = `查看 ${storeLbl} 各地区价格${lbl ? ` · ${lbl}` : ""}`;
+      const inlineSt = $(".all-reg-inline-stat", foldEl);
+      if (inlineSt) inlineSt.textContent = "正在查询各地区价格… ▾";
+      const bodyEl = $(".all-regions-body", foldEl);
+      if (bodyEl) bodyEl.innerHTML = `<div style="color:#64748b;font-size:0.8rem">正在查询各地区价格…</div>`;
+      OPEN_ALLREG_KEYS.add(nextKey);
+      foldEl.open = true;
+      void loadAllRegionsIntoFold(foldEl, false);
+      return;
     }
+    if (regPopover && !regPopover.hidden && !regPicker?.contains(e.target)) {
+      closeRegPopover();
+    }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") closeRegPopover();
+  });
+  document.addEventListener("toggle", e => {
+    const el = e.target;
+    if (el instanceof HTMLDetailsElement && el.classList.contains("all-regions-fold")) {
+      const k = el.dataset.allregKey || "";
+      if (k) {
+        if (el.open) OPEN_ALLREG_KEYS.add(k);
+        else OPEN_ALLREG_KEYS.delete(k);
+      }
+      if (el.open) void loadAllRegionsIntoFold(el);
+    }
+  }, true);
 
-    $$("[data-coll-mode]").forEach(btn => btn.addEventListener("click", () => {
-      collMode = btn.dataset.collMode;
-      const next = new URLSearchParams(parseHash().params);
-      if (collMode === "offers") next.set("mode", "offers");
-      else next.delete("mode");
-      next.delete("page");
-      navigate("collection", next, false);
-    }));
-    const collForm = $("#coll-form");
-    collForm.elements.q.addEventListener("input", e => {
+  // Facet drawer toggle & facet pill handlers
+  $("#btn-toggle-facets").addEventListener("click", () => {
+    facetDrawerOpen = !facetDrawerOpen;
+    $("#facet-drawer").hidden = !facetDrawerOpen;
+    $("#btn-toggle-facets").setAttribute("aria-expanded", String(facetDrawerOpen));
+  });
+
+  const cycleTriStateFacet = (posSet, negSet, val, forceExclude = false, exclusiveFamPrefix = "") => {
+    if (val === "") {
+      posSet.clear();
+      negSet.clear();
+      return;
+    }
+    if (forceExclude) {
+      posSet.delete(val);
+      if (negSet.has(val)) negSet.delete(val);
+      else negSet.add(val);
+      return;
+    }
+    if (posSet.has(val)) {
+      posSet.delete(val);
+      negSet.add(val);
+    } else if (negSet.has(val)) {
+      negSet.delete(val);
+    } else {
+      if (exclusiveFamPrefix) {
+        for (const ex of [...posSet]) {
+          if (ex.startsWith(exclusiveFamPrefix)) posSet.delete(ex);
+        }
+      }
+      posSet.add(val);
+    }
+  };
+
+  const getFacetSetsForPill = pill => {
+    if (pill.dataset.rkind !== undefined) {
+      return { pos: ACTIVE_FACETS.rkinds, neg: ACTIVE_FACETS.xrkinds, val: pill.dataset.rkind, fam: "" };
+    }
+    if (pill.dataset.qual) {
+      const qk = pill.dataset.qual;
+      const fam = qk.startsWith("mc_") ? "mc_" : qk.startsWith("oc_") ? "oc_" : qk.startsWith("vndb_") ? "vndb_" : "";
+      return { pos: ACTIVE_FACETS.quals, neg: ACTIVE_FACETS.xquals, val: qk, fam };
+    }
+    const group = pill.closest("[data-facet]");
+    if (!group) return null;
+    const map = {
+      award: [ACTIVE_FACETS.awards, ACTIVE_FACETS.xawards],
+      res: [ACTIVE_FACETS.resSet, ACTIVE_FACETS.xres],
+      dur: [ACTIVE_FACETS.durs, ACTIVE_FACETS.xdurs],
+      store: [ACTIVE_FACETS.stores, ACTIVE_FACETS.xstores],
+      prod: [ACTIVE_FACETS.prods, ACTIVE_FACETS.xprods],
+      avail: [ACTIVE_FACETS.avails, ACTIVE_FACETS.xavails],
+      deal: [ACTIVE_FACETS.deals, ACTIVE_FACETS.xdeals],
+      own: [ACTIVE_FACETS.owns, ACTIVE_FACETS.xowns],
+      mp: [ACTIVE_FACETS.mps, ACTIVE_FACETS.xmps],
+    };
+    const pair = map[group.dataset.facet];
+    return pair ? { pos: pair[0], neg: pair[1], val: pill.dataset.val, fam: "" } : null;
+  };
+
+  $("#facet-drawer").addEventListener("click", e => {
+    const pill = e.target.closest("button.fpill");
+    if (!pill || !ACTIVE_FACETS) return;
+    if (pill.id === "f-include-vn") {
+      ACTIVE_FACETS.incVn = !ACTIVE_FACETS.incVn;
+      pushFacetState();
+      return;
+    }
+    const target = getFacetSetsForPill(pill);
+    if (target) {
+      cycleTriStateFacet(target.pos, target.neg, target.val, Boolean(e.altKey), target.fam);
+      pushFacetState();
+    }
+  });
+
+  $("#facet-drawer").addEventListener("contextmenu", e => {
+    const pill = e.target.closest("button.fpill");
+    if (!pill || !ACTIVE_FACETS || pill.id === "f-include-vn") return;
+    const target = getFacetSetsForPill(pill);
+    if (target && target.val !== "") {
+      e.preventDefault();
+      cycleTriStateFacet(target.pos, target.neg, target.val, true, target.fam);
+      pushFacetState();
+    }
+  });
+
+  const bindSelectToSet = (selId, posProp, negProp) => {
+    $(selId).addEventListener("change", e => {
+      if (!ACTIVE_FACETS) return;
+      const v = e.target.value;
+      const posSet = ACTIVE_FACETS[posProp];
+      const negSet = ACTIVE_FACETS[negProp];
+      if (!v) {
+        posSet.clear();
+      } else {
+        negSet.delete(v);
+        posSet.add(v);
+      }
+      pushFacetState();
+    });
+  };
+  bindSelectToSet("#f-award-series", "seriesSet", "xseries");
+  bindSelectToSet("#f-domain", "doms", "xdoms");
+  if ($("#f-resource")) bindSelectToSet("#f-resource", "resSet", "xres");
+  bindSelectToSet("#f-genre", "genres", "xgenres");
+  bindSelectToSet("#f-year", "years", "xyears");
+  bindSelectToSet("#f-system", "systems", "xsystems");
+
+  let qTimer;
+  const catQ = $("#cat-q");
+  catQ.addEventListener("input", e => {
+    if (e.isComposing) return;
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => {
+      if (ACTIVE_FACETS) { ACTIVE_FACETS.q = catQ.value; pushFacetState(); }
+    }, 160);
+  });
+  catQ.addEventListener("compositionend", () => {
+    if (ACTIVE_FACETS) { ACTIVE_FACETS.q = catQ.value; pushFacetState(); }
+  });
+  $("#cat-sort").addEventListener("change", e => {
+    if (ACTIVE_FACETS) { ACTIVE_FACETS.sort = e.target.value; pushFacetState(); }
+  });
+
+  $$("[data-layout]").forEach(btn => btn.addEventListener("click", () => {
+    currentLayout = btn.dataset.layout;
+    $$("[data-layout]").forEach(b => b.classList.toggle("active", b.dataset.layout === currentLayout));
+    if (BOOT_READY) void route(true);
+  }));
+
+  $$("[data-award-mode]").forEach(btn => btn.addEventListener("click", () => {
+    const m = btn.dataset.awardMode;
+    const next = new URLSearchParams();
+    if (m === "explorer" || m === "pools" || m === "resources") next.set("mode", m);
+    navigate("awards", next, false);
+  }));
+  const awForm = $("#award-form");
+  awForm.elements.q.addEventListener("input", e => {
+    if (e.isComposing) return;
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { if (BOOT_READY) syncAwardsFromForm("q"); }, 160);
+  });
+  awForm.addEventListener("change", e => { if (BOOT_READY && e.target.name !== "q") syncAwardsFromForm(e.target.name); });
+  awForm.addEventListener("submit", e => e.preventDefault());
+  awForm.addEventListener("reset", e => {
+    e.preventDefault();
+    navigate("awards", new URLSearchParams("mode=explorer"), false);
+  });
+
+  const plForm = $("#pool-form");
+  plForm.elements.q.addEventListener("input", e => {
+    if (e.isComposing) return;
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { if (BOOT_READY) syncPoolsFromForm("q"); }, 160);
+  });
+  plForm.addEventListener("change", e => { if (BOOT_READY && e.target.name !== "q") syncPoolsFromForm(e.target.name); });
+  plForm.addEventListener("submit", e => e.preventDefault());
+  plForm.addEventListener("reset", e => {
+    e.preventDefault();
+    navigate("awards", new URLSearchParams("mode=pools"), false);
+  });
+
+  const resForm = $("#res-form");
+  if (resForm) {
+    resForm.elements.q.addEventListener("input", e => {
       if (e.isComposing) return;
       clearTimeout(qTimer);
-      qTimer = setTimeout(() => syncCollFromForm("q"), 160);
+      qTimer = setTimeout(() => { if (BOOT_READY) syncResourcesFromForm("q"); }, 160);
     });
-    collForm.addEventListener("change", e => { if (e.target.name !== "q") syncCollFromForm(e.target.name || ""); });
-    collForm.addEventListener("submit", e => e.preventDefault());
-    collForm.addEventListener("reset", e => {
+    resForm.addEventListener("change", e => { if (BOOT_READY && e.target.name !== "q") syncResourcesFromForm(e.target.name); });
+    resForm.addEventListener("submit", e => e.preventDefault());
+    resForm.addEventListener("reset", e => {
       e.preventDefault();
-      navigate("collection", collMode === "offers" ? new URLSearchParams("mode=offers") : new URLSearchParams(), false);
+      navigate("awards", new URLSearchParams("mode=resources"), false);
     });
-    $("#coll-sort").addEventListener("change", () => syncCollFromForm("sort"));
+  }
 
-    window.addEventListener("hashchange", () => void route(false));
-    $("#cat-q")?.addEventListener("focus", () => {
-      if (CATALOG_PARTIAL) void ensureFullCatalogLoaded().catch(() => {});
-    }, { once: true });
-    $("#btn-toggle-facets")?.addEventListener("pointerdown", () => {
-      if (CATALOG_PARTIAL) void ensureFullCatalogLoaded().catch(() => {});
-    }, { once: true });
+  $$("[data-coll-mode]").forEach(btn => btn.addEventListener("click", () => {
+    collMode = btn.dataset.collMode;
+    const next = new URLSearchParams(parseHash().params);
+    if (collMode === "offers") next.set("mode", "offers");
+    else next.delete("mode");
+    next.delete("page");
+    navigate("collection", next, false);
+  }));
+  const collForm = $("#coll-form");
+  collForm.elements.q.addEventListener("input", e => {
+    if (e.isComposing) return;
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { if (BOOT_READY) syncCollFromForm("q"); }, 160);
+  });
+  collForm.addEventListener("change", e => { if (BOOT_READY && e.target.name !== "q") syncCollFromForm(e.target.name || ""); });
+  collForm.addEventListener("submit", e => e.preventDefault());
+  collForm.addEventListener("reset", e => {
+    e.preventDefault();
+    navigate("collection", collMode === "offers" ? new URLSearchParams("mode=offers") : new URLSearchParams(), false);
+  });
+  $("#coll-sort").addEventListener("change", () => { if (BOOT_READY) syncCollFromForm("sort"); });
+
+  window.addEventListener("hashchange", () => {
+    if (!BOOT_READY) {
+      const { view, isBrowserView, boxEl } = syncBootViewVisibilityForHash();
+      const ph = view === "work" ? "正在加载作品详情…"
+        : view === "release" ? "正在加载版本详情…"
+        : view === "taxonomy" ? "正在加载分类目录…"
+        : view === "tag" ? "正在加载分类详情…"
+        : view === "series" ? "正在加载游戏系列…"
+        : "正在加载…";
+      if (isBrowserView) {
+        setCatalogCountHtml("正在加载…");
+        setCatalogResultsHtml(`<div class="empty-state">${ph}</div>`, "");
+      } else if (boxEl) {
+        boxEl.innerHTML = `<div class="empty-state">${ph}</div>`;
+      }
+      void boot();
+      return;
+    }
+    void route(false);
+  });
+  $$(".main-nav a").forEach(a => a.addEventListener("click", () => {
+    if (!BOOT_READY) {
+      setTimeout(() => { if (!BOOT_READY && !BOOT_PROMISE) void boot(); }, 0);
+    }
+  }));
+  $("#cat-q")?.addEventListener("focus", () => {
+    if (BOOT_READY && CATALOG_PARTIAL) void ensureFullCatalogLoaded().catch(() => {});
+  }, { once: true });
+  $("#btn-toggle-facets")?.addEventListener("pointerdown", () => {
+    if (BOOT_READY && CATALOG_PARTIAL) void ensureFullCatalogLoaded().catch(() => {});
+  }, { once: true });
+}
+
+async function boot() {
+  bindBootDomListenersOnce();
+  if (BOOT_READY) {
     await route(false);
-    if (initNeedsImmediateFull) {
-      kickStage2();
-    } else {
-      setTimeout(() => {
+    return;
+  }
+  if (BOOT_PROMISE) return BOOT_PROMISE;
+  BOOT_PROMISE = (async () => {
+    try {
+      const initRawHash = (location.hash || "#works").slice(1);
+      const [initViewRaw, initQs = ""] = initRawHash.split("?");
+      const initParams = new URLSearchParams(initQs);
+      const initView = ["works", "catalog", "releases", "taxonomy", "tag", "series", "awards", "collection", "work", "release"].includes(initViewRaw)
+        ? initViewRaw
+        : "works";
+      const needInitReleases = initView === "releases" || initView === "release";
+      const needInitAwards = initView === "awards" || initView === "release" || initView === "work";
+      const needInitPools = initView === "awards" && (initParams.get("mode") === "pools" || Boolean(initParams.get("pool")));
+      const needInitResources = initView === "awards" && (initParams.get("mode") === "resources" || Boolean(initParams.get("rseries")));
+      const needInitColl = initView === "collection";
+      const needInitSeries = initView === "series";
+      if (initView === "work" || initView === "release") {
+        void ensureAwardsLoaded().catch(() => {});
+        void ensurePriceLowsLoaded().catch(() => {});
+        if (initView === "work") void ensureSeriesLoaded().catch(() => {});
+      }
+
+      // Stage 1: tiny critical-path boot (~85 KB gz) so first cards paint immediately even on slow links
+      const [bootData, taxData] = await Promise.all([
+        loadJson("./data/boot_catalog.json", 15000).catch(() => null),
+        loadJson("./data/taxonomy.json", 15000).catch(() => null),
+      ]);
+      initTaxonomyIndex(taxData);
+
+      if (bootData && Array.isArray(bootData.works) && bootData.works.length) {
+        CATALOG = bootData;
+        CATALOG_PARTIAL = true;
+        SW2_NS_EXT_SET = new Set(Array.isArray(bootData.sw2_ns) ? bootData.sw2_ns : []);
+        DESC_WID_SET = new Set(Array.isArray(bootData.desc_wids) ? bootData.desc_wids : []);
+        RES_SERIES_LIST = Array.isArray(bootData.res_series) ? bootData.res_series : [];
+        RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
+        seedBootScores(bootData.boot_scores, bootData.port_lag);
+        MAINSTREAM_WORKS = bootData.works.map(r => hydrateWork(r, false));
+        BOOT_WORKS_SUBSET = MAINSTREAM_WORKS.slice();
+        ALL_WORKS = MAINSTREAM_WORKS;
+        for (const w of MAINSTREAM_WORKS) indexWorkIntoLookupMaps(w);
+      } else {
+        const { fullCat, hydratedMain } = await fetchAndHydrateFullCatalog(
+          ensureScoringConfigLoaded().catch(() => null),
+        );
+        CATALOG = fullCat;
+        CATALOG_PARTIAL = false;
+        MAINSTREAM_WORKS = hydratedMain;
+        ALL_WORKS = MAINSTREAM_WORKS;
+        rebuildAllWorkLookupMaps();
+        rebuildSwitchOrdAnchors();
+        if (!hasScoringConfig()) scheduleScoringConfigRetry();
+      }
+
+      const initNeedsImmediateFull = CATALOG_PARTIAL && (() => {
+        if (initView === "works" || initView === "catalog") {
+          const parsed = parseFacetsFromParams(initView, initParams);
+          return parsed.mode !== "works" || !isBootableWorksView(parsed.f, initParams.get("page"));
+        }
+        if (initView === "work") return !WORK_BY_ID.has(initParams.get("id") || "");
+        if (initView === "taxonomy") return false;
+        if (initView === "series" && !initParams.get("id")) return false;
+        return true;
+      })();
+
+      const kickStage2 = () => {
         startBackgroundOverlays();
-        void ensureSeriesLoaded().then(serLoaded => {
-          if (serLoaded) refreshSeriesDependentActiveView();
-        });
-      }, 120);
-      setTimeout(() => {
         if (CATALOG_PARTIAL) {
           void ensureFullCatalogLoaded().then(() => initEdgeBootstrap()).catch(() => {});
         } else {
           void initEdgeBootstrap();
         }
-      }, 750);
+        void ensureSeriesLoaded().then(serLoaded => {
+          if (serLoaded) refreshSeriesDependentActiveView();
+        });
+      };
+
+      if (initNeedsImmediateFull) {
+        if (needInitReleases) void ensureReleasesLoaded().catch(() => {});
+        if (needInitAwards) void ensureAwardsLoaded().catch(() => {});
+        if (needInitPools) void ensurePoolsLoaded().catch(() => {});
+        if (needInitResources) void ensureResourcesLoaded().catch(() => {});
+        if (needInitColl) void ensureCollectionLoaded().catch(() => {});
+        if (needInitSeries) void ensureSeriesLoaded().catch(() => {});
+        void ensureFullCatalogLoaded().catch(() => {});
+        startBackgroundOverlays();
+      } else if (needInitSeries) {
+        void ensureSeriesLoaded().catch(() => {});
+      }
+      if (!CATALOG_FILTERS_BOUND) {
+        initCatalogFilters();
+        CATALOG_FILTERS_BOUND = true;
+      }
+      BOOT_READY = true;
+      await route(false);
+      if (initNeedsImmediateFull) {
+        kickStage2();
+      } else {
+        setTimeout(() => {
+          startBackgroundOverlays();
+          void ensureSeriesLoaded().then(serLoaded => {
+            if (serLoaded) refreshSeriesDependentActiveView();
+          });
+        }, 120);
+        setTimeout(() => {
+          if (CATALOG_PARTIAL) {
+            void ensureFullCatalogLoaded().then(() => initEdgeBootstrap()).catch(() => {});
+          } else {
+            void initEdgeBootstrap();
+          }
+        }, 750);
+      }
+      initGithubPagesAutoUpgrade();
+    } catch {
+      renderBootErrorIntoActiveView();
+    } finally {
+      BOOT_PROMISE = null;
     }
-    initGithubPagesAutoUpgrade();
-  } catch {
-    setCatalogResultsHtml(`<div class="empty-state">暂时无法加载页面数据，请刷新重试。</div>`, "");
-  }
+  })();
+  return BOOT_PROMISE;
 }
 
 void boot();
