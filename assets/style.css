@@ -2986,3 +2986,7 @@ a:hover { text-decoration: underline; }
   .tax-atlas-header, .tax-facet-sec, .tax-hero, .gseries-dir-header, .gseries-detail-hero { padding: 14px; }
   .series-strip-nav { padding: 10px; }
 }
+@media (max-width: 639px) {
+  .card-meta { flex-wrap: wrap; row-gap: 2px; }
+  .card-meta > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}

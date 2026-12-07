@@ -131,12 +131,23 @@ function mergeSection(base, override) {
   return override && typeof override === "object" ? { ...base, ...override } : { ...base };
 }
 
+export function isValidScoringConfig(config) {
+  return Boolean(
+    config
+    && typeof config === "object"
+    && Array.isArray(config.knots?.theta)
+    && config.knots.theta.length >= 2
+    && config.honor_sig
+    && typeof config.honor_sig === "object"
+  );
+}
+
 export function hasScoringConfig() {
   return HAS_FULL_SCORING_CFG;
 }
 
 export function initScoring(config = null, vnVotesMap = null) {
-  if (config && typeof config === "object") {
+  if (isValidScoringConfig(config)) {
     HAS_FULL_SCORING_CFG = true;
     ACTIVE_CFG = {
       ...DEFAULT_SCORING_CONFIG,
@@ -227,7 +238,7 @@ function buildHonorChannel(w, cfg) {
     [gotyW = 0, gotyN = 0, craftW = 0, craftN = 0, induct = 0, bestRank = 0, canonBits = 0, orgCnt = 0] = sig;
   } else if (!HONOR_SIG_MAP) {
     // Graceful fallback ONLY when scoring_config.json honor_sig is not loaded
-    const isPreOnly = Boolean((w.awMask & 8) && !(w.awMask & 1) && (w.wins || 0) === 0);
+    const isPreOnly = Boolean((w.awMask & 64) || ((w.awMask & 8) && !(w.awMask & 1) && (w.wins || 0) === 0));
     if (!isPreOnly && (w.noms || 0) > 0) {
       const brk = Array.isArray(w.awBrk) ? w.awBrk : null;
       induct = brk ? (brk[1] || 0) : 0;

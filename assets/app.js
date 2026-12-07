@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-28";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-29";
 
 const ASSET_VER = (() => {
   try {
@@ -367,7 +367,7 @@ const FACET_CHIP_LABELS = {
     "grp:study": "深度报告或拆解",
     "grp:dev_talk": "GDC 等开发报告",
     "grp:design_essay": "GMTK 等视频拆解",
-    "grp:monograph_canon": "专著与正典书单",
+    "grp:monograph_canon": "专著与经典书单",
     "grp:som": "谜之声",
     "grp:dunkey": "游戏驴子",
     "grp:connoisseur_pick": "播主视频推荐",
@@ -392,7 +392,7 @@ const FACET_CHIP_LABELS = {
     medium: "中短篇 (5–15h)",
     long: "中长篇 (15–40h)",
     xlong: "长篇 (40h+)",
-    open: "无固定主线",
+    open: "无固定时长",
   },
 };
 
@@ -668,9 +668,9 @@ function renderOfferMpRowTag(o, showAlways = false) {
 }
 
 const RES_GROUP_LABELS = {
-  dev_talk: "开发者复盘与行业报告",
+  dev_talk: "开发者回顾与行业报告",
   design_essay: "深度机制与文化视频拆解",
-  monograph_canon: "专著、正典书单与满分殿堂",
+  monograph_canon: "游戏专著、经典书单与满分殿堂",
   connoisseur_pick: "播主实况与评测推荐",
   showcase_direct: "官方独立直面会",
 };
@@ -684,7 +684,7 @@ const RES_GROUP_BITS = {
   study: 64,
   dunkey: 128,
 };
-const RES_ROLE_LABELS = ["专篇主讲", "重点案例", "正典收录", "实况或评测推荐", "片段提及"];
+const RES_ROLE_LABELS = ["专篇主讲", "重点案例", "经典书单收录", "实况或评测推荐", "片段提及"];
 
 let CATALOG = null;
 let CATALOG_PARTIAL = false;
@@ -1089,7 +1089,7 @@ function hydrateShardedSteamTuple(row) {
     workIds: allWorks.map(w => w.id),
     primaryWork,
     allWorks,
-    deck: inf?.deck || selfWork?.deck || null,
+    deck: kind === "soundtrack" ? null : (inf?.deck || (kind === "game" ? selfWork?.deck : null) || null),
     spct: inf?.spct ?? selfWork?.spct ?? null,
     scnt: inf?.scnt ?? selfWork?.scnt ?? null,
     cov: hdrSub ? `st:${aid}/${hdrSub}` : `st:${aid}`,
@@ -3014,15 +3014,39 @@ function applyLiveToWork(w) {
   if (lw && w.thinky == null && lw.thinky != null) {
     w.thinky = lw.thinky ? 1 : 0;
   }
+  if (w._staticDeck === undefined) {
+    w._staticDeck = w.deck ?? null;
+  }
   const deckByAid = new Map();
+  let liveAny = false;
+  let allStHaveLiveDeck = w.stAll.length > 0;
+  let bestLiveDeck = null;
   for (const sOff of w.stAll) {
-    const inf = getSteamRegionInfo(sOff[0], "cn", sOff[1]);
-    if (inf) {
-      if (inf.deck === "verified") w.deck = "verified";
-      else if (!w.deck && inf.deck === "playable") w.deck = "playable";
-      if (inf.deck === "verified" || inf.deck === "playable") {
-        deckByAid.set(String(sOff[0]), inf.deck);
-      }
+    const aidKey = String(sOff[0]);
+    const lRow = (LIVE?.v ?? 1) >= 3 ? LIVE?.steam?.[aidKey] : null;
+    let ld = null;
+    if (Array.isArray(lRow) && (lRow[3] === 2 || lRow[3] === 1)) {
+      ld = lRow[3] === 2 ? "verified" : "playable";
+    } else {
+      const inf = getSteamRegionInfo(sOff[0], "cn", sOff[1]);
+      if (inf && (inf.deck === "verified" || inf.deck === "playable")) ld = inf.deck;
+    }
+    if (ld) {
+      liveAny = true;
+      deckByAid.set(aidKey, ld);
+      if (ld === "verified") bestLiveDeck = "verified";
+      else if (!bestLiveDeck && ld === "playable") bestLiveDeck = "playable";
+    } else {
+      allStHaveLiveDeck = false;
+    }
+  }
+  if (liveAny) {
+    if (bestLiveDeck === "verified") {
+      w.deck = "verified";
+    } else if (allStHaveLiveDeck) {
+      w.deck = bestLiveDeck;
+    } else if (!w._staticDeck && bestLiveDeck === "playable") {
+      w.deck = "playable";
     }
   }
   if (deckByAid.size && Array.isArray(w.vers)) {
@@ -3030,15 +3054,18 @@ function applyLiveToWork(w) {
       if (v[0] !== "steam") continue;
       const aidKey = v[10] ? String(v[10]) : (w.stAll.length === 1 ? String(w.stAll[0][0]) : "");
       const ld = aidKey ? deckByAid.get(aidKey) : null;
-      if (ld === "verified") v[3] = "verified";
-      else if (ld === "playable" && v[3] !== "verified") v[3] = "playable";
+      if (ld === "verified" || ld === "playable") v[3] = ld;
     }
   }
   return w;
 }
 
 function applyLiveToRelease(r) {
-  if (!r || r.store !== "steam" || !r.extId || String(r.extId).startsWith("b:")) return r;
+  if (!r) return r;
+  if (r.kind === "soundtrack") {
+    r.deck = null;
+  }
+  if (r.store !== "steam" || !r.extId || String(r.extId).startsWith("b:")) return r;
   if ((LIVE?.v ?? 1) >= 3) {
     const lRow = LIVE?.steam?.[String(r.extId)];
     if (Array.isArray(lRow)) {
@@ -3046,8 +3073,10 @@ function applyLiveToRelease(r) {
         r.spct = lRow[1];
         r.scnt = lRow[2] ?? 0;
       }
-      if (lRow[3] === 2) r.deck = "verified";
-      else if (lRow[3] === 1 && r.deck !== "verified") r.deck = "playable";
+      if (r.kind !== "soundtrack") {
+        if (lRow[3] === 2) r.deck = "verified";
+        else if (lRow[3] === 1) r.deck = "playable";
+      }
     }
   }
   return r;
@@ -3104,7 +3133,7 @@ function hydrateWork(row, isVnSpecialist = false) {
     const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw, taxNumsRaw, ptRaw] = row;
     const mpPacked = mpPackedRaw ?? 0;
     const ptFlags = Array.isArray(ptRaw) ? (ptRaw[1] || 0) : 0;
-    const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 10 : null;
+    const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 100 : null;
     const ptMode = ptFlags & 7;
     const ptBucket = (ptFlags >> 3) & 7;
     const ptLow = Boolean(ptFlags & 64);
@@ -3114,6 +3143,7 @@ function hydrateWork(row, isVnSpecialist = false) {
       id, title, subtitle, year, cov, icon: null,
       genres: displayGenres.length ? displayGenres : ["视觉小说"],
       taxSet,
+      _rawTaxNums: Array.isArray(taxNumsRaw) ? taxNumsRaw : [],
       plats: plats ?? [], dev,
       wins: 0, noms: 0, vers: [], ownVers: [], borrowedVers: [],
       deck: null, spct: null, scnt: null, mc: null, oc: null, vndb: vndb ?? null, vndb_v: null, thinky: 0,
@@ -3132,7 +3162,7 @@ function hydrateWork(row, isVnSpecialist = false) {
   const [id, title, subtitle, year, cov, icon, taxOrGenresRaw, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic, mpPackedRaw, ptRaw] = row;
   const mpPacked = mpPackedRaw ?? 0;
   const ptFlags = Array.isArray(ptRaw) ? (ptRaw[1] || 0) : 0;
-  const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 10 : null;
+  const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 100 : null;
   const ptMode = ptFlags & 7;
   const ptBucket = (ptFlags >> 3) & 7;
   const ptLow = Boolean(ptFlags & 64);
@@ -3198,7 +3228,7 @@ function hydrateWork(row, isVnSpecialist = false) {
   }
   return {
     id, title, subtitle, year, cov, icon,
-    genres, taxSet, plats: plats ?? [], dev,
+    genres, taxSet, _rawTaxNums: isTaxNums ? taxOrGenresRaw : null, plats: plats ?? [], dev,
     wins: wins ?? 0, noms: noms ?? 0,
     vers: vList, ownVers, borrowedVers,
     deck, spct, scnt: scnt ?? null, mc, oc: ocStatic ?? null,
@@ -3277,7 +3307,9 @@ function hydrateRelease(row, meta) {
     acqPrec: acqOrd != null && !acqAt ? "purchase_order" : (acqAt ? "day" : "unknown"),
     systems,
     workIds, primaryWork, allWorks,
-    deck: store === "steam" ? (rawDeck || primaryWork?.deck || null) : null,
+    deck: store === "steam"
+      ? (kind === "game" ? (rawDeck || primaryWork?.deck || null) : (kind !== "soundtrack" ? (rawDeck || null) : null))
+      : null,
     spct: null,
     scnt: null,
     cov: row[14] || primaryWork?.cov || null,
@@ -3395,8 +3427,7 @@ function formatCardPlaytime(w, verbose = false) {
   if (!w || !w.ptMode) return "";
   if ((w.ptMode === 1 || w.ptMode === 2 || w.ptMode === 3) && w.ptMain > 0) {
     if (verbose) {
-      const pfx = w.ptMode === 2 ? "首通" : w.ptMode === 3 ? "全通" : "主线";
-      return `${pfx} ${fmtPlaytimeHours(w.ptMain)}`;
+      return w.ptMain < 1 ? fmtPlaytimeHours(w.ptMain) : `约 ${fmtPlaytimeHours(w.ptMain)}`;
     }
     if (w.ptMain < 1) {
       const mins = Math.max(5, Math.round((w.ptMain * 60) / 5) * 5);
@@ -3412,7 +3443,7 @@ function formatCardPlaytime(w, verbose = false) {
     return verbose ? (VN_BUCKET_LABELS[w.ptBucket] || "") : (VN_BUCKET_SHORT[w.ptBucket] || "");
   }
   if (w.ptMode === 5) {
-    return verbose ? "无固定主线" : "";
+    return verbose ? "无固定时长" : "";
   }
   return "";
 }
@@ -3430,9 +3461,7 @@ function matchesDurVal(w, dv) {
   }
   if (w.ptMode === 4 && w.ptBucket > 0) {
     if (dv === "short") return w.ptBucket === 1;
-    if (dv === "medium") return w.ptBucket === 2;
-    if (dv === "long") return w.ptBucket === 3;
-    if (dv === "xlong") return w.ptBucket === 4 || w.ptBucket === 5;
+    if (dv === "xlong") return w.ptBucket === 5;
     return false;
   }
   return false;
@@ -3449,13 +3478,40 @@ function workDurSortTuple(w, dir) {
   return [3, 0, -getWorkRankScore(w)];
 }
 
+function pickReleasePlaytimeWork(rel, activeDurs = null, dir = 1) {
+  if (!rel || rel.kind !== "game") return null;
+  const works = Array.isArray(rel.allWorks) && rel.allWorks.length
+    ? rel.allWorks
+    : (rel.primaryWork ? [rel.primaryWork] : []);
+  if (!works.length) return null;
+  const durList = activeDurs && activeDurs.size ? [...activeDurs] : null;
+  const cands = durList
+    ? works.filter(w => durList.some(dv => matchesDurVal(w, dv)))
+    : works;
+  const pool = cands.length ? cands : works;
+  if (rel.primaryWork && pool.includes(rel.primaryWork) && rel.primaryWork.ptMode > 0) {
+    return rel.primaryWork;
+  }
+  let bestW = null;
+  let bestT = null;
+  for (const w of pool) {
+    if (!w || !w.ptMode) continue;
+    const t = workDurSortTuple(w, dir);
+    if (!bestT || t[0] < bestT[0] || (t[0] === bestT[0] && (t[1] < bestT[1] || (t[1] === bestT[1] && t[2] < bestT[2])))) {
+      bestT = t;
+      bestW = w;
+    }
+  }
+  return bestW || rel.primaryWork || null;
+}
+
 function renderWorkPlaytimeHtml(detail, summary) {
   const pt = detail?.pt || null;
   if (!pt) {
     if (summary?.ptMode === 5) {
       return {
         stripHtml: "",
-        kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>无固定通关流程 <span class="pt-inline-note">（按单局对战或自由游玩计）</span></dd></div>`,
+        kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>无固定通关时长 <span class="pt-inline-note">（多人对战或自由沙盒玩法）</span></dd></div>`,
       };
     }
     return { stripHtml: "", kvRowHtml: "" };
@@ -3463,7 +3519,7 @@ function renderWorkPlaytimeHtml(detail, summary) {
   if (pt.m === "open") {
     return {
       stripHtml: "",
-      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>无固定通关流程 <span class="pt-inline-note">（按单局对战或自由游玩计）</span></dd></div>`,
+      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>无固定通关时长 <span class="pt-inline-note">（多人对战或自由沙盒玩法）</span></dd></div>`,
     };
   }
   if (pt.m === "vn_est") {
@@ -3471,41 +3527,41 @@ function renderWorkPlaytimeHtml(detail, summary) {
     if (!bText) return { stripHtml: "", kvRowHtml: "" };
     return {
       stripHtml: "",
-      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>${esc(bText)} <span class="pt-inline-note">（VNDB 篇幅分档，暂无实测均值）</span></dd></div>`,
+      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd>${esc(bText)} <span class="pt-inline-note">（VNDB 估计范围，暂无通关投票）</span></dd></div>`,
     };
   }
   const cells = [];
-  if (pt.m === "vn") {
-    if (pt.t1 > 0) cells.push(["全通均值", fmtPlaytimeHours(pt.t1), true]);
-    if (pt.tf > 0) cells.push(["快读推进", fmtPlaytimeHours(pt.tf), false]);
-    if (pt.t2 > 0) cells.push(["常规阅读", fmtPlaytimeHours(pt.t2), false]);
-    if (pt.t3 > 0) cells.push(["细读全收集", fmtPlaytimeHours(pt.t3), false]);
+  const isVndbVn = pt.m === "vn" && pt.s === "vndb";
+  if (isVndbVn) {
+    if (pt.t1 > 0) cells.push(["平均", fmtPlaytimeHours(pt.t1), true]);
+    if (pt.tf > 0) cells.push(["快读", fmtPlaytimeHours(pt.tf), false]);
+    if (pt.t2 > 0) cells.push(["正常阅读", fmtPlaytimeHours(pt.t2), false]);
+    if (pt.t3 > 0) cells.push(["慢读", fmtPlaytimeHours(pt.t3), false]);
   } else if (pt.m === "loop") {
-    if (pt.t1 > 0) cells.push(["首通目标", fmtPlaytimeHours(pt.t1), true]);
-    if (pt.t2 > 0) cells.push(["深度游玩", fmtPlaytimeHours(pt.t2), false]);
+    if (pt.t1 > 0) cells.push(["首次通关", fmtPlaytimeHours(pt.t1), true]);
+    if (pt.t2 > 0) cells.push(["深入游玩", fmtPlaytimeHours(pt.t2), false]);
     if (pt.t3 > 0) cells.push(["全收集", fmtPlaytimeHours(pt.t3), false]);
   } else {
-    const isIgdbTri = pt.s === "igdb" && pt.t1 > 0 && pt.t2 > 0;
-    const l1 = isIgdbTri ? "仅推主线" : "主线通关";
-    const l2 = isIgdbTri ? "常规通关" : "主线 + 支线";
-    const l3 = "全收集";
-    if (pt.t1 > 0) cells.push([l1, fmtPlaytimeHours(pt.t1), true]);
-    if (pt.t2 > 0) cells.push([l2, fmtPlaytimeHours(pt.t2), false]);
-    if (pt.t3 > 0) cells.push([l3, fmtPlaytimeHours(pt.t3), false]);
+    if (pt.t1 > 0) cells.push(["主线", fmtPlaytimeHours(pt.t1), true]);
+    if (pt.t2 > 0) cells.push(["主线 + 支线", fmtPlaytimeHours(pt.t2), false]);
+    if (pt.t3 > 0) cells.push(["全收集", fmtPlaytimeHours(pt.t3), false]);
   }
   if (!cells.length) return { stripHtml: "", kvRowHtml: "" };
-  let srcNote = "多源校核参考";
+  let srcNote = "玩家通关统计";
   if (pt.s === "vndb") {
-    srcNote = pt.n ? `VNDB ${fmtNum(pt.n)} 人实测${pt.low ? " · 样本较少" : ""}` : "VNDB 玩家实测";
+    srcNote = pt.n ? `VNDB ${fmtNum(pt.n)} 人投票${pt.low ? " · 样本较少" : ""}` : "VNDB 玩家投票";
   } else if (pt.s === "hltb") {
-    srcNote = "HLTB 玩家统计";
+    srcNote = "HowLongToBeat 统计";
   } else if (pt.s === "igdb") {
     srcNote = `${pt.n ? `IGDB ${fmtNum(pt.n)} 人统计` : "IGDB 玩家统计"}${pt.low ? " · 样本较少" : ""}`;
   }
   if (cells.length === 1) {
+    const valStr = isVndbVn
+      ? (cells[0][1].startsWith("约") ? cells[0][1] : `约 ${cells[0][1]}`)
+      : `${cells[0][0]} ${cells[0][1]}`;
     return {
       stripHtml: "",
-      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd><strong>${esc(cells[0][0])} ${esc(cells[0][1])}</strong> <span class="pt-inline-note">（${esc(srcNote)}）</span></dd></div>`,
+      kvRowHtml: `<div style="grid-column: 1 / -1"><dt>游玩时长</dt><dd><strong>${esc(valStr)}</strong> <span class="pt-inline-note">（${esc(srcNote)}）</span></dd></div>`,
     };
   }
   return {
@@ -4724,14 +4780,14 @@ function nonSteamAcquisitionHtml(w, compact = false) {
   const relTag = relCode === 1
     ? (isUp ? "重制版待发售" : "重制版在 Steam")
     : relCode === 5
-      ? (isUp ? "大幅扩充版待发售" : "大幅扩充版在 Steam")
+      ? (isUp ? "加强版待发售" : "加强版在 Steam")
       : relCode === 4
         ? (isUp ? "正式版待发售" : "正式版在 Steam")
         : (isUp ? "续作待发售" : "续作在 Steam");
-  const relNoun = relCode === 1 ? "重制版" : relCode === 5 ? "大幅扩充版" : relCode === 4 ? "商业正式版" : "续作";
+  const relNoun = relCode === 1 ? "重制版" : relCode === 5 ? "加强版" : relCode === 4 ? "正式版" : "续作";
   const linTip = isUp
-    ? `本作未在 Steam 发行；${relNoun}《${relTitle || ""}》（AppID: ${relAid}）已在 Steam 开放商店页（即将发售）`
-    : `本作未在 Steam 发行；${relNoun}《${relTitle || ""}》（AppID: ${relAid}）已在 Steam 上架`;
+    ? `本作未在 Steam 发行，${relNoun}《${relTitle || ""}》（AppID: ${relAid}）已在 Steam 开放商店页（即将发售）`
+    : `本作未在 Steam 发行，${relNoun}《${relTitle || ""}》（AppID: ${relAid}）已在 Steam 上架`;
   const linPill = `<a class="badge badge-lineage" href="#work?id=${encodeURIComponent(relWid)}" title="${esc(linTip)}">${esc(relTag)} →</a>`;
   return [...parts, linPill].filter(Boolean).join(" ");
 }
@@ -4860,7 +4916,7 @@ function workAcquisitionHtml(w, compact = false, showOwnedPrice = false, explici
       if (!w.stAll?.length && lin) {
         const [relWid, relAid, relCode, relTitle, relStCode] = lin;
         const isUp = relStCode === 3;
-        const relTag = relCode === 1 ? (isUp ? "重制版待发售" : "重制版在 Steam") : relCode === 5 ? (isUp ? "大幅扩充版待发售" : "大幅扩充版在 Steam") : relCode === 4 ? (isUp ? "正式版待发售" : "正式版在 Steam") : (isUp ? "续作待发售" : "续作在 Steam");
+        const relTag = relCode === 1 ? (isUp ? "重制版待发售" : "重制版在 Steam") : relCode === 5 ? (isUp ? "加强版待发售" : "加强版在 Steam") : relCode === 4 ? (isUp ? "正式版待发售" : "正式版在 Steam") : (isUp ? "续作待发售" : "续作在 Steam");
         const linPill = `<a class="badge badge-lineage" href="#work?id=${encodeURIComponent(relWid)}" title="《${esc(relTitle || "")}》（AppID: ${relAid}）">${esc(relTag)} →</a>`;
         return `${msBase} ${linPill}`;
       }
@@ -5630,7 +5686,7 @@ function formatWorkResHighlight(w) {
   const sorted = [...ids].sort((a, b) => prio(a) - prio(b));
   const labels = sorted.slice(0, 2).map(id => RES_SERIES_BY_ID.get(id)?.short || id);
   const extra = sorted.length > 2 ? ` 等 ${sorted.length} 项` : "";
-  return `专题与引荐：${labels.join(" · ")}${extra}`;
+  return `专题推荐：${labels.join(" · ")}${extra}`;
 }
 
 function effectiveWorkAwardLines(w) {
@@ -5689,10 +5745,11 @@ function renderCardAwardBox(w) {
 
 function formatQualityMeta(w, platFallback = "") {
   const critic = w.mc ? `MC ${w.mc}` : w.oc ? `OC ${w.oc}` : "";
-  if (critic && w.spct != null) return `${critic} · 好评 ${w.spct}%`;
+  const hasSteamPct = w.spct != null && (w.scnt ?? 0) > 0;
+  if (critic && hasSteamPct) return `${critic} · 好评 ${w.spct}%`;
   if (critic) return critic;
   if (w.vndb) return `VNDB ${(w.vndb / 100).toFixed(2)}`;
-  if (w.spct != null) return `好评 ${w.spct}%`;
+  if (hasSteamPct) return `好评 ${w.spct}%`;
   return platFallback;
 }
 
@@ -5716,12 +5773,12 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
   const inCollView = $("#view-collection")?.hidden === false;
   const activeSortNow = inCollView ? ($("#coll-sort")?.value || "") : (ACTIVE_FACETS?.sort || "");
   const durSortActive = activeSortNow === "dur_asc" || activeSortNow === "dur_desc";
-  const durFilterActive = inCollView ? Boolean($("#coll-dur")?.value) : Boolean(ACTIVE_FACETS?.durs?.size);
+  const durFilterActive = inCollView ? Boolean($("#coll-dur")?.value || parseHash().params.get("dur")) : Boolean(ACTIVE_FACETS?.durs?.size);
   const qualMetaText = formatQualityMeta(w, platText);
   let rightMeta = "";
   if (durSortActive || durFilterActive) {
     const ptVerbose = formatCardPlaytime(w, true);
-    const qBrief = formatQualityMeta(w, "");
+    const qBrief = w.mc ? `MC ${w.mc}` : w.oc ? `OC ${w.oc}` : w.vndb ? `VNDB ${(w.vndb / 100).toFixed(2)}` : (w.spct != null && (w.scnt ?? 0) > 0) ? `好评 ${w.spct}%` : "";
     rightMeta = ptVerbose ? (qBrief ? `${ptVerbose} · ${qBrief}` : ptVerbose) : (hasCardAcq ? verSummary.cardAcq : qualMetaText);
   } else if (hasCardAcq) {
     rightMeta = verSummary.cardAcq;
@@ -5877,13 +5934,24 @@ function renderReleaseCard(rel) {
   const relMpBadge = formatMpCompactBadge(rel.mpPacked, ACTIVE_FACETS?.mps || null);
   const href = `#release?id=${encodeURIComponent(rel.id)}`;
   const sysText = rel.systems.slice(0, 3).map(s => SYS_SHORT[s] || s).join("·");
-  const rightMeta = rel.acqAt
-    ? `${rel.acqAt} 入库`
-    : rel.acqOrd != null
-      ? `购入次序 #${rel.acqOrd}`
-      : rel.spct != null
-        ? `好评 ${rel.spct}%`
-        : (sysText || (rel.ownSt === "owned" ? "已入库" : "未拥有"));
+  const relDurDir = ACTIVE_FACETS?.sort === "dur_desc" ? -1 : 1;
+  const relDurActive = ACTIVE_FACETS?.sort === "dur_asc" || ACTIVE_FACETS?.sort === "dur_desc" || Boolean(ACTIVE_FACETS?.durs?.size);
+  const relPtW = pickReleasePlaytimeWork(rel, ACTIVE_FACETS?.durs || null, relDurDir);
+  const relPtVerbose = relPtW ? formatCardPlaytime(relPtW, true) : "";
+  const relPtShort = (relPtW && (!relPtW.ptLow || relPtW.ptMode === 4)) ? formatCardPlaytime(relPtW, false) : "";
+  const relHasSpct = rel.spct != null && (rel.scnt ?? 0) > 0;
+  let rightMeta = "";
+  if (relDurActive && relPtVerbose) {
+    rightMeta = relHasSpct ? `${relPtVerbose} · 好评 ${rel.spct}%` : relPtVerbose;
+  } else if (rel.acqAt) {
+    rightMeta = `${rel.acqAt} 入库`;
+  } else if (rel.acqOrd != null) {
+    rightMeta = `购入次序 #${rel.acqOrd}`;
+  } else if (relHasSpct) {
+    rightMeta = relPtShort ? `好评 ${rel.spct}% · ${relPtShort}` : `好评 ${rel.spct}%`;
+  } else {
+    rightMeta = relPtVerbose || sysText || (rel.ownSt === "owned" ? "已入库" : "未拥有");
+  }
 
   const relRolePrefix = rel.kind === "bundle" || rel.workIds.length > 1 ? "收录作品" : rel.kind === "game" ? "所属作品" : "对应作品";
   const subLine = p && String(p.title || "").trim().toLowerCase() !== String(rel.name || "").trim().toLowerCase()
@@ -5913,7 +5981,7 @@ function renderReleaseCard(rel) {
       </div>
       <div class="card-meta">
         <span>${rel.year ?? "—"}${sysText ? ` · ${esc(sysText)}` : ""}</span>
-        <span class="${rel.acqAt || rel.acqOrd != null ? "acq-stamp" : ""}">${esc(rightMeta)}</span>
+        <span class="${(!relDurActive && (rel.acqAt || rel.acqOrd != null)) ? "acq-stamp" : ""}">${esc(rightMeta)}</span>
       </div>
     </div>
   </article>`;
@@ -5927,6 +5995,8 @@ function renderReleaseTable(items) {
     const stBadge = releaseStoreBadgeHtml(rel, false);
     const ownBadge = releaseOwnedBadgeHtml(rel, `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`);
     const relHref = `#release?id=${encodeURIComponent(rel.id)}`;
+    const relPtW = pickReleasePlaytimeWork(rel, ACTIVE_FACETS?.durs || null, ACTIVE_FACETS?.sort === "dur_desc" ? -1 : 1);
+    const relPtLbl = relPtW ? formatCardPlaytime(relPtW, true) : "";
     return `<tr data-rid="${esc(rel.id)}">
       <td>
         <div class="table-work-cell">
@@ -5937,7 +6007,7 @@ function renderReleaseTable(items) {
           </span>
         </div>
       </td>
-      <td><span class="badge ${kindCls}">${esc(kindLbl)}</span></td>
+      <td><span class="badge ${kindCls}">${esc(kindLbl)}</span>${relPtLbl ? `<div style="font-size:0.74rem;color:#64748b;margin-top:2px;white-space:nowrap">${esc(relPtLbl)}</div>` : ""}</td>
       <td>
         ${p ? `<a href="#work?id=${encodeURIComponent(p.id)}"><strong>${esc(p.title)}</strong></a>${rel.workIds.length > 1 ? ` <small style="color:#64748b">+${rel.workIds.length - 1}</small>` : ""}` : "—"}
         ${(rel.kind === "game" && p?.hl?.[0]) ? `<div class="table-award-hl">${esc(p.hl[0])}</div>` : ""}
@@ -6389,7 +6459,12 @@ function sortReleases(list, mode) {
     copy.sort((a, b) => computeReleaseRatingScore(b) - computeReleaseRatingScore(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
   } else if (mode === "dur_asc" || mode === "dur_desc") {
     const dir = mode === "dur_asc" ? 1 : -1;
-    const relDurTup = r => (r.kind === "game" && r.primaryWork) ? workDurSortTuple(r.primaryWork, dir) : [4, kindPrio[r.kind] ?? 9, 0];
+    const activeDurs = ACTIVE_FACETS?.durs?.size ? ACTIVE_FACETS.durs : null;
+    const relDurTup = r => {
+      if (r.kind !== "game") return [4, kindPrio[r.kind] ?? 9, 0];
+      const w = pickReleasePlaytimeWork(r, activeDurs, dir);
+      return w ? workDurSortTuple(w, dir) : [3, 0, 0];
+    };
     copy.sort((a, b) => {
       const ta = relDurTup(a);
       const tb = relDurTup(b);
@@ -6480,7 +6555,7 @@ function formatRegionStoreNoteHtml(code = activeRegion) {
     : SWITCH_UNINTEGRATED_OFFICIAL.has(code)
       ? `Switch 已设本地商店，本站暂展示港服参考价`
       : `Switch 无本地商店，展示港服参考价`;
-  return `<strong>${esc(r.name)}：</strong>${esc(steamPart)}；${esc(switchPart)}；GOG 官方直连。`;
+  return `<strong>${esc(r.name)}：</strong>${esc(steamPart)}，${esc(switchPart)}，GOG 官方直连。`;
 }
 
 function renderRegionPickerLists(filterQ = "") {
@@ -6811,8 +6886,7 @@ function pushFacetState() {
   navigate(objMode, facetsToParams(ACTIVE_FACETS, objMode), true);
 }
 
-function isBootableWorksView(f, rawPage) {
-  if (!CATALOG_PARTIAL) return false;
+function canServeFromBootSubset(f, rawPage) {
   if (f.incVn || f.q.trim()) return false;
   if (
     f.awards.size || f.xawards.size || f.seriesSet.size || f.xseries.size
@@ -6834,6 +6908,10 @@ function isBootableWorksView(f, rawPage) {
   return bootLimit > 0 && pNum * perPage <= bootLimit;
 }
 
+function isBootableWorksView(f, rawPage) {
+  return CATALOG_PARTIAL && canServeFromBootSubset(f, rawPage);
+}
+
 async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const { mode, f } = parseFacetsFromParams(viewName, params);
   objMode = mode;
@@ -6845,6 +6923,15 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
     await ensureSeriesLoaded();
     if (seq !== ROUTE_SEQ) return;
     syncFacetControlsUI(f, mode);
+    if (!GAME_SERIES_DATA) {
+      $("#cat-count").textContent = "加载失败";
+      const box = $("#cat-results");
+      box.innerHTML = `<div class="empty-state">页面数据加载失败，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" data-retry-route="1">重新加载</button></div>`;
+      box._lastListSig = "";
+      box.querySelector("[data-retry-route]")?.addEventListener("click", () => void route(true));
+      $("#cat-pagination").innerHTML = "";
+      return;
+    }
   }
 
   if (mode === "releases") {
@@ -7105,9 +7192,10 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   }
 
   // Works Mode ("作品")
-  const isBootableView = isBootableWorksView(f, params.get("page"));
-  const usingBootSubset = (CATALOG_PARTIAL && isBootableView)
-    || (!CATALOG_PARTIAL && !hasScoringConfig() && Boolean(BOOT_WORKS_SUBSET) && isBootableView && (f.sort === "prestige" || f.sort === "rating"));
+  const canBootSubset = canServeFromBootSubset(f, params.get("page"));
+  const isBootableView = CATALOG_PARTIAL && canBootSubset;
+  const usingBootSubset = isBootableView
+    || (!CATALOG_PARTIAL && !hasScoringConfig() && Boolean(BOOT_WORKS_SUBSET) && canBootSubset && (f.sort === "prestige" || f.sort === "rating"));
   const needsSeriesNow = Boolean((tokens.length || f.gseries) && !GAME_SERIES_DATA);
   if ((CATALOG_PARTIAL && !isBootableView) || needsSeriesNow) {
     if (CATALOG_PARTIAL && !isBootableView) $("#cat-count").textContent = "正在加载完整作品目录…";
@@ -7943,7 +8031,7 @@ function renderPoolsView(params) {
         ? `<span class="badge badge-gold">${ps.id === "igf-entrants" ? "已获 IGF 奖项或提名" : "另有正式奖项"}</span>`
         : note === "当届主竞赛入围"
           ? `<span class="badge badge-gold">当届入围</span>`
-          : `<span class="badge badge-subtle">${ps.id === "igf-entrants" ? (wid ? "已建档参赛记录" : "参赛报名归档") : ps.kind === "submission_pool" ? "参赛记录" : "收录记录"}</span>`;
+          : `<span class="badge badge-subtle">${ps.id === "igf-entrants" ? (wid ? "参赛记录" : "历届报名记录") : ps.kind === "submission_pool" ? "参赛记录" : "收录记录"}</span>`;
     let unlinkedStoreHtml = `<span style="color:#94a3b8;font-size:0.79rem">暂未收录商店页</span>`;
     if (!w && url) {
       const lowU = url.toLowerCase();
@@ -8314,9 +8402,9 @@ function renderCollectionView(params) {
   const honor = params.get("honor") || (params.get("awarded") === "1" ? "any_award" : "");
   const mp = params.get("mp") ?? "";
   const xmps = splitCsvSet(params.get("xmp"));
-  const dur = params.get("dur") ?? "";
+  const durs = splitCsvSet(params.get("dur"));
   const xdurs = splitCsvSet(params.get("xdur"));
-  if (dur) xdurs.delete(dur);
+  for (const xd of xdurs) durs.delete(xd);
   const VALID_COLL_SORTS = new Set([
     "acq_desc", "acq_asc", "prestige", "awards", "consensus", "rating",
     "dur_asc", "dur_desc", "disc_desc", "price_asc", "price_desc", "newest", "oldest", "title",
@@ -8333,13 +8421,13 @@ function renderCollectionView(params) {
   form.elements.acq_year.value = acqYear;
   form.elements.honor.value = honor;
   if (form.elements.mp) form.elements.mp.value = mp;
-  if (form.elements.dur) form.elements.dur.value = dur;
+  if (form.elements.dur) form.elements.dur.value = durs.size === 1 ? firstSetVal(durs) : "";
   $("#coll-sort").value = sort;
 
   $$(".store-card").forEach(c => c.classList.toggle("active", c.dataset.pickStore === store));
 
   const tokens = normSearch(q).split(/\s+/).filter(Boolean);
-  $("#coll-reset").hidden = !(q || store || collTags.size || collXTags.size || share || kind || system || acqYear || honor || mp || xmps.size || dur || xdurs.size);
+  $("#coll-reset").hidden = !(q || store || collTags.size || collXTags.size || share || kind || system || acqYear || honor || mp || xmps.size || durs.size || xdurs.size);
 
   if (collMode === "works") {
     const verPred = { store, share, system, acqYear, mp, xmps };
@@ -8350,7 +8438,7 @@ function renderCollectionView(params) {
       if (collTags.size && ![...collTags].every(t => matchesWorkTaxon(w, t))) return false;
       if (collXTags.size && [...collXTags].some(xt => matchesWorkTaxon(w, xt))) return false;
       if (!matchesCollHonor(w, honor)) return false;
-      if (dur && !matchesDurVal(w, dur)) return false;
+      if (durs.size && ![...durs].some(dv => matchesDurVal(w, dv))) return false;
       if (xdurs.size && [...xdurs].some(xd => matchesDurVal(w, xd))) return false;
       if (tokens.length && !tokens.every(t => workSearchText(w).includes(t))) return false;
       matchedVersMap.set(w.id, mv);
@@ -8398,7 +8486,7 @@ function renderCollectionView(params) {
     if (workInclude.length && !linkedWorks.some(lw => workInclude.every(t => matchesWorkTaxon(lw, t)))) return false;
     if (workExclude.length && linkedWorks.some(lw => workExclude.some(xt => matchesWorkTaxon(lw, xt)))) return false;
     if (honor && !linkedWorks.some(lw => matchesCollHonor(lw, honor))) return false;
-    if (dur && (oKind !== "game" || !linkedWorks.some(lw => matchesDurVal(lw, dur)))) return false;
+    if (durs.size && (oKind !== "game" || !linkedWorks.some(lw => [...durs].some(dv => matchesDurVal(lw, dv))))) return false;
     if (xdurs.size && linkedWorks.some(lw => [...xdurs].some(xd => matchesDurVal(lw, xd)))) return false;
     if ((mp || xmps.size) && !matchesMpSets(o[18] ?? 0, mp ? new Set([mp]) : null, xmps)) return false;
     if (acqYear) {
@@ -8431,6 +8519,14 @@ function renderCollectionView(params) {
     return oStore === "steam"
       ? getSteamRegionInfo(extId, activeRegion, 1)
       : getMultiStoreOfferInfo(oStore, extId, activeRegion, 1);
+  };
+
+  const pickCollOfferPlaytimeWork = (o, dir = 1) => {
+    if (!o || o[1] !== "game") return null;
+    const wids = Array.isArray(o[17]) && o[17].length ? o[17] : (o[11] ? [o[11]] : []);
+    const allWorks = wids.map(id => WORK_BY_ID.get(id)).filter(Boolean);
+    const primaryWork = (o[11] ? WORK_BY_ID.get(o[11]) : null) || allWorks[0] || null;
+    return pickReleasePlaytimeWork({ kind: o[1], primaryWork, allWorks }, durs.size ? durs : null, dir);
   };
 
   if (sort === "acq_desc" || sort === "acq_asc") {
@@ -8535,7 +8631,7 @@ function renderCollectionView(params) {
     const dir = sort === "dur_asc" ? 1 : -1;
     const offerDurTup = o => {
       if (o[1] !== "game") return [4, 0, 0];
-      const w = WORK_BY_ID.get(o[11]) || (Array.isArray(o[17]) && o[17].length ? WORK_BY_ID.get(o[17][0]) : null);
+      const w = pickCollOfferPlaytimeWork(o, dir);
       return w ? workDurSortTuple(w, dir) : [3, 0, 0];
     };
     matchedOffers.sort((a, b) => {
@@ -8600,6 +8696,8 @@ function renderCollectionView(params) {
       : oKind === "soundtrack" ? "badge-music"
       : oKind === "demo" ? "badge-nom"
       : "badge-subtle";
+    const offerPtW = pickCollOfferPlaytimeWork(o, sort === "dur_desc" ? -1 : 1);
+    const offerPtLbl = offerPtW ? formatCardPlaytime(offerPtW, true) : "";
     return `<tr>
       <td>
         <div class="table-work-cell">
@@ -8618,6 +8716,7 @@ function renderCollectionView(params) {
       <td>
         <span class="badge ${kindCls}">${esc(OFFER_KIND_LABELS[oKind] || oKind)}</span>
         ${oDeck === "verified" ? `<span class="badge badge-deck">Deck 已验证</span>` : ""}
+        ${offerPtLbl ? `<div style="font-size:0.74rem;color:#64748b;margin-top:2px;white-space:nowrap">${esc(offerPtLbl)}</div>` : ""}
       </td>
       <td style="white-space:nowrap;font-variant-numeric:tabular-nums;font-size:0.82rem">${esc(formatAcqLabel(oAcq, oOrd, oPrec, false))}</td>
       <td>${shareTag}</td>
@@ -8648,8 +8747,16 @@ function syncCollFromForm(changedField = "") {
   if (collMode === "offers" || (kindV && kindV !== "game")) next.set("mode", "offers");
   const q = form.elements.q.value.trim();
   if (q) next.set("q", q);
-  for (const sel of ["store", "share", "kind", "system", "acq_year", "honor", "mp", "dur"]) {
+  for (const sel of ["store", "share", "kind", "system", "acq_year", "honor", "mp"]) {
     if (form.elements[sel]?.value) next.set(sel, form.elements[sel].value);
+  }
+  if (changedField === "dur") {
+    if (form.elements.dur?.value) next.set("dur", form.elements.dur.value);
+  } else {
+    const prevDur = curParams.get("dur") || "";
+    if (prevDur) next.set("dur", prevDur);
+    else if (form.elements.dur?.value) next.set("dur", form.elements.dur.value);
+    if (curParams.get("xdur")) next.set("xdur", curParams.get("xdur"));
   }
   if (changedField === "tag") {
     if (form.elements.tag?.value) next.set("tag", form.elements.tag.value);
@@ -8662,7 +8769,6 @@ function syncCollFromForm(changedField = "") {
     if (prevXTags) next.set("xtag", prevXTags);
   }
   if (curParams.get("xmp")) next.set("xmp", curParams.get("xmp"));
-  if (changedField !== "dur" && curParams.get("xdur")) next.set("xdur", curParams.get("xdur"));
   const sort = $("#coll-sort").value;
   if (sort && sort !== "acq_desc") next.set("sort", sort);
   navigate("collection", next, true);
@@ -9051,7 +9157,7 @@ function resolveEditionPresentation(edTuple, detail, context = {}) {
   let posLabel = "";
   let pillLabel = "";
   if (!isGenericName) {
-    posLabel = EDITION_KIND_LABELS[ekind] || "特定发行版";
+    posLabel = EDITION_KIND_LABELS[ekind] || "其他版本";
     pillLabel = ename.length > 24 ? `${ename.slice(0, 24)}…` : ename;
   } else if (eid.endsWith(":ports") || ekind === "port") {
     if (hasMob && !hasPc && !hasModernCon) posLabel = "移动平台移植版";
@@ -9111,9 +9217,9 @@ function resolveEditionPresentation(edTuple, detail, context = {}) {
   const availStatusHtml = hasFreeCh
     ? `<span class="badge badge-web-free">免费获取</span>`
     : hasUrlCh
-      ? `<span style="color:#334155;font-size:0.8rem">外部渠道发行</span>`
+      ? `<span style="color:#334155;font-size:0.8rem">其他渠道版本</span>`
       : hasRetro && !hasModernCon
-        ? `<span style="color:#64748b;font-size:0.8rem">经典平台归档</span>`
+        ? `<span style="color:#64748b;font-size:0.8rem">老主机与经典平台</span>`
         : `<span style="color:#64748b;font-size:0.8rem">${esc(medLabel)}</span>`;
 
   const firstLinkedCh = matchedChannels.find(c => Boolean(c[2]));
@@ -9967,7 +10073,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     effMc ? `<span class="badge badge-subtle">Metacritic ${effMc}</span>` : "",
     effOc ? `<span class="badge badge-subtle">OpenCritic ${effOc}</span>` : "",
     effVndb ? `<span class="badge badge-subtle">VNDB ${(effVndb / 100).toFixed(2)}${effVndbV ? `（${fmtNum(effVndbV)} 人评分）` : ""}</span>` : "",
-    effSpct != null ? `<span class="badge badge-subtle">Steam 好评率 ${effSpct}%（${fmtNum(effScnt)} 篇评测）</span>` : "",
+    (effSpct != null && (effScnt ?? 0) > 0) ? `<span class="badge badge-subtle">Steam 好评率 ${effSpct}%（${fmtNum(effScnt)} 篇评测）</span>` : "",
   ].filter(Boolean).join("");
 
   const ownedStoreNames = [...new Set(ownVers.map(v => STORE_CHIP_LABELS[v[0]] || CATALOG.stores[v[0]] || v[0]))];
@@ -9986,11 +10092,11 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const steamRelBanner = detail.steam_rel ? (() => {
     const [relWid, relAid, relCode, relTitle, relStCode] = detail.steam_rel;
     const isUp = relStCode === 3;
-    const relNoun = relCode === 1 ? "重制版" : relCode === 5 ? "大幅扩充加强版" : relCode === 4 ? "商业正式版" : "系列续作";
+    const relNoun = relCode === 1 ? "重制版" : relCode === 5 ? "加强版" : relCode === 4 ? "正式版" : "系列续作";
     const statusTail = isUp ? "已在 Steam 开放商店页（即将发售）" : "已在 Steam 上架发售";
     return `<div class="award-summary-bar" style="margin-bottom:10px">
       <span class="badge badge-lineage">${esc(relNoun)}${isUp ? "待发售" : "在 Steam"}</span>
-      <span>本作未在 Steam 发行；${esc(relNoun)} <a href="#work?id=${encodeURIComponent(relWid)}"><strong>《${esc(relTitle)}》</strong></a>（<a href="#release?id=${encodeURIComponent(`steam:app:${relAid}`)}">查看 Steam 商品页 →</a>）${statusTail}。</span>
+      <span>本作未在 Steam 发行，${esc(relNoun)} <a href="#work?id=${encodeURIComponent(relWid)}"><strong>《${esc(relTitle)}》</strong></a>（<a href="#release?id=${encodeURIComponent(`steam:app:${relAid}`)}">查看 Steam 商品页 →</a>）${statusTail}。</span>
     </div>`;
   })() : "";
 
@@ -10141,7 +10247,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   if (detail.resources?.length && RES_SERIES_LIST.length) {
     const resSections = [
       { key: "study", title: "开发者报告与深度视频拆解", groups: new Set(["dev_talk", "design_essay"]), rows: [] },
-      { key: "canon", title: "游戏专著、正典书单与满分殿堂", groups: new Set(["monograph_canon"]), rows: [] },
+      { key: "canon", title: "游戏专著、经典书单与满分殿堂", groups: new Set(["monograph_canon"]), rows: [] },
       { key: "pick", title: "播主推荐与官方直面会", groups: new Set(["connoisseur_pick", "showcase_direct"]), rows: [] },
     ];
     for (const rRow of detail.resources) {
@@ -10847,7 +10953,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         rightHtml = `<span style="color:#64748b">即将发售</span>`;
       } else if (cell.stNorm === "live") {
         const subTag = (foldStore === "steam" && cell.subId && baselineSubId && cell.subId !== baselineSubId)
-          ? `<span class="subid-diff-tag" title="${esc(`该区结算包 Sub #${cell.subId}${cell.subName ? `（${cell.subName}）` : ""} 与基准包 Sub #${baselineSubId} 不同，购买前请注意语言或内容差异`)}">异包 Sub #${cell.subId}</span>`
+          ? `<span class="subid-diff-tag" title="${esc(`该区结算包 Sub #${cell.subId}${cell.subName ? `（${cell.subName}）` : ""} 与基准包 Sub #${baselineSubId} 不同，购买前请注意语言或内容差异`)}">不同结算包 Sub #${cell.subId}</span>`
           : "";
         if (cell.pk === "free" || cell.free) {
           rightHtml = `<strong>免费</strong>${subTag}`;
@@ -11748,6 +11854,7 @@ function navigate(view, params = new URLSearchParams(), replace = false) {
 /* ==================== MODULE I: 6-FACET TAXONOMY ATLAS (#taxonomy) & TAG DETAIL (#tag) ==================== */
 
 let TAXONOMY = null;
+let TAXONOMY_PROMISE = null;
 const TAXON_BY_ID = new Map();
 const TAXON_BY_NUM = new Map();
 const TAXON_CHILDREN = new Map();
@@ -11777,7 +11884,7 @@ const TAXON_HIDDEN_SEARCH_TERMS = {
 };
 
 const TAX_SRC_NAMES = [
-  [256, "人工核校"],
+  [256, "人工整理"],
   [1, "Thinky 与 IFDB 数据库"],
   [2, "Wikidata 资料库"],
   [4, "VNDB 非剧透标签"],
@@ -11785,7 +11892,7 @@ const TAX_SRC_NAMES = [
   [16, "任天堂与 GOG 官方分类"],
   [64, "历届奖项与选集记录"],
   [32, "Steam 开发者官方分类"],
-  [128, "版本关联与多人模式核验"],
+  [128, "版本与多人模式信息"],
 ];
 
 const RTAX_BIT_DEFS = [
@@ -11859,6 +11966,67 @@ function initTaxonomyIndex(taxData) {
     if (!TAXON_RELS_BY_ID.has(fid)) TAXON_RELS_BY_ID.set(fid, []);
     TAXON_RELS_BY_ID.get(fid).push({ targetId: tid, relKind: rkind, noteZh });
   }
+}
+
+async function ensureTaxonomyLoaded() {
+  if (TAXONOMY && TAXON_BY_ID.size > 0) return TAXONOMY;
+  if (!TAXONOMY_PROMISE) {
+    TAXONOMY_PROMISE = loadJson("./data/taxonomy.json", 15000)
+      .then(data => {
+        if (!data || typeof data !== "object" || !Array.isArray(data.nodes) || !data.nodes.length) {
+          throw new Error("invalid taxonomy payload");
+        }
+        initTaxonomyIndex(data);
+        // Backfill already-hydrated works if taxonomy.json had failed during initial boot
+        if (ALL_WORKS.length && TAXON_BY_NUM.size > 0) {
+          for (const w of ALL_WORKS) {
+            if (!w || (w.taxSet && w.taxSet.size > 0) || !Array.isArray(w._rawTaxNums)) continue;
+            const taxSet = new Set();
+            const primaryPlay = [];
+            let hasExplicitPrimary = false;
+            for (const rawNum of w._rawTaxNums) {
+              const isPri = rawNum < 0;
+              const node = TAXON_BY_NUM.get(Math.abs(rawNum));
+              if (!node) continue;
+              taxSet.add(node.id);
+              if (node.parentId) taxSet.add(node.parentId);
+              if (isPri) {
+                hasExplicitPrimary = true;
+                if (node.facet === "gameplay" && primaryPlay.length < 2) primaryPlay.push(node);
+              }
+            }
+            if (w.tier === "specialist_vn") {
+              taxSet.add("visual_novel");
+              taxSet.add("persp.text_sprite");
+              if (!hasExplicitPrimary && !primaryPlay.length) {
+                const vnN = TAXON_BY_ID.get("visual_novel");
+                if (vnN) primaryPlay.push(vnN);
+              }
+            }
+            const mpBits = (w.mpPacked || 0) & 0xfff;
+            if (mpBits & MP_BITS.SINGLE) taxSet.add("dev.single_player");
+            if (mpBits & MP_BITS.LOCAL_COOP) taxSet.add("dev.couch_coop");
+            if (mpBits & MP_BITS.LOCAL_VS) taxSet.add("dev.couch_vs");
+            if (mpBits & MP_BITS.LAN_WIRELESS) taxSet.add("dev.lan_wireless");
+            if (mpBits & MP_BITS.ONLINE_COOP) taxSet.add("dev.online_coop");
+            if (mpBits & MP_BITS.ONLINE_VS) taxSet.add("dev.online_vs");
+            if (mpBits & MP_BITS.COOP_MANDATORY) taxSet.add("dev.coop_mandatory");
+            w.taxSet = taxSet;
+            if (primaryPlay.length) w.genres = primaryPlay.map(n => n.shortZh);
+          }
+        }
+        const fGenreSel = $("#f-genre");
+        if (fGenreSel) fGenreSel.innerHTML = buildTaxonSelectOptionsHtml("main_cnt", "全部分类");
+        const collTagSel = $("#coll-tag");
+        if (collTagSel) collTagSel.innerHTML = buildTaxonSelectOptionsHtml("own_cnt", "全部分类");
+        return TAXONOMY;
+      })
+      .catch(() => {
+        TAXONOMY_PROMISE = null;
+        return null;
+      });
+  }
+  return TAXONOMY_PROMISE;
 }
 
 function resolveTaxonFilterKey(raw) {
@@ -12057,13 +12225,19 @@ function renderWorkTaxonomyPanelHtml(detail, summary) {
     ].join("");
     rows.push(`<div class="wtax-row"><span class="wtax-label">版本形态</span><div class="wtax-chips">${formChips}</div></div>`);
   }
-  return `<div class="work-taxonomy-panel" aria-label="游戏分类属性">${rows.join("")}</div>`;
+  return `<div class="work-taxonomy-panel" aria-label="分类标签">${rows.join("")}</div>`;
 }
 
-function renderTaxonomyAtlasView(params) {
+async function renderTaxonomyAtlasView(params, seq = ROUTE_SEQ) {
   const container = $("#taxonomy-container");
-  if (!TAXONOMY) {
-    container.innerHTML = `<div class="empty-state">分类目录暂未加载，请刷新重试。</div>`;
+  if (!TAXONOMY || TAXON_BY_ID.size === 0) {
+    container.innerHTML = `<div class="empty-state">正在加载分类目录…</div>`;
+    await ensureTaxonomyLoaded();
+    if (seq !== ROUTE_SEQ) return;
+  }
+  if (!TAXONOMY || TAXON_BY_ID.size === 0) {
+    container.innerHTML = `<div class="empty-state">分类目录加载失败，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" data-retry-route="1">重新加载</button></div>`;
+    container.querySelector("[data-retry-route]")?.addEventListener("click", () => void route(true));
     return;
   }
   lastListHash = "#taxonomy";
@@ -12188,7 +12362,7 @@ function renderTaxonomyAtlasView(params) {
             本目录设 <strong>${allNodes.length}</strong> 个标签. 可按游戏类型、视角、结构、题材风格、游玩方式及版本形态查找作品, 选择任一标签可查看释义与收录列表.
           </p>
         </div>
-        <input id="tax-atlas-q" class="tax-atlas-search" type="search" value="${esc(initQ)}" placeholder="搜索分类名称、英文名或别称（如 精确平台跳跃、类魂动作、高清复刻版）…" autocomplete="off">
+        <input id="tax-atlas-q" class="tax-atlas-search" type="search" value="${esc(initQ)}" placeholder="搜索分类名称、英文名或别称，如精确平台跳跃、类魂动作、高清复刻版…" autocomplete="off">
       </div>
       <div class="tax-cov-bar">
         <span class="tax-cov-item">收录游戏：<strong>${fmtNum(totalGames)}</strong> 部</span>
@@ -12212,6 +12386,16 @@ function renderTaxonomyAtlasView(params) {
 
 async function renderTagDetailView(rawTaxId, params, seq) {
   const container = $("#tag-detail-container");
+  if (!TAXONOMY || TAXON_BY_ID.size === 0) {
+    container.innerHTML = `<div class="empty-state">正在加载分类目录…</div>`;
+    await ensureTaxonomyLoaded();
+    if (seq !== ROUTE_SEQ) return;
+  }
+  if (!TAXONOMY || TAXON_BY_ID.size === 0) {
+    container.innerHTML = `<div class="empty-state">分类目录加载失败，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" data-retry-route="1">重新加载</button></div>`;
+    container.querySelector("[data-retry-route]")?.addEventListener("click", () => void route(true));
+    return;
+  }
   const resolvedId = resolveTaxonFilterKey(rawTaxId);
   const node = TAXON_BY_ID.get(resolvedId);
   if (!node) {
@@ -12898,10 +13082,10 @@ function renderSeriesDirectoryView(params) {
       <h1>游戏系列目录</h1>
       <p style="margin:0;color:#475569;font-size:0.88rem">按系列梳理正传时间线、完全重制版、扩充加强版与衍生外传，共整理 <strong>${fmtNum(GAME_SERIES_LIST.length)}</strong> 个系列（当前匹配 <strong>${fmtNum(pg.total)}</strong> 个）。</p>
       <div class="gseries-dir-controls">
-        <input id="gseries-q" type="search" value="${esc(q)}" placeholder="搜索系列名称（如：塞尔达、勇者斗恶龙、女神异闻录、Zelda…）" autocomplete="off">
+        <input id="gseries-q" type="search" value="${esc(q)}" placeholder="搜索系列名称，如塞尔达、勇者斗恶龙、女神异闻录、Zelda…" autocomplete="off">
         <select id="gseries-scope" aria-label="系列范围">
           <option value="game"${scope === "game" ? " selected" : ""}>游戏系列</option>
-          <option value="owned"${scope === "owned" ? " selected" : ""}>仅看我有藏品的系列</option>
+          <option value="owned"${scope === "owned" ? " selected" : ""}>仅看已收藏系列</option>
           <option value="all"${scope === "all" ? " selected" : ""}>全部（含跨媒体 IP）</option>
         </select>
         <select id="gseries-sort" aria-label="排序方式">
@@ -13013,6 +13197,12 @@ async function renderSeriesDetailView(seriesId, params, seq = ROUTE_SEQ) {
   `;
 }
 
+function parseHash() {
+  const raw = (location.hash || "#works").slice(1) || "works";
+  const [view, queryStr = ""] = raw.split("?");
+  return { view: view || "works", params: new URLSearchParams(queryStr) };
+}
+
 async function route(keepScroll = false) {
   const seq = ++ROUTE_SEQ;
   const curFullHash = location.hash || "#works";
@@ -13061,7 +13251,7 @@ async function route(keepScroll = false) {
     if (isBrowserView) {
       await renderUnifiedBrowser(view, params, seq);
     } else if (view === "taxonomy") {
-      renderTaxonomyAtlasView(params);
+      await renderTaxonomyAtlasView(params, seq);
     } else if (view === "tag") {
       await renderTagDetailView(params.get("id") || "", params, seq);
     } else if (view === "series") {
@@ -13110,7 +13300,7 @@ async function route(keepScroll = false) {
       : view === "awards" ? ((params.get("mode") === "pools" || params.get("pool")) ? $("#pl-results") : ((params.get("mode") === "resources" || params.get("rseries")) ? $("#res-results") : $("#aw-results")))
       : $("#coll-results");
     if (errBox) {
-      errBox.innerHTML = `<div class="empty-state">加载当前视图数据时网络暂时中断，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" data-retry-route="1">重新加载</button></div>`;
+      errBox.innerHTML = `<div class="empty-state">页面数据加载失败，请检查网络后 <button type="button" class="btn-facets" style="margin-left:8px" data-retry-route="1">重新加载</button></div>`;
       errBox.querySelector("[data-retry-route]")?.addEventListener("click", () => void route(true));
     }
     return;
@@ -13137,7 +13327,7 @@ async function ensureScoringConfigLoaded() {
   if (!SCORING_CFG_PROMISE) {
     SCORING_CFG_PROMISE = loadJson("./data/scoring_config.json", 30000)
       .then(cfg => {
-        if (!cfg || typeof cfg !== "object") throw new Error("invalid scoring_config");
+        if (!isValidScoringConfig(cfg)) throw new Error("invalid scoring_config");
         SCORING_CFG_OBJ = cfg;
         if (cfg.main_vn_v && MAINSTREAM_WORKS.length) {
           for (const w of MAINSTREAM_WORKS) {
@@ -13175,13 +13365,19 @@ function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null) {
   if (prev && !prev._edgeSynthesized) {
     const fresh = hydrateWork(r, false);
     const nextHasDesc = DESC_WID_SET.has(prev.id);
-    if (
-      changeFlag
-      && (prev.title !== fresh.title || prev.subtitle !== fresh.subtitle || prev.year !== fresh.year
+    if (changeFlag && !changeFlag.changed) {
+      const prevStaticVers = (prev.vers || []).filter(v => !v._edgeAdded);
+      if (
+        prev.title !== fresh.title || prev.subtitle !== fresh.subtitle || prev.year !== fresh.year
         || prev.cov !== fresh.cov || prev.wins !== fresh.wins || prev.noms !== fresh.noms
-        || prev.hasDesc !== nextHasDesc || prev.ptSig !== fresh.ptSig)
-    ) {
-      changeFlag.changed = true;
+        || prev.spct !== fresh.spct || prev.scnt !== fresh.scnt
+        || prev.mc !== fresh.mc || prev.oc !== fresh.oc || prev.vndb !== fresh.vndb
+        || (prev._staticDeck !== undefined ? prev._staticDeck : prev.deck) !== fresh.deck
+        || prev.hasDesc !== nextHasDesc || prev.ptSig !== fresh.ptSig
+        || JSON.stringify(prevStaticVers) !== JSON.stringify(fresh.vers || [])
+      ) {
+        changeFlag.changed = true;
+      }
     }
     const edgeVers = (prev.vers || []).filter(v => v._edgeAdded);
     if (edgeVers.length) {
@@ -13225,10 +13421,25 @@ async function hydrateMainstreamChunked(rawRows, scoringCfg, changeFlag = null) 
 }
 
 async function fetchAndHydrateFullCatalog(scoringCfgP) {
-  const [txt, scoringCfg] = await Promise.all([
-    loadText("./data/catalog.json"),
-    scoringCfgP,
-  ]);
+  const txtP = loadText("./data/catalog.json");
+  const quickCfgP = scoringCfgP
+    ? Promise.race([scoringCfgP, new Promise(resolve => setTimeout(() => resolve(null), 1200))])
+    : Promise.resolve(null);
+  const [txt, scoringCfg] = await Promise.all([txtP, quickCfgP]);
+  if (!scoringCfg && scoringCfgP) {
+    void scoringCfgP.then(lateCfg => {
+      if (isValidScoringConfig(lateCfg) && !hasScoringConfig()) {
+        SCORING_CFG_OBJ = lateCfg;
+        if (lateCfg.main_vn_v && MAINSTREAM_WORKS.length) {
+          for (const w of MAINSTREAM_WORKS) {
+            if (w.vndb_v == null && lateCfg.main_vn_v[w.id] != null) w.vndb_v = lateCfg.main_vn_v[w.id];
+          }
+        }
+        initScoring(lateCfg);
+        if (ROUTE_SEQ > 0) void route(true);
+      }
+    }).catch(() => {});
+  }
   await new Promise(resolve => setTimeout(resolve, 0));
   const changeFlag = { changed: false };
   const applyMeta = fullCat => {
@@ -13239,7 +13450,7 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
     DESC_WID_SET = new Set(nextDescList);
     RES_SERIES_LIST = Array.isArray(fullCat?.res_series) ? fullCat.res_series : RES_SERIES_LIST;
     RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
-    if (scoringCfg && typeof scoringCfg === "object") {
+    if (isValidScoringConfig(scoringCfg)) {
       initScoring(scoringCfg);
     }
     return descWidsChanged;
@@ -13321,6 +13532,10 @@ async function ensureFullCatalogLoaded() {
         for (const w of hydratedMain) applyLiveToWork(w);
       }
       const canonicalIds = new Set(hydratedMain.map(w => w.id));
+      const bootDropped = Boolean(BOOT_WORKS_SUBSET && BOOT_WORKS_SUBSET.some(bw => !canonicalIds.has(bw.id)));
+      if (bootDropped) {
+        BOOT_WORKS_SUBSET = BOOT_WORKS_SUBSET.filter(bw => canonicalIds.has(bw.id));
+      }
       const canonicalAids = new Set();
       const canonicalMsKeys = new Set();
       for (const w of hydratedMain) {
@@ -13362,7 +13577,7 @@ async function ensureFullCatalogLoaded() {
       LIVE_SALE_VER += 1;
       updateRegionUI();
       if (!hasScoringConfig()) scheduleScoringConfigRetry();
-      if ((descWidsChanged || bootContentChanged || ownReconciled) && ROUTE_SEQ > 0) {
+      if ((descWidsChanged || bootContentChanged || bootDropped || ownReconciled) && ROUTE_SEQ > 0) {
         void route(true);
       } else {
         refreshSeriesDependentActiveView();
