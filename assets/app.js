@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-40";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-41";
 
 const ASSET_VER = (() => {
   try {
@@ -107,6 +107,11 @@ const GLOBAL_REGIONS_LIST = [
 ];
 const REGION_TOTAL_COUNT = GLOBAL_REGIONS_LIST.length;
 const REGION_META = Object.fromEntries(GLOBAL_REGIONS_LIST.map(r => [r.code, r]));
+const WHOLE_UNIT_CURS = new Set([
+  ...GLOBAL_REGIONS_LIST.filter(r => r.whole).map(r => r.cur),
+  "ARS",
+  "HUF",
+]);
 const REGION_KEYS = ["cn", "hk", "jp", "us"];
 const QUICK_REGION_KEYS = ["cn", "hk", "tw", "jp", "us", "eu", "gb", "kr", "pl", "no", "tr", "ar"];
 const STEAM_EUR_FALLBACK_REGS = new Set(["se", "dk", "cz", "hu"]);
@@ -996,6 +1001,7 @@ function shouldApplyLiveField(fieldKey, stamp) {
   LIVE_FIELD_STAMPS.set(fieldKey, {
     ts: sTs > 0 ? sTs : (prev?.ts || 0),
     seq: sSeq,
+    wallMs: Number(stamp.wallMs || 0) > 0 ? Number(stamp.wallMs) : Date.now(),
   });
   return true;
 }
@@ -1008,7 +1014,27 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
   const key = isBundle ? sRaw : String(aid);
   if ((!isBundle && !aid) || (isBundle && !Number(sRaw.slice(2)))) return false;
   ensureLiveContainer();
-  let appliedDelistNow = null;
+  let appliedDelistFloor = null;
+  if (Number(rec.st) === 2 && stamp) {
+    const delCandidate = {
+      ts: Number(stamp.ts || 0),
+      seq: Number(stamp.seq || 0),
+      wallMs: Number(stamp.wallMs || 0) > 0 ? Number(stamp.wallMs) : Date.now(),
+    };
+    const prevDel = LIVE_DELIST_STAMP.get(key);
+    if (!prevDel || isStampNewer(delCandidate, prevDel)) {
+      LIVE_DELIST_STAMP.set(key, delCandidate);
+    }
+    appliedDelistFloor = LIVE_DELIST_STAMP.get(key);
+    for (const rk of STEAM_NATIVE_REGS) {
+      if (REGION_KEYS.includes(rk)) continue;
+      const exSt = LIVE_FIELD_STAMPS.get(`${key}:ext:${rk}`);
+      if (!isStampNewer(exSt, appliedDelistFloor)) {
+        LIVE_EXTRA_REGIONS.set(`${key}:${rk}`, { st: 2 });
+        shouldApplyLiveField(`${key}:ext:${rk}`, appliedDelistFloor);
+      }
+    }
+  }
   if (rec.st != null && rec.st !== -1 && shouldApplyLiveField(`${key}:st`, stamp)) {
     const stNum = Number(rec.st);
     const appliedStStamp = LIVE_FIELD_STAMPS.get(`${key}:st`) || stamp;
@@ -1027,19 +1053,21 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
       }
     } else if (stNum === 2) {
       LIVE_EXTRA_ANY_LIVE.delete(key);
-      const prevDel = LIVE_DELIST_STAMP.get(key);
-      if (appliedStStamp && (!prevDel || isStampNewer(appliedStStamp, prevDel))) {
-        LIVE_DELIST_STAMP.set(key, appliedStStamp);
-      }
-      appliedDelistNow = appliedStStamp;
+    }
+  }
+  if (appliedDelistFloor) {
+    const curGlob = LIVE_GLOBAL_ST.get(key);
+    if (curGlob !== 1 && curGlob !== 4) {
+      let anyOffCoreLive = false;
       for (const rk of STEAM_NATIVE_REGS) {
         if (REGION_KEYS.includes(rk)) continue;
-        const exSt = LIVE_FIELD_STAMPS.get(`${key}:ext:${rk}`);
-        if (!isStampNewer(exSt, appliedStStamp)) {
-          LIVE_EXTRA_REGIONS.set(`${key}:${rk}`, { st: 2 });
-          shouldApplyLiveField(`${key}:ext:${rk}`, appliedStStamp);
+        const ex = LIVE_EXTRA_REGIONS.get(`${key}:${rk}`);
+        if (ex && (ex.st === 1 || ex.st === "live" || Array.isArray(ex) || ex === 1 || ex === 2 || (typeof ex === "number" && ex > 2))) {
+          anyOffCoreLive = true;
+          break;
         }
       }
+      if (!anyOffCoreLive) LIVE_EXTRA_ANY_LIVE.delete(key);
     }
   }
   const curDelistStamp = LIVE_DELIST_STAMP.get(key) || null;
@@ -1080,12 +1108,12 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
           ? 1
           : ((prevKnown & okBit) ? ((prevMask >> shift) & 3) : 1);
       }
-    } else if (appliedDelistNow && !isStampNewer(LIVE_FIELD_STAMPS.get(`${key}:st2:${rk}`), appliedDelistNow)) {
+    } else if (appliedDelistFloor && !isStampNewer(LIVE_FIELD_STAMPS.get(`${key}:st2:${rk}`), appliedDelistFloor)) {
       st2Applied = true;
       nextKnown |= okBit;
       st2 = 2;
-      shouldApplyLiveField(`${key}:st2:${rk}`, appliedDelistNow);
-      shouldApplyLiveField(`${key}:p:${rk}`, appliedDelistNow);
+      shouldApplyLiveField(`${key}:st2:${rk}`, appliedDelistFloor);
+      shouldApplyLiveField(`${key}:p:${rk}`, appliedDelistFloor);
     } else {
       if (prevKnown & okBit) nextKnown |= okBit;
     }
@@ -1096,7 +1124,7 @@ function mergeEdgeItemIntoLive(rawId, rec, stamp = null) {
       ? hasOwnP
       : (v3Val !== undefined && (v3Val !== 0 || st2 !== 1)));
     if (st2 !== 1) {
-      if (st2Applied) shouldApplyLiveField(`${key}:p:${rk}`, appliedDelistNow || stamp);
+      if (st2Applied) shouldApplyLiveField(`${key}:p:${rk}`, appliedDelistFloor || stamp);
       regPrices[i] = 0;
     } else if ((rok & okBit) && hasExplicitRegPrice && shouldApplyLiveField(`${key}:p:${rk}`, stamp)) {
       let np = hasOwnP ? rec.p[rk] : v3Val;
@@ -2954,7 +2982,10 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
         if (exSt === 1 || exSt === "live") {
           const exOnlyHere = confirmedOnlyHere;
           const exCur = String(extraRaw.cur || REGION_META[effReg]?.cur || "USD").toUpperCase();
-          const exWhole = extraRaw.cur ? ["JPY", "KRW", "TWD", "CLP", "COP", "IDR", "VND", "ARS", "UAH", "RUB", "KZT", "CRC", "HUF"].includes(exCur) : Boolean(REGION_META[effReg]?.whole);
+          const exWhole = extraRaw.cur ? WHOLE_UNIT_CURS.has(exCur) : Boolean(REGION_META[effReg]?.whole);
+          if (extEffStamp && extEffStamp.wallMs && Date.now() - extEffStamp.wallMs > 300000) {
+            return { reg, priceReg: effReg, curCode: exCur, whole: exWhole, status: "live", onlyHere: false, anyLive: true, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+          }
           if (extraRaw.pk === "free" || extraRaw.free) {
             return { reg, priceReg: effReg, curCode: exCur, whole: exWhole, cnyOverride: 0, status: "live", onlyHere: exOnlyHere, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
           }
@@ -2974,6 +3005,9 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
         return { reg, priceReg: effReg, status: "upcoming", onlyHere: false, anyLive: coreAnyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
       }
       const exOnlyHereCompact = confirmedOnlyHere;
+      if (extEffStamp && extEffStamp.wallMs && Date.now() - extEffStamp.wallMs > 300000) {
+        return { reg, priceReg: effReg, curCode: REGION_META[effReg]?.cur || "USD", whole: Boolean(REGION_META[effReg]?.whole), status: "live", onlyHere: false, anyLive: true, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+      }
       if (extraRaw === 1) {
         return { reg, priceReg: effReg, curCode: REGION_META[effReg]?.cur || "USD", whole: Boolean(REGION_META[effReg]?.whole), status: "live", onlyHere: exOnlyHereCompact, anyLive: true, priceKind: "free", finalVal: 0, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
       }
@@ -3059,6 +3093,11 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     return { reg, status, onlyHere: false, anyLive, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
   }
 
+  const pFieldSt = LIVE_FIELD_STAMPS.get(`${sAid}:p:${reg}`);
+  if (pFieldSt && pFieldSt.wallMs && Date.now() - pFieldSt.wallMs > 300000) {
+    return { reg, status: "live", onlyHere, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
+  }
+
   const rawP = row[meta.idx] ?? 0;
   if (rawP === 1) {
     return { reg, status: "live", onlyHere, anyLive, priceKind: "free", finalVal: 0, origVal: 0, discPct: 0, endTs: 0, lowFlag: 0, spct, scnt, deck };
@@ -3119,7 +3158,6 @@ function regComparableVal(info) {
   return null;
 }
 
-const WHOLE_UNIT_CURS = new Set(["JPY", "KRW", "TWD", "CLP", "COP", "IDR", "VND", "ARS", "UAH", "RUB", "KZT", "CRC", "HUF"]);
 const APPROX_CNY_BY_CUR = {
   CNY: 1, USD: 7.24, HKD: 0.93, JPY: 0.048, EUR: 7.65, GBP: 9.18, PLN: 1.78, TRY: 0.21,
   UAH: 0.174, ARS: 0.0071, RUB: 0.072, KZT: 0.0145, KRW: 0.0052, TWD: 0.225, SGD: 5.4,
@@ -11256,7 +11294,7 @@ function normalizeSteamRegCell(rk, cell, nowSec) {
     const rmMeta = REGION_META[rk];
     const curC = String(cell.cur || rmMeta?.cur || "USD").toUpperCase();
     const isWhole = cell.cur
-      ? ["JPY", "KRW", "TWD", "CLP", "COP", "IDR", "VND", "ARS", "UAH", "RUB", "KZT", "CRC", "HUF"].includes(curC)
+      ? WHOLE_UNIT_CURS.has(curC)
       : Boolean(rmMeta?.whole);
     const mainAmt = isWhole ? nextF : nextF / 100;
     const nextCny = rk === "cn"
@@ -11354,6 +11392,8 @@ function recomputeSteamAllRegData(baseData, regs, regStamps = null, topStamp = n
     lowest: nextLowest,
     majoritySubId: nextMajoritySubId,
     _regStamps: regStamps || baseData?._regStamps || {},
+    _failStamps: opts?.failStamps || baseData?._failStamps || {},
+    _baseAllRegStamp: opts?.baseAllRegStamp || baseData?._baseAllRegStamp || topStamp || null,
     _serverTs: topStamp?.ts ?? baseData?._serverTs ?? 0,
     _reqMutSeq: topStamp?.seq ?? baseData?._reqMutSeq ?? 0,
     _cachedAt: opts?.preserveCachedAt && baseData?._cachedAt ? baseData._cachedAt : Math.max(baseData?._cachedAt || 0, Date.now()),
@@ -11370,18 +11410,24 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
   };
   const prevRegs = prevData?.regions || {};
   const prevTopStamp = prevData ? { ts: prevData._serverTs || 0, seq: prevData._reqMutSeq || 0 } : null;
+  const prevBaseStamp = prevData?._baseAllRegStamp || prevTopStamp;
+  const nextBaseStamp = nextData?._baseAllRegStamp || effNextStamp;
+  const mergedBaseStamp = (!prevBaseStamp || isStampNewer(nextBaseStamp, prevBaseStamp)) ? nextBaseStamp : prevBaseStamp;
   const prevRegStamps = prevData?._regStamps || {};
   const nextRegStamps = nextData?._regStamps || {};
+  const prevFailStamps = prevData?._failStamps || {};
+  const nextFailStamps = nextData?._failStamps || {};
   const mergedRegs = {};
   const mergedRegStamps = {};
+  const mergedFailStamps = {};
   const allKeys = new Set([...STEAM_NATIVE_REGS, ...Object.keys(prevRegs), ...Object.keys(nextData.regions)]);
   for (const rk of allKeys) {
     let pCell = prevRegs[rk];
     let nCell = nextData.regions[rk];
     const pValid = Boolean(pCell && pCell.st !== -1);
     const nValid = Boolean(nCell && nCell.st !== -1);
-    let pSt = pValid ? (prevRegStamps[rk] || prevTopStamp) : null;
-    let nSt = nValid ? (nextRegStamps[rk] || effNextStamp) : null;
+    let pSt = pValid ? (prevRegStamps[rk] || prevBaseStamp) : null;
+    let nSt = nValid ? (nextRegStamps[rk] || nextBaseStamp) : null;
     if (pValid && delistStamp && isStampNewer(delistStamp, pSt)) {
       pCell = { ...pCell, st: 2, pk: "none", free: false, f: null, o: null, d: 0, e: 0, fmt: "", cny: null, subId: null, subName: null };
       pSt = delistStamp;
@@ -11396,30 +11442,41 @@ function mergeSteamAllRegSnapshots(prevData, nextData, nextStamp = null, sLiveKe
     } else if (pValid) {
       mergedRegs[rk] = { ...pCell };
       mergedRegStamps[rk] = pSt;
-    } else if (nCell || pCell) {
-      mergedRegs[rk] = { ...(nCell || pCell) };
+    } else {
+      if (nCell || pCell) mergedRegs[rk] = { ...(nCell || pCell) };
+      const pFail = prevFailStamps[rk] || prevBaseStamp;
+      const nFail = nextFailStamps[rk] || nextBaseStamp;
+      if (pFail || nFail) {
+        mergedFailStamps[rk] = (!pFail || (nFail && isStampNewer(nFail, pFail))) ? nFail : pFail;
+      }
     }
   }
   let topStamp = (!prevTopStamp || isStampNewer(effNextStamp, prevTopStamp)) ? effNextStamp : prevTopStamp;
   if (delistStamp && isStampNewer(delistStamp, topStamp)) topStamp = delistStamp;
   const baseObj = (!prevTopStamp || isStampNewer(effNextStamp, prevTopStamp)) ? nextData : prevData;
-  return recomputeSteamAllRegData(baseObj, mergedRegs, mergedRegStamps, topStamp);
+  return recomputeSteamAllRegData(baseObj, mergedRegs, mergedRegStamps, topStamp, {
+    baseAllRegStamp: mergedBaseStamp,
+    failStamps: mergedFailStamps,
+  });
 }
 
 function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allRegStamp = null, opts = null) {
   const regs = { ...(baseRegs || rawData?.regions || {}) };
   const regStamps = { ...(rawData?._regStamps || {}) };
-  const baseStamp = allRegStamp || { ts: rawData?._serverTs || 0, seq: rawData?._reqMutSeq || 0 };
+  const failStamps = { ...(rawData?._failStamps || {}) };
+  const baseAllRegStamp = rawData?._baseAllRegStamp || allRegStamp || { ts: rawData?._serverTs || 0, seq: rawData?._reqMutSeq || 0 };
   const delistStamp = LIVE_DELIST_STAMP.get(sLiveKey) || null;
   const globSt = LIVE_GLOBAL_ST.get(sLiveKey);
   const globStStamp = LIVE_FIELD_STAMPS.get(`${sLiveKey}:st`) || null;
-  let topStamp = baseStamp;
+  let topStamp = allRegStamp || { ts: rawData?._serverTs || 0, seq: rawData?._reqMutSeq || 0 };
+  if (isStampNewer(baseAllRegStamp, topStamp)) topStamp = baseAllRegStamp;
   if (delistStamp && isStampNewer(delistStamp, topStamp)) topStamp = delistStamp;
   for (const rk of STEAM_NATIVE_REGS) {
     let prevCell = regs[rk];
     let hasCell = Boolean(prevCell && prevCell.st !== -1);
-    let cellStamp = hasCell ? (regStamps[rk] || baseStamp) : null;
-    if (delistStamp && isStampNewer(delistStamp, cellStamp || baseStamp) && (hasCell || globSt === 2)) {
+    let cellStamp = hasCell ? (regStamps[rk] || baseAllRegStamp) : null;
+    const failStamp = !hasCell ? (failStamps[rk] || baseAllRegStamp) : null;
+    if (delistStamp && isStampNewer(delistStamp, cellStamp || failStamp) && (hasCell || globSt === 2)) {
       prevCell = {
         ...(prevCell || {}),
         st: 2,
@@ -11438,8 +11495,9 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
       hasCell = true;
       cellStamp = delistStamp;
       regStamps[rk] = delistStamp;
+      delete failStamps[rk];
     }
-    const compareStamp = cellStamp || baseStamp;
+    const compareStamp = hasCell ? cellStamp : failStamp;
     const isCore = REGION_KEYS.includes(rk);
     const stStamp = isCore
       ? LIVE_FIELD_STAMPS.get(`${sLiveKey}:st2:${rk}`)
@@ -11478,6 +11536,7 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
         subName: null,
       };
       regStamps[rk] = globStStamp;
+      delete failStamps[rk];
       if (isStampNewer(globStStamp, topStamp)) topStamp = globStStamp;
     } else if (hasNewerPerReg) {
       const freshInf = getSteamRegionInfo(sLiveKey, rk);
@@ -11537,31 +11596,40 @@ function overlayLiveOntoSteamAllRegData(sLiveKey, rawData, baseRegs = null, allR
         }
         if (appliedCell && latestPerRegStamp) {
           regStamps[rk] = latestPerRegStamp;
+          delete failStamps[rk];
           if (isStampNewer(latestPerRegStamp, topStamp)) topStamp = latestPerRegStamp;
         }
       }
     }
   }
-  const globRelistHint = Boolean(
+  const globLiveActive = Boolean(
     (globSt === 1 || globSt === 4)
     && globStStamp
-    && isStampNewer(globStStamp, baseStamp)
+    && !isStampNewer(baseAllRegStamp, globStStamp)
   );
-  if (globRelistHint) {
+  if (globLiveActive) {
     const hasAnyLiveCell = Object.entries(regs).some(([k, c]) => STEAM_NATIVE_REGS.has(k) && c && (c.st === 1 || c.st === "live"));
     if (!hasAnyLiveCell) {
       for (const rk of STEAM_NATIVE_REGS) {
         const c = regs[rk];
-        if (c && (c.st === 2 || c.st === "delisted") && isStampNewer(globStStamp, regStamps[rk] || baseStamp)) {
+        const rkStamp = regStamps[rk] || baseAllRegStamp;
+        if (
+          c
+          && (c.st === 0 || c.st === 2 || c.st === "locked" || c.st === "delisted")
+          && isStampNewer(globStStamp, rkStamp)
+        ) {
           regs[rk] = { st: -1 };
           delete regStamps[rk];
+          failStamps[rk] = rkStamp;
         }
       }
     }
   }
   return recomputeSteamAllRegData(rawData, regs, regStamps, topStamp, {
     preserveCachedAt: Boolean(opts?.preserveCachedAt),
-    hintNotDelisted: globRelistHint,
+    hintNotDelisted: globLiveActive,
+    baseAllRegStamp,
+    failStamps,
   });
 }
 
@@ -11744,7 +11812,16 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         if (data?.globalStatus === "delisted" && rawIsCompletePre) {
           const prevDel = LIVE_DELIST_STAMP.get(sLiveKey);
           if (!prevDel || isStampNewer(allRegStamp, prevDel)) {
-            LIVE_DELIST_STAMP.set(sLiveKey, allRegStamp);
+            LIVE_DELIST_STAMP.set(sLiveKey, { ...allRegStamp, wallMs: Date.now() });
+          }
+          const effDel = LIVE_DELIST_STAMP.get(sLiveKey);
+          for (const rk of STEAM_NATIVE_REGS) {
+            if (REGION_KEYS.includes(rk)) continue;
+            const exSt = LIVE_FIELD_STAMPS.get(`${sLiveKey}:ext:${rk}`);
+            if (!isStampNewer(exSt, effDel)) {
+              LIVE_EXTRA_REGIONS.set(`${sLiveKey}:${rk}`, { st: 2 });
+              shouldApplyLiveField(`${sLiveKey}:ext:${rk}`, effDel);
+            }
           }
         }
         const prevCached = ALL_REGIONS_CACHE.get(cacheKey);
@@ -11752,6 +11829,25 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         effData = mergeSteamAllRegSnapshots(validPrev, data, allRegStamp, sLiveKey) || data;
         if (effData && effData.ok && (effData.okCount ?? 0) > 0) {
           ALL_REGIONS_CACHE.set(cacheKey, effData);
+        }
+        if (effData?.regions) {
+          const nowClearMs = Date.now();
+          const liveArr = LIVE?.steam?.[sLiveKey];
+          for (const rk of STEAM_NATIVE_REGS) {
+            if (effData.regions[rk]?.st !== -1) continue;
+            if (REGION_KEYS.includes(rk)) {
+              const pSt = LIVE_FIELD_STAMPS.get(`${sLiveKey}:p:${rk}`);
+              if (pSt && pSt.wallMs && nowClearMs - pSt.wallMs > 300000 && !isStampNewer(pSt, allRegStamp)) {
+                const pIdx = REGION_META[rk]?.idx;
+                if (Array.isArray(liveArr) && pIdx >= 4 && pIdx <= 7) liveArr[pIdx] = 0;
+              }
+            } else {
+              const extSt = LIVE_FIELD_STAMPS.get(`${sLiveKey}:ext:${rk}`);
+              if (extSt && extSt.wallMs && nowClearMs - extSt.wallMs > 300000 && !isStampNewer(extSt, allRegStamp)) {
+                LIVE_EXTRA_REGIONS.delete(`${sLiveKey}:${rk}`);
+              }
+            }
+          }
         }
       }
       let effRegs = effData?.regions ? { ...effData.regions } : { ...regs };
