@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-61";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-62";
 
 const ASSET_VER = (() => {
   try {
@@ -4853,12 +4853,7 @@ function matchesReachVal(w, rv) {
 
 function fmtReachCount(n) {
   const v = Math.max(0, Math.round(Number(n) || 0));
-  if (v >= 10000) {
-    const k = Math.floor((v + 500) / 1000);
-    const w = Math.floor(k / 10);
-    const d = k % 10;
-    return d === 0 ? `${fmtNum(w)} 万` : `${fmtNum(w)}.${d} 万`;
-  }
+  if (v >= 10000) return fmtApproxScale(v, "").trim();
   return fmtNum(v);
 }
 
@@ -6578,6 +6573,14 @@ async function ensureVnLoaded() {
       ALL_WORKS = [...MAINSTREAM_WORKS, ...vnItems];
       backfillWorksTaxonomy(vnItems);
       for (const w of vnItems) indexWorkIntoLookupMaps(w);
+      if (Array.isArray(RELEASES)) {
+        for (const rel of RELEASES) {
+          if (rel.workIds?.length && rel.allWorks.length < rel.workIds.length) {
+            rel.primaryWork = WORK_BY_ID.get(rel.workIds[0]) || null;
+            rel.allWorks = rel.workIds.map(id => WORK_BY_ID.get(id)).filter(Boolean);
+          }
+        }
+      }
       VN_LOADED = true;
     })().catch(err => {
       VN_LOAD_PROMISE = null;
@@ -8463,6 +8466,10 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
     : null;
   const negWorkOnly = { ...f, xgenres: workOnlyXGenres };
   const hasNegWork = hasAnyNegWorkFilter(negWorkOnly);
+  const hasStrictWorkOnlyPred = Boolean(
+    f.awards.size || f.seriesSet.size || f.gseriesSet.size || f.doms.size || f.quals.size
+    || f.resSet.size || workOnlyGenres.size || f.durs.size || f.reaches.size || f.xreaches.has("unknown")
+  );
   const allowRefSwitchRel = !SWITCH_NATIVE_REGS.has(activeRegion) && f.stores.size === 1 && f.stores.has("nintendo_eshop");
   const obtainableMemo = new Map();
   const steamUnavailMemo = new Map();
@@ -8573,6 +8580,10 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   };
 
   if (objMode === "releases") {
+    if ((hasPosWorkFilter || hasNegWork || f.sort === "reach" || f.sort === "rating") && !VN_LOADED && RELEASES.some(r => r.workIds?.length && r.allWorks.length < r.workIds.length)) {
+      await ensureVnLoaded();
+      if (seq !== ROUTE_SEQ) return;
+    }
     const coreRelPool = (f.stores.size === 1 && !f.stores.has("no_steam"))
       ? (RELEASES_BY_STORE.get(firstSetVal(f.stores)) || [])
       : RELEASES;
@@ -8651,7 +8662,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
     lastListHash = location.hash || "#releases";
 
     // Progressive expansion across full 307k+ Steam shards & federated multi-store live search
-    if (f.q.trim()) {
+    if (f.q.trim() && !hasStrictWorkOnlyPred) {
       void (async () => {
         const extraItems = await searchFullSteamUniverse(f.q.trim());
         if (seq !== ROUTE_SEQ || !extraItems.length) return;
@@ -8825,8 +8836,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   if (visSwIds.length && needEdgeSwWork) void fetchEdgeMultiStoreItems("nintendo_eshop", visSwIds, false);
   if (visGgIds.length && needEdgeGogWork) void fetchEdgeMultiStoreItems("gog", visGgIds, false);
 
-  const hasStrictWorkOnlyPred = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.genres.size || f.durs.size || f.reaches.size || f.xreaches.has("unknown"));
-  if (f.q.trim() && !hasStrictWorkOnlyPred) {
+  if (f.q.trim() && !hasStrictWorkOnlyPred && !f.genres.size) {
     void (async () => {
       const rawExtra = await searchFullSteamUniverse(f.q.trim());
       if (seq !== ROUTE_SEQ) return;

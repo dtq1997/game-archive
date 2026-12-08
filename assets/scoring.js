@@ -428,7 +428,7 @@ export function computeWorkScore(w, overrideCfg = null) {
   if (!overrideCfg && BOOT_SCORE_MAP) {
     const pair = BOOT_SCORE_MAP[w.id];
     if (Array.isArray(pair)) {
-      let ratingTheta = pair[1];
+      let ratingTheta = pair[1] >= 0 ? pair[1] : ACTIVE_CFG.prior.mu0;
       let nonSteamObsCount = 0;
       let nonSteamRatingTerms = EMPTY_TERMS;
       if (pair.length >= 4) {
@@ -440,9 +440,14 @@ export function computeWorkScore(w, overrideCfg = null) {
             nonSteamRatingTerms.push({ name: "boot", y: pair[j], tau: pair[j + 1] });
           }
         }
-      } else if (w.mc != null || w.oc != null || w.vndb != null) {
-        // Legacy 2-element boot_scores fallback compatibility
+      } else if (pair[1] >= 0 || w.mc != null || w.oc != null || w.vndb != null) {
+        // Reconstruct ratingTheta & nonSteamRatingTerms for 2-element boot_scores & legacy 2d1bc44 snapshots
+        const hadPl = Object.prototype.hasOwnProperty.call(w, "_portLag");
+        const prevPl = w._portLag;
+        if (!hadPl && PORT_LAG_SET.has(w.id)) w._portLag = true;
         const fb = computeWorkScore(w, ACTIVE_CFG);
+        if (!hadPl) delete w._portLag;
+        else w._portLag = prevPl;
         ratingTheta = fb.ratingTheta;
         nonSteamObsCount = fb.nonSteamObsCount;
         nonSteamRatingTerms = fb.nonSteamRatingTerms;
