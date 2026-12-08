@@ -428,18 +428,37 @@ export function computeWorkScore(w, overrideCfg = null) {
   if (!overrideCfg && BOOT_SCORE_MAP) {
     const pair = BOOT_SCORE_MAP[w.id];
     if (Array.isArray(pair)) {
+      let ratingTheta = pair[1];
+      let nonSteamObsCount = 0;
+      let nonSteamRatingTerms = EMPTY_TERMS;
+      if (pair.length >= 4) {
+        ratingTheta = pair[2];
+        nonSteamObsCount = pair[3] || 0;
+        if (pair.length >= 6) {
+          nonSteamRatingTerms = [];
+          for (let j = 4; j + 1 < pair.length; j += 2) {
+            nonSteamRatingTerms.push({ name: "boot", y: pair[j], tau: pair[j + 1] });
+          }
+        }
+      } else if (w.mc != null || w.oc != null || w.vndb != null) {
+        // Legacy 2-element boot_scores fallback compatibility
+        const fb = computeWorkScore(w, ACTIVE_CFG);
+        ratingTheta = fb.ratingTheta;
+        nonSteamObsCount = fb.nonSteamObsCount;
+        nonSteamRatingTerms = fb.nonSteamRatingTerms;
+      }
       const bOut = {
         epoch: SCORING_EPOCH,
         theta: pair[0],
         sigma: 0.5,
         rankScore: pair[0],
-        ratingTheta: pair[1],
+        ratingTheta,
         ratingSigma: 0.5,
         ratingScore: pair[1],
         obsCount: pair[0] >= 0 ? 1 : 0,
         ratingObsCount: pair[1] >= 0 ? 1 : 0,
-        nonSteamRatingTerms: EMPTY_TERMS,
-        nonSteamObsCount: 0,
+        nonSteamRatingTerms,
+        nonSteamObsCount,
       };
       w._ebScore = bOut;
       w._rk = pair[0];

@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-60";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-61";
 
 const ASSET_VER = (() => {
   try {
@@ -4391,9 +4391,9 @@ function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
     const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw, taxNumsRaw, ptRaw, reachRaw] = row;
     const mpPacked = mpPackedRaw ?? 0;
     const reachPacked = Number(reachPackedArg || reachRaw || 0) || 0;
-    const reachTier = (reachPacked >>> 27) & 7;
-    const reachScore = reachTier > 0 ? (((reachPacked >>> 10) & 131071) / 1000) : -1;
-    const reachNh = (reachPacked & 1023) / 10;
+    const reachTier = Math.floor(reachPacked / 1099511627776) & 7;
+    const reachScore = reachTier > 0 ? ((Math.floor(reachPacked / 1024) % 1073741824) / 1e7) : -1;
+    const reachNh = (reachPacked % 1024) / 10;
     const ptFlags = Array.isArray(ptRaw) ? (ptRaw[1] || 0) : 0;
     const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 100 : null;
     const ptMode = ptFlags & 7;
@@ -4425,9 +4425,9 @@ function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
   const [id, title, subtitle, year, cov, icon, taxOrGenresRaw, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic, mpPackedRaw, ptRaw] = row;
   const mpPacked = mpPackedRaw ?? 0;
   const reachPacked = Number(reachPackedArg || 0) || 0;
-  const reachTier = (reachPacked >>> 27) & 7;
-  const reachScore = reachTier > 0 ? (((reachPacked >>> 10) & 131071) / 1000) : -1;
-  const reachNh = (reachPacked & 1023) / 10;
+  const reachTier = Math.floor(reachPacked / 1099511627776) & 7;
+  const reachScore = reachTier > 0 ? ((Math.floor(reachPacked / 1024) % 1073741824) / 1e7) : -1;
+  const reachNh = (reachPacked % 1024) / 10;
   const ptFlags = Array.isArray(ptRaw) ? (ptRaw[1] || 0) : 0;
   const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 100 : null;
   const ptMode = ptFlags & 7;
@@ -4852,31 +4852,50 @@ function matchesReachVal(w, rv) {
 }
 
 function fmtReachCount(n) {
-  const v = Number(n) || 0;
-  if (v >= 10000) return `${(v / 10000).toFixed(1).replace(/\.0$/, "")} 万`;
+  const v = Math.max(0, Math.round(Number(n) || 0));
+  if (v >= 10000) {
+    const k = Math.floor((v + 500) / 1000);
+    const w = Math.floor(k / 10);
+    const d = k % 10;
+    return d === 0 ? `${fmtNum(w)} 万` : `${fmtNum(w)}.${d} 万`;
+  }
   return fmtNum(v);
 }
 
 function fmtApproxScale(n, unit) {
-  const v = Number(n) || 0;
+  const v = Math.max(0, Math.round(Number(n) || 0));
   if (v >= 100000000) {
-    const yi = v / 100000000;
-    const s = yi < 10 ? yi.toFixed(1).replace(/\.0$/, "") : fmtNum(Math.round(yi));
-    return `${s} 亿${unit}`;
+    if (v < 1000000000) {
+      const y10 = Math.floor((v + 5000000) / 10000000);
+      const y = Math.floor(y10 / 10);
+      const d = y10 % 10;
+      return d === 0 ? `${fmtNum(y)} 亿${unit}` : `${fmtNum(y)}.${d} 亿${unit}`;
+    }
+    const yi = Math.floor((v + 50000000) / 100000000);
+    return `${fmtNum(yi)} 亿${unit}`;
+  }
+  if (v >= 10000000) {
+    const w100 = Math.floor((v + 500000) / 1000000) * 100;
+    if (w100 >= 10000) return `1 亿${unit}`;
+    return `${fmtNum(w100)} 万${unit}`;
+  }
+  if (v >= 1000000) {
+    const w10 = Math.floor((v + 50000) / 100000) * 10;
+    return `${fmtNum(w10)} 万${unit}`;
+  }
+  if (v >= 100000) {
+    const w = Math.floor((v + 5000) / 10000);
+    return `${fmtNum(w)} 万${unit}`;
   }
   if (v >= 10000) {
-    const w = v / 10000;
-    if (w >= 9950) return `1 亿${unit}`;
-    let s;
-    if (w < 10) s = w.toFixed(1).replace(/\.0$/, "");
-    else if (w < 100) s = String(Math.round(w));
-    else if (w < 1000) s = fmtNum(Math.round(w / 10) * 10);
-    else s = fmtNum(Math.round(w / 100) * 100);
-    return `${s} 万${unit}`;
+    const k = Math.floor((v + 500) / 1000);
+    const w = Math.floor(k / 10);
+    const d = k % 10;
+    return d === 0 ? `${fmtNum(w)} 万${unit}` : `${fmtNum(w)}.${d} 万${unit}`;
   }
-  const r = Math.round(v / 100) * 100;
-  if (r >= 10000) return `1 万${unit}`;
-  return `${fmtNum(r)} ${unit}`;
+  const h = Math.floor((v + 50) / 100) * 100;
+  if (h >= 10000) return `1 万${unit}`;
+  return `${fmtNum(h)} ${unit}`;
 }
 
 function renderWorkReachKvHtml(detail, summary) {
@@ -8438,9 +8457,9 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const xRelNatureTags = [...f.xgenres].filter(t => t.startsWith("rel."));
   const workOnlyGenres = new Set([...f.genres].filter(t => !t.startsWith("rel.")));
   const workOnlyXGenres = new Set([...f.xgenres].filter(t => !t.startsWith("rel.")));
-  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.gseriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size || f.durs.size);
+  const hasPosWorkFilter = Boolean(f.awards.size || f.seriesSet.size || f.gseriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size || f.durs.size || f.reaches.size);
   const posWorkOnly = hasPosWorkFilter
-    ? { ...f, genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xgseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set(), xdurs: new Set() }
+    ? { ...f, genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xgseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set(), xdurs: new Set(), xreaches: new Set() }
     : null;
   const negWorkOnly = { ...f, xgenres: workOnlyXGenres };
   const hasNegWork = hasAnyNegWorkFilter(negWorkOnly);
@@ -8510,6 +8529,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
       if (!rel.allWorks.length || !rel.allWorks.some(w => matchesSingleWorkPreds(w, posWorkOnly, true))) return false;
     }
     if (hasNegWork && rel.allWorks.some(w => matchesNegWorkVeto(w, negWorkOnly))) return false;
+    if (f.xreaches.has("unknown") && !rel.allWorks.length) return false;
 
     if (f.avails.size > 0 || f.xavails.size > 0 || f.deals.size > 0 || f.xdeals.size > 0) {
       const inf = releasePriceInfo(rel);
@@ -8805,7 +8825,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   if (visSwIds.length && needEdgeSwWork) void fetchEdgeMultiStoreItems("nintendo_eshop", visSwIds, false);
   if (visGgIds.length && needEdgeGogWork) void fetchEdgeMultiStoreItems("gog", visGgIds, false);
 
-  const hasStrictWorkOnlyPred = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.genres.size || f.durs.size);
+  const hasStrictWorkOnlyPred = Boolean(f.awards.size || f.seriesSet.size || f.doms.size || f.quals.size || f.genres.size || f.durs.size || f.reaches.size || f.xreaches.has("unknown"));
   if (f.q.trim() && !hasStrictWorkOnlyPred) {
     void (async () => {
       const rawExtra = await searchFullSteamUniverse(f.q.trim());
