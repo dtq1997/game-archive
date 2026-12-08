@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-46";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-60";
 
 const ASSET_VER = (() => {
   try {
@@ -399,7 +399,17 @@ const FACET_CHIP_LABELS = {
     xlong: "长篇 (40h+)",
     open: "无固定时长",
   },
+  reach: {
+    famous: "广为人知",
+    known: "较有名气",
+    modest: "小有名气",
+    niche: "比较冷门",
+    unknown: "资料不足",
+  },
 };
+
+const REACH_KEY_BY_TIER = ["unknown", "niche", "modest", "known", "famous"];
+const REACH_LABEL_BY_TIER = { 4: "广为人知", 3: "较有名气", 2: "小有名气", 1: "比较冷门", 0: "资料不足" };
 
 const MP_BITS = {
   SINGLE: 1,
@@ -4330,7 +4340,7 @@ function applyLiveToRelease(r) {
   return r;
 }
 
-function hydrateWork(row, isVnSpecialist = false) {
+function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
   const reconstructTax = (rawNums, mpPackedVal, isVnSpec) => {
     const nums = Array.isArray(rawNums) ? rawNums : [];
     const taxSet = new Set();
@@ -4378,8 +4388,12 @@ function hydrateWork(row, isVnSpecialist = false) {
   };
 
   if (isVnSpecialist) {
-    const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw, taxNumsRaw, ptRaw] = row;
+    const [id, title, subtitle, year, cov, dev, plats, shard, vndb, acq, acqMask, mpPackedRaw, taxNumsRaw, ptRaw, reachRaw] = row;
     const mpPacked = mpPackedRaw ?? 0;
+    const reachPacked = Number(reachPackedArg || reachRaw || 0) || 0;
+    const reachTier = (reachPacked >>> 27) & 7;
+    const reachScore = reachTier > 0 ? (((reachPacked >>> 10) & 131071) / 1000) : -1;
+    const reachNh = (reachPacked & 1023) / 10;
     const ptFlags = Array.isArray(ptRaw) ? (ptRaw[1] || 0) : 0;
     const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 100 : null;
     const ptMode = ptFlags & 7;
@@ -4401,6 +4415,7 @@ function hydrateWork(row, isVnSpecialist = false) {
       resSeriesIds: [], resGroupMask: 0,
       mpPacked,
       ptMain, ptMode, ptBucket, ptLow, ptSig,
+      reachPacked, reachTier, reachScore, reachNh,
       acq: acq ?? null, acqMask: acqMask ?? 0,
       tier: "specialist_vn",
       _search: null,
@@ -4409,6 +4424,10 @@ function hydrateWork(row, isVnSpecialist = false) {
   }
   const [id, title, subtitle, year, cov, icon, taxOrGenresRaw, plats, dev, wins, noms, vers, deck, spct, mc, shard, st, awMask, hl, scnt, vndb, thinky, stAllRaw, rawSeriesIds, domCounts, specMask, specHl, poolMask, poolTags, acq, acqMask, awBrk, msAllRaw, nsoRaw, resRaw, ocStatic, mpPackedRaw, ptRaw] = row;
   const mpPacked = mpPackedRaw ?? 0;
+  const reachPacked = Number(reachPackedArg || 0) || 0;
+  const reachTier = (reachPacked >>> 27) & 7;
+  const reachScore = reachTier > 0 ? (((reachPacked >>> 10) & 131071) / 1000) : -1;
+  const reachNh = (reachPacked & 1023) / 10;
   const ptFlags = Array.isArray(ptRaw) ? (ptRaw[1] || 0) : 0;
   const ptMain = Array.isArray(ptRaw) && ptRaw[0] > 0 ? ptRaw[0] / 100 : null;
   const ptMode = ptFlags & 7;
@@ -4498,6 +4517,7 @@ function hydrateWork(row, isVnSpecialist = false) {
     resGroupMask,
     mpPacked,
     ptMain, ptMode, ptBucket, ptLow, ptSig,
+    reachPacked, reachTier, reachScore, reachNh,
     acq: acq ?? null,
     acqMask: acqMask ?? 0,
     tier: "mainstream",
@@ -4826,6 +4846,65 @@ function renderWorkPlaytimeHtml(detail, summary) {
   };
 }
 
+function matchesReachVal(w, rv) {
+  if (!w || !rv) return true;
+  return REACH_KEY_BY_TIER[w.reachTier || 0] === rv;
+}
+
+function fmtReachCount(n) {
+  const v = Number(n) || 0;
+  if (v >= 10000) return `${(v / 10000).toFixed(1).replace(/\.0$/, "")} 万`;
+  return fmtNum(v);
+}
+
+function fmtApproxScale(n, unit) {
+  const v = Number(n) || 0;
+  if (v >= 100000000) {
+    const yi = v / 100000000;
+    const s = yi < 10 ? yi.toFixed(1).replace(/\.0$/, "") : fmtNum(Math.round(yi));
+    return `${s} 亿${unit}`;
+  }
+  if (v >= 10000) {
+    const w = v / 10000;
+    if (w >= 9950) return `1 亿${unit}`;
+    let s;
+    if (w < 10) s = w.toFixed(1).replace(/\.0$/, "");
+    else if (w < 100) s = String(Math.round(w));
+    else if (w < 1000) s = fmtNum(Math.round(w / 10) * 10);
+    else s = fmtNum(Math.round(w / 100) * 100);
+    return `${s} 万${unit}`;
+  }
+  const r = Math.round(v / 100) * 100;
+  if (r >= 10000) return `1 万${unit}`;
+  return `${fmtNum(r)} ${unit}`;
+}
+
+function renderWorkReachKvHtml(detail, summary) {
+  if (detail?.kind && ["hardware", "soundtrack", "project"].includes(detail.kind)) return "";
+  const rch = detail?.rch || null;
+  const tier = rch?.t ?? summary?.reachTier ?? 0;
+  if (!(tier >= 1 && tier <= 4)) {
+    return `<div style="grid-column: 1 / -1"><dt>知名度</dt><dd style="color:#64748b">资料不足（现有公开记录暂不足以判断知名度）</dd></div>`;
+  }
+  const lbl = REACH_LABEL_BY_TIER[tier] || "";
+  const facts = [];
+  if ((rch?.w ?? 0) > 0) facts.push(`${fmtNum(rch.w)} 个语种的维基百科设有独立词条`);
+  if ((rch?.gs ?? 0) >= 1000) {
+    if (rch.gf) facts.push(`Steam 估算入库约 ${fmtApproxScale(rch.gs, "人")}`);
+    else if (rch.pl) facts.push(`Steam 移植版估算销量约 ${fmtApproxScale(rch.gs, "份")}`);
+    else facts.push(`Steam 估算销量约 ${fmtApproxScale(rch.gs, "份")}`);
+  }
+  if ((rch?.st ?? 0) > 0) {
+    facts.push(rch.pl ? `Steam 移植版 ${fmtReachCount(rch.st)} 篇评测` : `Steam ${fmtReachCount(rch.st)} 篇评测`);
+  }
+  if ((rch?.vn ?? 0) > 0 && facts.length < 4) facts.push(`VNDB ${fmtReachCount(rch.vn)} 人投票`);
+  if ((rch?.ig ?? 0) > 0 && facts.length < 4) facts.push(`IGDB ${fmtReachCount(rch.ig)} 人评分`);
+  if ((rch?.aw ?? 0) > 0 && facts.length < 4) facts.push(`${fmtNum(rch.aw)} 家重要奖项提名或获奖`);
+  if ((rch?.cn ?? 0) > 0 && facts.length < 4) facts.push(`${fmtNum(rch.cn)} 项书单、名人堂或专题收录`);
+  const tail = facts.length ? ` <span style="color:#475569">（${esc(facts.slice(0, 4).join(" · "))}）</span>` : "";
+  return `<div style="grid-column: 1 / -1"><dt>知名度</dt><dd><strong>${esc(lbl)}</strong>${tail}</dd></div>`;
+}
+
 function matchesSingleWorkPreds(w, f, skipYear = false) {
   if (!w) return false;
   const serSet = f.seriesSet instanceof Set ? f.seriesSet : (f.series ? new Set([f.series]) : new Set());
@@ -4846,6 +4925,8 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
   const xyrSet = skipYear ? new Set() : (f.xyears instanceof Set ? f.xyears : new Set());
   const durSet = f.durs instanceof Set ? f.durs : (f.dur ? new Set([f.dur]) : new Set());
   const xdurSet = f.xdurs instanceof Set ? f.xdurs : new Set();
+  const rchSet = f.reaches instanceof Set ? f.reaches : (f.reach ? new Set([f.reach]) : new Set());
+  const xrchSet = f.xreaches instanceof Set ? f.xreaches : new Set();
 
   // 1. Series + Award (preserve exact joint series+award semantics when both positive sets are active!)
   if (serSet.size > 0) {
@@ -4902,13 +4983,17 @@ function matchesSingleWorkPreds(w, f, skipYear = false) {
   for (const xdv of xdurSet) {
     if (matchesDurVal(w, xdv)) return false;
   }
+  if (rchSet.size > 0 && ![...rchSet].some(rv => matchesReachVal(w, rv))) return false;
+  for (const xrv of xrchSet) {
+    if (matchesReachVal(w, xrv)) return false;
+  }
   return true;
 }
 
 function hasAnyNegWorkFilter(f) {
   return Boolean(
     f.xawards?.size || f.xseries?.size || f.xdoms?.size
-    || f.xquals?.size || f.xres?.size || f.xgenres?.size || f.xgseries?.size || f.xdurs?.size
+    || f.xquals?.size || f.xres?.size || f.xgenres?.size || f.xgseries?.size || f.xdurs?.size || f.xreaches?.size
   );
 }
 
@@ -4923,6 +5008,7 @@ function matchesNegWorkVeto(w, f) {
   for (const xg of (f.xgenres || [])) if (matchesWorkTaxon(w, xg)) return true;
   for (const xgs of (f.xgseries || [])) if (workMatchesGameSeries(w.id, xgs)) return true;
   for (const xdur of (f.xdurs || [])) if (matchesDurVal(w, xdur)) return true;
+  for (const xrch of (f.xreaches || [])) if (matchesReachVal(w, xrch)) return true;
   return false;
 }
 
@@ -5639,6 +5725,8 @@ function parseFacetsFromParams(viewName, params) {
     xyears: splitCsvSet(params.get("xyear")),
     durs: splitCsvSet(params.get("dur")),
     xdurs: splitCsvSet(params.get("xdur")),
+    reaches: splitCsvSet(params.get("reach")),
+    xreaches: splitCsvSet(params.get("xreach")),
 
     stores: splitCsvSet(params.get("store")),
     xstores: splitCsvSet(params.get("xstore")),
@@ -5723,7 +5811,7 @@ function parseFacetsFromParams(viewName, params) {
   // Ensure disjoint positive vs negative within each facet (negative wins if both supplied)
   for (const [pos, neg] of [
     [f.rkinds, f.xrkinds], [f.awards, f.xawards], [f.seriesSet, f.xseries], [f.gseriesSet, f.xgseries], [f.doms, f.xdoms],
-    [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.durs, f.xdurs], [f.stores, f.xstores],
+    [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.durs, f.xdurs], [f.reaches, f.xreaches], [f.stores, f.xstores],
     [f.prods, f.xprods], [f.avails, f.xavails], [f.deals, f.xdeals], [f.owns, f.xowns], [f.mps, f.xmps], [f.systems, f.xsystems],
   ]) {
     for (const x of neg) pos.delete(x);
@@ -5742,6 +5830,7 @@ function syncSingleFacetMirrors(f) {
   f.genre = firstSetVal(f.genres);
   f.year = firstSetVal(f.years);
   f.dur = firstSetVal(f.durs);
+  f.reach = firstSetVal(f.reaches);
   f.store = firstSetVal(f.stores);
   f.prod = firstSetVal(f.prods);
   f.avail = firstSetVal(f.avails);
@@ -5774,6 +5863,7 @@ function facetsToParams(f, mode) {
   emitPair("tag", "xtag", f.genres, f.xgenres);
   emitPair("year", "xyear", f.years, f.xyears);
   emitPair("dur", "xdur", f.durs, f.xdurs);
+  emitPair("reach", "xreach", f.reaches, f.xreaches);
   if (mode === "works" && f.incVn) p.set("vn", "1");
   emitPair("store", "xstore", f.stores, f.xstores);
   emitPair("prod", "xprod", f.prods, f.xprods);
@@ -6462,7 +6552,7 @@ async function ensureVnLoaded() {
       ]);
       if (vnVotes) attachVnVotes(vnVotes);
       const vnItems = chunks.flat().map(r => {
-        const w = hydrateWork(r, true);
+        const w = hydrateWork(r, true, r[14] || 0);
         if (w.vndb_v == null && vnVotes?.[w.id] != null) w.vndb_v = vnVotes[w.id];
         return applyLiveToWork(w);
       });
@@ -7083,12 +7173,17 @@ function renderGameCard(w, activeVers = null, showAcq = false, showOwnedPrice = 
   const activeSortNow = inCollView ? ($("#coll-sort")?.value || "") : (ACTIVE_FACETS?.sort || "");
   const durSortActive = activeSortNow === "dur_asc" || activeSortNow === "dur_desc";
   const durFilterActive = inCollView ? Boolean($("#coll-dur")?.value || parseHash().params.get("dur")) : Boolean(ACTIVE_FACETS?.durs?.size);
+  const reachSortActive = activeSortNow === "reach";
+  const reachFilterActive = inCollView ? Boolean($("#coll-reach")?.value || parseHash().params.get("reach")) : Boolean(ACTIVE_FACETS?.reaches?.size);
   const qualMetaText = formatQualityMeta(w, platText);
   let rightMeta = "";
   if (durSortActive || durFilterActive) {
     const ptVerbose = formatCardPlaytime(w, true);
     const qBrief = w.mc ? `MC ${w.mc}` : w.oc ? `OC ${w.oc}` : w.vndb ? `VNDB ${(w.vndb / 100).toFixed(2)}` : (w.spct != null && (w.scnt ?? 0) > 0) ? `好评 ${w.spct}%` : "";
     rightMeta = ptVerbose ? (qBrief ? `${ptVerbose} · ${qBrief}` : ptVerbose) : (hasCardAcq ? verSummary.cardAcq : qualMetaText);
+  } else if (reachSortActive || reachFilterActive) {
+    const rLbl = REACH_LABEL_BY_TIER[w.reachTier || 0] || "资料不足";
+    rightMeta = qualMetaText ? `${rLbl} · ${qualMetaText}` : rLbl;
   } else if (hasCardAcq) {
     rightMeta = verSummary.cardAcq;
   } else {
@@ -7170,6 +7265,8 @@ function renderGameTable(items, getVers = w => w.ownVers, getSteamOff = () => nu
     const hlHtml = effectiveWorkAwardLines(w).map(h => `<div class="table-award-hl">${esc(h)}</div>`).join("");
     const qualTag = formatQualityMeta(w, "");
     const ptTableLbl = formatCardPlaytime(w, true);
+    const showReachTbl = ACTIVE_FACETS?.sort === "reach" || Boolean(ACTIVE_FACETS?.reaches?.size);
+    const rchTableLbl = showReachTbl ? (REACH_LABEL_BY_TIER[w.reachTier || 0] || "资料不足") : "";
     const ownStatusPill = directVers.length
       ? shareBadgeFromVers(directVers, false)
       : ownsOtherOnly
@@ -7187,7 +7284,7 @@ function renderGameTable(items, getVers = w => w.ownVers, getSteamOff = () => nu
           </span>
         </a>
       </td>
-      <td>${w.year ?? "—"}${ptTableLbl ? `<div style="font-size:0.74rem;color:#64748b;margin-top:2px;white-space:nowrap">${esc(ptTableLbl)}</div>` : ""}</td>
+      <td>${w.year ?? "—"}${ptTableLbl ? `<div style="font-size:0.74rem;color:#64748b;margin-top:2px;white-space:nowrap">${esc(ptTableLbl)}</div>` : ""}${rchTableLbl ? `<div style="font-size:0.74rem;color:#475569;margin-top:2px;white-space:nowrap">${esc(rchTableLbl)}</div>` : ""}</td>
       <td>${esc(w.plats.slice(0, 4).map(p => SYS_SHORT[p] || p).join("、")) || "—"}</td>
       <td>
         ${awardBadgeHtml(w.wins, w.noms, w.awMask, w.awBrk) || (w.thinky ? `<span class="badge badge-thinky">Thinky 精选</span>` : "") || (qualTag ? `<span class="badge badge-subtle">${esc(qualTag)}</span>` : "—")}
@@ -7702,7 +7799,9 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
   } else if (mode === "oldest") {
     copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (a.year ?? 0) - (b.year ?? 0) || cmpZh(a.title, b.title));
   } else if (mode === "rating") {
-    copy.sort((a, b) => getWorkRatingScore(b) - getWorkRatingScore(a) || getWorkRankScore(b) - getWorkRankScore(a) || cmpZh(a.title, b.title));
+    copy.sort((a, b) => getWorkRatingScore(b) - getWorkRatingScore(a) || cmpZh(a.title, b.title) || a.id.localeCompare(b.id));
+  } else if (mode === "reach") {
+    copy.sort((a, b) => ((a.reachTier || 0) > 0 ? 0 : 1) - ((b.reachTier || 0) > 0 ? 0 : 1) || (b.reachScore ?? -1) - (a.reachScore ?? -1) || cmpZh(a.title, b.title) || a.id.localeCompare(b.id));
   } else if (mode === "dur_asc" || mode === "dur_desc") {
     const dir = mode === "dur_asc" ? 1 : -1;
     copy.sort((a, b) => {
@@ -7769,6 +7868,15 @@ function sortReleases(list, mode) {
     });
   } else if (mode === "rating") {
     copy.sort((a, b) => computeReleaseRatingScore(b) - computeReleaseRatingScore(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
+  } else if (mode === "reach") {
+    const relReachTup = r => {
+      const w = r.primaryWork;
+      return [kindPrio[r.kind] ?? 9, (w?.reachTier || 0) > 0 ? 0 : 1, -(w?.reachScore ?? -1)];
+    };
+    copy.sort((a, b) => {
+      const ta = relReachTup(a), tb = relReachTup(b);
+      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a.name, b.name);
+    });
   } else if (mode === "dur_asc" || mode === "dur_desc") {
     const dir = mode === "dur_asc" ? 1 : -1;
     const activeDurs = ACTIVE_FACETS?.durs?.size ? ACTIVE_FACETS.durs : null;
@@ -8055,6 +8163,7 @@ function syncFacetControlsUI(f, mode) {
     award: [f.awards, f.xawards],
     res: [f.resSet, f.xres],
     dur: [f.durs, f.xdurs],
+    reach: [f.reaches, f.xreaches],
     store: [f.stores, f.xstores],
     prod: [f.prods, f.xprods],
     avail: [f.avails, f.xavails],
@@ -8139,6 +8248,7 @@ function syncFacetControlsUI(f, mode) {
   });
   pushSetChips(f.years, f.xyears, v => `年份：${fmtYearDisp(v)}`);
   pushSetChips(f.durs, f.xdurs, v => `时长：${FACET_CHIP_LABELS.dur[v] || v}`);
+  pushSetChips(f.reaches, f.xreaches, v => `知名度：${FACET_CHIP_LABELS.reach[v] || v}`);
   if (mode === "works" && f.incVn) {
     chips.push({ label: "显示更多视觉小说", exc: false, flip: null, clear: () => { f.incVn = false; } });
   }
@@ -8206,7 +8316,7 @@ function canServeFromBootSubset(f, rawPage) {
     f.awards.size || f.xawards.size || f.seriesSet.size || f.xseries.size
     || f.gseriesSet.size || f.xgseries.size || f.doms.size || f.xdoms.size
     || f.resSet.size || f.xres.size || f.genres.size || f.xgenres.size
-    || f.years.size || f.xyears.size || f.durs.size || f.xdurs.size || f.stores.size || f.xstores.size
+    || f.years.size || f.xyears.size || f.durs.size || f.xdurs.size || f.reaches.size || f.xreaches.size || f.stores.size || f.xstores.size
     || f.prods.size || f.xprods.size || f.avails.size || f.xavails.size
     || f.deals.size || f.xdeals.size || f.owns.size || f.xowns.size
     || f.systems.size || f.xsystems.size || f.mps.size || f.xmps.size
@@ -8218,7 +8328,7 @@ function canServeFromBootSubset(f, rawPage) {
   if (f.quals.size > 0) return false;
   const perPage = currentLayout === "grid" ? 36 : 50;
   const pNum = Math.max(1, Number(rawPage) || 1);
-  const bootLimit = f.sort === "prestige" ? 120 : (["awards", "rating", "consensus", "newest", "oldest"].includes(f.sort) ? 72 : 0);
+  const bootLimit = f.sort === "prestige" ? 120 : (["awards", "rating", "reach", "consensus", "newest", "oldest"].includes(f.sort) ? 72 : 0);
   return bootLimit > 0 && pNum * perPage <= bootLimit;
 }
 
@@ -9775,8 +9885,11 @@ function renderCollectionView(params) {
   const durs = splitCsvSet(params.get("dur"));
   const xdurs = splitCsvSet(params.get("xdur"));
   for (const xd of xdurs) durs.delete(xd);
+  const reaches = splitCsvSet(params.get("reach"));
+  const xreaches = splitCsvSet(params.get("xreach"));
+  for (const xr of xreaches) reaches.delete(xr);
   const VALID_COLL_SORTS = new Set([
-    "acq_desc", "acq_asc", "prestige", "awards", "consensus", "rating",
+    "acq_desc", "acq_asc", "prestige", "awards", "consensus", "rating", "reach",
     "dur_asc", "dur_desc", "disc_desc", "price_asc", "price_desc", "newest", "oldest", "title",
   ]);
   const rawSort = params.get("sort") || "acq_desc";
@@ -9792,12 +9905,13 @@ function renderCollectionView(params) {
   form.elements.honor.value = honor;
   if (form.elements.mp) form.elements.mp.value = mp;
   syncDynamicSelectOption(form.elements.dur, durs, xdurs, v => FACET_CHIP_LABELS.dur[v] || v);
+  if (form.elements.reach) syncDynamicSelectOption(form.elements.reach, reaches, xreaches, v => FACET_CHIP_LABELS.reach[v] || v);
   $("#coll-sort").value = sort;
 
   $$(".store-card").forEach(c => c.classList.toggle("active", c.dataset.pickStore === store));
 
   const tokens = normSearch(q).split(/\s+/).filter(Boolean);
-  $("#coll-reset").hidden = !(q || store || collTags.size || collXTags.size || share || kind || system || acqYear || honor || mp || xmps.size || durs.size || xdurs.size);
+  $("#coll-reset").hidden = !(q || store || collTags.size || collXTags.size || share || kind || system || acqYear || honor || mp || xmps.size || durs.size || xdurs.size || reaches.size || xreaches.size);
 
   if (collMode === "works") {
     const verPred = { store, share, system, acqYear, mp, xmps };
@@ -9810,6 +9924,8 @@ function renderCollectionView(params) {
       if (!matchesCollHonor(w, honor)) return false;
       if (durs.size && ![...durs].some(dv => matchesDurVal(w, dv))) return false;
       if (xdurs.size && [...xdurs].some(xd => matchesDurVal(w, xd))) return false;
+      if (reaches.size && ![...reaches].some(rv => matchesReachVal(w, rv))) return false;
+      if (xreaches.size && [...xreaches].some(xr => matchesReachVal(w, xr))) return false;
       if (tokens.length && !tokens.every(t => workSearchText(w).includes(t))) return false;
       matchedVersMap.set(w.id, mv);
       return true;
@@ -9858,6 +9974,8 @@ function renderCollectionView(params) {
     if (honor && !linkedWorks.some(lw => matchesCollHonor(lw, honor))) return false;
     if (durs.size && (oKind !== "game" || !linkedWorks.some(lw => [...durs].some(dv => matchesDurVal(lw, dv))))) return false;
     if (xdurs.size && linkedWorks.some(lw => [...xdurs].some(xd => matchesDurVal(lw, xd)))) return false;
+    if (reaches.size && !linkedWorks.some(lw => [...reaches].some(rv => matchesReachVal(lw, rv)))) return false;
+    if (xreaches.size && linkedWorks.some(lw => [...xreaches].some(xr => matchesReachVal(lw, xr)))) return false;
     if ((mp || xmps.size) && !matchesMpSets(o[18] ?? 0, mp ? new Set([mp]) : null, xmps)) return false;
     if (acqYear) {
       if (acqYear === "dated" && !oAcq) return false;
@@ -9997,6 +10115,23 @@ function renderCollectionView(params) {
       return computeReleaseRatingScore({ store: oStore, kind: oKind, spct, scnt, primaryWork });
     };
     matchedOffers.sort((a, b) => offerRating(b) - offerRating(a) || cmpZh(a[2], b[2]));
+  } else if (sort === "reach") {
+    const offerReachTup = o => {
+      const wids = Array.isArray(o[17]) && o[17].length ? o[17] : (o[11] ? [o[11]] : []);
+      let bestTier = 0, bestScore = -1;
+      for (const id of wids) {
+        const w = WORK_BY_ID.get(id);
+        if (w && (w.reachTier || 0) > 0 && (w.reachScore ?? -1) > bestScore) {
+          bestTier = w.reachTier;
+          bestScore = w.reachScore;
+        }
+      }
+      return [o[1] === "game" ? 0 : 1, bestTier > 0 ? 0 : 1, -bestScore];
+    };
+    matchedOffers.sort((a, b) => {
+      const ta = offerReachTup(a), tb = offerReachTup(b);
+      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a[2], b[2]);
+    });
   } else if (sort === "dur_asc" || sort === "dur_desc") {
     const dir = sort === "dur_asc" ? 1 : -1;
     const offerDurTup = o => {
@@ -10134,6 +10269,21 @@ function syncCollFromForm(changedField = "") {
     if (prevDur) next.set("dur", prevDur);
     else if (dv && dv !== "__dyn__") next.set("dur", dv);
     if (curParams.get("xdur")) next.set("xdur", curParams.get("xdur"));
+  }
+  if (changedField === "reach") {
+    const rv = form.elements.reach?.value || "";
+    if (rv === "__dyn__") {
+      if (curParams.get("reach")) next.set("reach", curParams.get("reach"));
+      if (curParams.get("xreach")) next.set("xreach", curParams.get("xreach"));
+    } else if (rv) {
+      next.set("reach", rv);
+    }
+  } else {
+    const prevReach = curParams.get("reach") || "";
+    const rv = form.elements.reach?.value || "";
+    if (prevReach) next.set("reach", prevReach);
+    else if (rv && rv !== "__dyn__") next.set("reach", rv);
+    if (curParams.get("xreach")) next.set("xreach", curParams.get("xreach"));
   }
   if (changedField === "tag") {
     const tv = form.elements.tag?.value || "";
@@ -11835,6 +11985,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
           <div><dt>发行方</dt><dd>${esc(cleanPubs.join("、") || "未注明")}</dd></div>
           ${isPureSinglePlayer ? `<div><dt>游玩人数</dt><dd>单人</dd></div>` : ""}
           ${workPt.kvRowHtml}
+          ${renderWorkReachKvHtml(detail, summary)}
           ${workLineageCtx.kvRowsHtml}
           ${detail.school ? `<div style="grid-column: 1 / -1"><dt>创作院校</dt><dd>${esc(detail.school)}</dd></div>` : ""}
           ${detail.origin ? `<div style="grid-column: 1 / -1"><dt>创作背景</dt><dd>${esc(detail.origin)}</dd></div>` : ""}
@@ -16567,10 +16718,10 @@ function scheduleScoringConfigRetry(delayMs = 3000) {
   }, delayMs);
 }
 
-function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null) {
+function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null, reachPacked = 0) {
   const prev = WORK_BY_ID.get(r[0]);
   if (prev && !prev._edgeSynthesized) {
-    const fresh = hydrateWork(r, false);
+    const fresh = hydrateWork(r, false, reachPacked);
     const nextHasDesc = DESC_WID_SET.has(prev.id);
     if (changeFlag && !changeFlag.changed) {
       const prevStaticVers = (prev.vers || []).filter(v => !v._edgeAdded);
@@ -16581,7 +16732,7 @@ function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null) {
         || prev.spct !== fresh.spct || prev.scnt !== fresh.scnt
         || prev.mc !== fresh.mc || prev.oc !== fresh.oc || prev.vndb !== fresh.vndb || prev.thinky !== fresh.thinky
         || (prev._staticDeck !== undefined ? prev._staticDeck : prev.deck) !== fresh.deck
-        || prev.hasDesc !== nextHasDesc || prev.ptSig !== fresh.ptSig
+        || prev.hasDesc !== nextHasDesc || prev.ptSig !== fresh.ptSig || prev.reachPacked !== fresh.reachPacked
         || JSON.stringify(prev.plats || []) !== JSON.stringify(fresh.plats || [])
         || JSON.stringify(prev.genres || []) !== JSON.stringify(fresh.genres || [])
         || JSON.stringify(prev.hl || []) !== JSON.stringify(fresh.hl || [])
@@ -16607,7 +16758,7 @@ function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null) {
     applyLiveToWork(prev);
     return prev;
   }
-  const w = hydrateWork(r, false);
+  const w = hydrateWork(r, false, reachPacked);
   if (w.vndb_v == null && scoringCfg?.main_vn_v?.[w.id] != null) {
     w.vndb_v = scoringCfg.main_vn_v[w.id];
   }
@@ -16616,13 +16767,13 @@ function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null) {
   return w;
 }
 
-async function hydrateMainstreamChunked(rawRows, scoringCfg, changeFlag = null) {
+async function hydrateMainstreamChunked(rawRows, scoringCfg, changeFlag = null, reachArr = null) {
   const CHUNK = 6500;
   const out = new Array(rawRows.length);
   for (let i = 0; i < rawRows.length; i += CHUNK) {
     const end = Math.min(rawRows.length, i + CHUNK);
     for (let j = i; j < end; j++) {
-      out[j] = hydrateOrReuseMainstreamRow(rawRows[j], scoringCfg, changeFlag);
+      out[j] = hydrateOrReuseMainstreamRow(rawRows[j], scoringCfg, changeFlag, reachArr ? (reachArr[j] ?? 0) : 0);
     }
     if (end < rawRows.length) {
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -16673,6 +16824,7 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
   if (mIdx > 0 && endIdx > mIdx) {
     try {
       const fullCat = JSON.parse(txt.slice(0, mIdx) + '"works":[]}');
+      const fullReach = Array.isArray(fullCat?.reach) ? fullCat.reach : [];
       const descWidsChanged = applyMeta(fullCat);
       const body = txt.slice(mIdx + '"works":['.length, endIdx);
       const CHUNKS = 14;
@@ -16713,7 +16865,7 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
         }
         if (arr) {
           for (let j = 0; j < arr.length; j++) {
-            hydratedMain.push(hydrateOrReuseMainstreamRow(arr[j], scoringCfg, changeFlag));
+            hydratedMain.push(hydrateOrReuseMainstreamRow(arr[j], scoringCfg, changeFlag, fullReach[hydratedMain.length] ?? 0));
           }
         }
         if (cur >= body.length) break;
@@ -16728,7 +16880,7 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
   }
   const fullCat = JSON.parse(txt);
   const descWidsChanged = applyMeta(fullCat);
-  const hydratedMain = await hydrateMainstreamChunked(fullCat.works || [], scoringCfg, changeFlag);
+  const hydratedMain = await hydrateMainstreamChunked(fullCat.works || [], scoringCfg, changeFlag, Array.isArray(fullCat?.reach) ? fullCat.reach : null);
   return { fullCat, hydratedMain, descWidsChanged, bootContentChanged: changeFlag.changed };
 }
 
@@ -17178,6 +17330,7 @@ function bindBootDomListenersOnce() {
       award: [ACTIVE_FACETS.awards, ACTIVE_FACETS.xawards],
       res: [ACTIVE_FACETS.resSet, ACTIVE_FACETS.xres],
       dur: [ACTIVE_FACETS.durs, ACTIVE_FACETS.xdurs],
+      reach: [ACTIVE_FACETS.reaches, ACTIVE_FACETS.xreaches],
       store: [ACTIVE_FACETS.stores, ACTIVE_FACETS.xstores],
       prod: [ACTIVE_FACETS.prods, ACTIVE_FACETS.xprods],
       avail: [ACTIVE_FACETS.avails, ACTIVE_FACETS.xavails],
@@ -17403,7 +17556,8 @@ async function boot() {
         RES_SERIES_LIST = Array.isArray(bootData.res_series) ? bootData.res_series : [];
         RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
         seedBootScores(bootData.boot_scores, bootData.port_lag);
-        MAINSTREAM_WORKS = bootData.works.map(r => hydrateWork(r, false));
+        const bootReach = Array.isArray(bootData.reach) ? bootData.reach : [];
+        MAINSTREAM_WORKS = bootData.works.map((r, idx) => hydrateWork(r, false, bootReach[idx] ?? 0));
         BOOT_WORKS_SUBSET = MAINSTREAM_WORKS.slice();
         ALL_WORKS = MAINSTREAM_WORKS;
         for (const w of MAINSTREAM_WORKS) indexWorkIntoLookupMaps(w);

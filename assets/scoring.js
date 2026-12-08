@@ -1,97 +1,128 @@
 /**
- * Precision-Weighted Empirical Bayes Latent Quality Scoring Module
+ * Common-Sense Hierarchical Empirical Bayes Latent Quality Scoring Module (v3)
  *
  * Core invariants:
  *   1. More information increases posterior precision (shrinks variance), NEVER inflates score.
  *   2. Missing channels have tau_k = 0 (strictly neutral, zero penalty).
  *   3. Heterogeneous channels (MC, OC, Steam %, VNDB, decorrelated honors/canon) are mapped
- *      monotonically onto an empirically calibrated Metacritic-anchored latent scale with
- *      two-component variance: tau_{i,k} = 1 / (sigma_sys_k^2 + sigma_samp_k^2 / n_eff(n_{i,k})).
- *   4. Strictly convex two-slope (leaky) Huber M-estimation solves one unified equation for ALL m >= 1:
- *      tau0 * psi(theta - mu0; priorDelta, priorBeta) + sum_j tau_j * psi(theta - y_j; delta, beta) = 0,
- *      where psi(u; d, b) = u for |u| <= d and sign(u) * (d + b * (|u| - d)) for |u| > d,
- *      guaranteeing uniqueness, C^0 continuity, strict monotonicity (zero plateaus) in every
- *      observation, zero median-switch jumps, and bounded outlier resistance.
+ *      monotonically via conditional-expectation calibration onto a Metacritic-anchored latent
+ *      scale, with footprint-corroborated critic precision and mass-audience sustainment scaling.
+ *   4. Pure quadratic prior + strictly convex two-slope Huber M-estimation solves one unified
+ *      equation for ALL m >= 1, guaranteeing uniqueness, C^0 continuity, strict monotonicity
+ *      (zero flat plateaus) in every observation, non-punitive one-sided honor anchoring, and
+ *      point-scale conservative LCB (rankScore = theta - kappa * sigma).
  */
 
 export const DEFAULT_SCORING_CONFIG = {
-  v: 2,
+  v: 3,
   currentYear: 2026,
+  addonTauFactor: 0.55,
   prior: {
     mu0: 75.6,
-    tau0: 0.68,
-    kappa: 0.30,
-    huberDelta: 7.0,
-    huberBeta: 0.08,
-    priorDelta: 8.5,
-    priorBeta: 0.18,
+    tau0: 0.75,
+    kappa: 2.85,
+    huberDelta: 8.0,
+    huberBeta: 0.22,
+    priorDelta: 100.0,
+    priorBeta: 1.0,
+    maxReachBonus: 0.95,
   },
   knots: {
-    theta: [55.0, 63.0, 69.0, 75.0, 80.0, 82.0, 85.0, 87.0, 89.0, 91.0, 93.0, 96.0, 97.0],
-    mc: [55.0, 63.0, 69.0, 75.0, 80.0, 82.0, 85.0, 87.0, 89.0, 91.0, 93.0, 96.0, 97.0],
-    oc: [51.0, 60.0, 67.0, 72.0, 77.0, 80.0, 82.0, 84.0, 87.0, 88.0, 90.0, 92.0, 95.0],
-    steamX: [60.29, 71.35, 79.02, 86.0, 90.88, 92.99, 94.96, 95.97, 96.95, 97.67, 97.96, 98.61, 98.95],
-    steamTheta: [55.0, 63.0, 69.0, 75.0, 80.0, 82.0, 85.0, 87.0, 89.0, 91.0, 93.0, 96.0, 97.0],
-    vndbX: [547.2, 605.25, 662.98, 706.88, 734.44, 756.98, 775.5, 793.19, 812.55, 833.82, 858.69, 877.75, 901.31],
-    vndbTheta: [55.0, 63.0, 69.0, 75.0, 80.0, 82.0, 85.0, 87.0, 89.0, 91.0, 93.0, 96.0, 97.0],
+    theta:      [55.0, 63.0, 69.0, 75.0, 80.0, 82.0, 85.0, 87.0, 89.0, 91.0, 93.0, 96.0, 98.0],
+    mc:         [55.0, 63.0, 69.0, 75.0, 80.0, 82.0, 85.0, 87.0, 89.0, 91.0, 93.0, 96.0, 98.0],
+    oc:         [52.0, 60.0, 67.0, 73.0, 78.0, 80.5, 83.5, 85.5, 88.0, 90.0, 92.0, 95.0, 97.5],
+    steamX:     [55.0, 65.0, 74.0, 80.0, 85.0, 88.0, 90.5, 92.5, 94.5, 96.0, 97.2, 98.2, 99.2],
+    steamTheta: [52.0, 61.0, 69.0, 75.0, 80.0, 83.5, 86.2, 88.4, 90.4, 92.2, 93.4, 94.4, 95.0],
+    vndbX:      [550.0, 610.0, 665.0, 710.0, 745.0, 770.0, 795.0, 815.0, 835.0, 855.0, 875.0, 895.0, 915.0],
+    vndbTheta:  [55.0,  62.0,  68.0,  74.0,  78.5,  81.5,  84.5,  86.8,  88.8,  90.8,  92.5,  94.0,  95.0],
   },
   critic: {
-    tauMcOnly: 2.45,
-    tauOcOnly: 2.05,
-    tauMcPaired: 1.95,
-    tauOcPaired: 0.85,
+    tauMcOnly: 1.75,
+    tauOcOnly: 1.45,
+    tauMcPaired: 1.40,
+    tauOcPaired: 0.60,
     ocPre2013DropWithMc: true,
     ocPre2015AgeFactor: 0.45,
+    audScale: 3500.0,
+    honInstWeight: 1.15,
+    covBothBase: 0.36,
+    covBothSlope: 0.34,
+    covMcBase: 0.32,
+    covMcSlope: 0.36,
+    covOcBase: 0.14,
+    covOcSlope: 0.35,
   },
   steam: {
     minCount: 10,
-    priorRate: 0.87,
-    priorStrength: 18.0,
-    nScale: 25.0,
-    sigmaSysSq: 0.48,
-    sigmaSampSq: 1.35,
-    portLagFactor: 0.25,
+    priorRate: 0.855,
+    priorStrength: 2200.0,
+    nScale: 14000.0,
+    sigmaSysSq: 0.38,
+    sigmaSampSq: 1.55,
+    portLagFactor: 0.30,
+    reachMinPct: 88.0,
+    reachSpanPct: 8.0,
+    reachBaseCount: 25000.0,
+    reachScaleCount: 40000.0,
+    reachSlope: 0.78,
+    reachMaxBonus: 0.0,
   },
   vndb: {
     minVotes: 5,
-    priorRating: 714.0,
-    priorStrength: 14.0,
-    nScale: 20.0,
-    sigmaSysSq: 0.45,
-    sigmaSampSq: 1.30,
+    priorRating: 715.0,
+    priorStrength: 350.0,
+    nScale: 800.0,
+    sigmaSysSq: 0.68,
+    sigmaSampSq: 1.50,
     defaultMainstreamVotes: 40,
     defaultSpecialistVotes: 6,
   },
   honor: {
-    sigmaSysSq: 0.48,
-    sigmaSampSq: 0.35,
-    breadthSlope: 0.55,
-    maxY: 96.5,
+    sigmaSysSq: 0.34,
+    sigmaSampSq: 0.48,
+    breadthSlope: 0.72,
+    maxY: 97.6,
+    belowRatingSlope: 0.05,
     tierY: {
-      induct: 94.2,
-      gotyWin: 93.2,
-      craftMultiWin: 90.6,
-      gotyNom: 88.8,
+      induct: 95.6,
+      gotyWin: 94.4,
+      craftMultiWin: 91.2,
+      gotyNom: 89.6,
       craftWin: 88.6,
-      rankTop3: 90.8,
-      rankTop10: 88.2,
-      rankTop25: 84.8,
+      rankTop3: 90.5,
+      rankTop10: 88.0,
+      rankTop25: 84.5,
       rankOther: 78.5,
       craftNom: 85.5,
-      canonBit0: 94.5,
-      canonBit1: 93.0,
-      canonBit2: 91.2,
-      canonBit3: 89.5,
-      canonBit4: 87.5,
-      canonBit5: 86.5,
+      canonBit0: 95.5,
+      canonBit1: 93.8,
+      canonBit2: 92.4,
+      canonBit3: 90.2,
+      canonBit4: 89.2,
+      canonBit5: 85.5,
     },
   },
 };
+
+const DEDICATED_STUDY_IDS = new Set([
+  "book-250-indie",
+  "gdc-talk",
+  "gmtk",
+  "noclip",
+  "ars-war-stories",
+  "ahoy",
+  "action-button",
+  "matthewmatosis",
+  "joseph-anderson",
+  "noah-caldwell-gervais",
+]);
 
 let ACTIVE_CFG = DEFAULT_SCORING_CONFIG;
 let MAIN_VN_VOTES = null;
 let SPEC_VN_VOTES = null;
 let PORT_LAG_SET = new Set();
+let NON_GAME_SET = new Set();
+let ADDON_SET = new Set();
 let HONOR_SIG_MAP = null;
 let BOOT_SCORE_MAP = null;
 let HAS_FULL_SCORING_CFG = false;
@@ -167,6 +198,8 @@ export function initScoring(config = null, vnVotesMap = null) {
     };
     MAIN_VN_VOTES = config.main_vn_v && typeof config.main_vn_v === "object" ? config.main_vn_v : null;
     PORT_LAG_SET = new Set(Array.isArray(config.port_lag) ? config.port_lag : []);
+    NON_GAME_SET = new Set(Array.isArray(config.non_game) ? config.non_game : []);
+    ADDON_SET = new Set(Array.isArray(config.addons) ? config.addons : []);
     HONOR_SIG_MAP = config.honor_sig && typeof config.honor_sig === "object" ? config.honor_sig : null;
     BOOT_SCORE_MAP = null;
   } else {
@@ -175,6 +208,8 @@ export function initScoring(config = null, vnVotesMap = null) {
       ACTIVE_CFG = DEFAULT_SCORING_CONFIG;
       MAIN_VN_VOTES = null;
       PORT_LAG_SET = new Set();
+      NON_GAME_SET = new Set();
+      ADDON_SET = new Set();
       HONOR_SIG_MAP = null;
     }
   }
@@ -225,7 +260,18 @@ export function computeCalibratedSteamScore(spct, scnt, cfg = ACTIVE_CFG) {
   const stCfg = cfg.steam;
   if (spct == null || scnt == null || scnt < stCfg.minCount) return null;
   const pSm = (((spct / 100.0) * scnt) + (stCfg.priorRate * stCfg.priorStrength)) / (scnt + stCfg.priorStrength) * 100.0;
-  const y = interpMonotone(pSm, cfg.knots.steamX, cfg.knots.steamTheta);
+  let y = interpMonotone(pSm, cfg.knots.steamX, cfg.knots.steamTheta);
+  const rMinPct = stCfg.reachMinPct ?? 88.0;
+  const rBaseCnt = stCfg.reachBaseCount ?? 25000.0;
+  const rMaxB = stCfg.reachMaxBonus ?? 0.0;
+  if (rMaxB > 0 && pSm > rMinPct && scnt > rBaseCnt) {
+    const reachT = Math.min(1.0, (pSm - rMinPct) / Math.max(1e-6, stCfg.reachSpanPct ?? 8.0));
+    const reachB = Math.min(
+      rMaxB,
+      (stCfg.reachSlope ?? 0.78) * Math.log1p((scnt - rBaseCnt) / Math.max(1.0, stCfg.reachScaleCount ?? 40000.0)),
+    );
+    y += reachT * reachB;
+  }
   const nEff = Math.log1p(scnt / stCfg.nScale);
   const tau = twoComponentTau(nEff, stCfg.sigmaSysSq, stCfg.sigmaSampSq);
   return { y, tau };
@@ -260,36 +306,35 @@ function buildHonorChannel(w, cfg) {
     if (rSers.includes("edge-10") || rSers.includes("smithsonian-art-of-vg")) canonBits |= 2;
     if (rSers.includes("boss-fight-books") || rSers.includes("famitsu-40")) canonBits |= 4;
     if ((w.poolMask || 0) & (128 | 512)) canonBits |= 8;
-    if (rSers.includes("book-1001-games")) canonBits |= 16;
-    if (w.thinky || rSers.includes("book-250-indie") || rSers.includes("gdc-talk") || rSers.includes("gmtk")) canonBits |= 32;
+    if (rSers.includes("book-1001-games") || rSers.includes("book-crpg")) canonBits |= 16;
+    if (rSers.some(s => DEDICATED_STUDY_IDS.has(s))) canonBits |= 32;
   }
 
   const tierCandidates = [];
-  if (induct > 0) tierCandidates.push([ty.induct, 1.35 * Math.min(2, induct)]);
-  if (gotyW > 0) tierCandidates.push([ty.gotyWin, 1.25 * Math.log1p(gotyW)]);
+  if (induct > 0) tierCandidates.push([ty.induct, 1.45 * Math.min(2, induct)]);
+  if (gotyW > 0) tierCandidates.push([ty.gotyWin, 1.35 * Math.log1p(gotyW)]);
   if (craftW >= 2) tierCandidates.push([ty.craftMultiWin, 1.0 * Math.log1p(craftW)]);
-  else if (craftW === 1) tierCandidates.push([ty.craftWin, 0.85]);
-  if (gotyN > 0) tierCandidates.push([ty.gotyNom, 0.80 * Math.log1p(gotyN)]);
+  else if (craftW === 1) tierCandidates.push([ty.craftWin, 0.80]);
+  if (gotyN > 0) tierCandidates.push([ty.gotyNom, 0.85 * Math.log1p(gotyN)]);
   if (bestRank > 0) {
-    if (bestRank <= 3) tierCandidates.push([ty.rankTop3, 0.85]);
-    else if (bestRank <= 10) tierCandidates.push([ty.rankTop10, 0.65]);
-    else if (bestRank <= 25) tierCandidates.push([ty.rankTop25 ?? 84.8, 0.45]);
-    else tierCandidates.push([ty.rankOther, 0.35]);
+    if (bestRank <= 3) tierCandidates.push([ty.rankTop3, 0.80]);
+    else if (bestRank <= 10) tierCandidates.push([ty.rankTop10, 0.60]);
+    else if (bestRank <= 25) tierCandidates.push([ty.rankTop25 ?? 84.5, 0.40]);
+    else tierCandidates.push([ty.rankOther, 0.30]);
   }
-  if (craftN > 0) tierCandidates.push([ty.craftNom, 0.55 * Math.log1p(craftN)]);
+  if (craftN > 0) tierCandidates.push([ty.craftNom, 0.50 * Math.log1p(craftN)]);
 
   let canonInstCount = 0;
-  if (canonBits & 1) { tierCandidates.push([ty.canonBit0, 1.20]); canonInstCount += 1.2; }
-  if (canonBits & 2) { tierCandidates.push([ty.canonBit1, 0.95]); canonInstCount += 0.95; }
-  if (canonBits & 4) { tierCandidates.push([ty.canonBit2, 0.85]); canonInstCount += 0.85; }
-  if (canonBits & 8) { tierCandidates.push([ty.canonBit3, 0.70]); canonInstCount += 0.70; }
-  if (canonBits & 16) { tierCandidates.push([ty.canonBit4, 0.55]); canonInstCount += 0.55; }
+  if (canonBits & 1) { tierCandidates.push([ty.canonBit0, 1.35]); canonInstCount += 1.35; }
+  if (canonBits & 2) { tierCandidates.push([ty.canonBit1, 1.10]); canonInstCount += 1.10; }
+  if (canonBits & 4) { tierCandidates.push([ty.canonBit2, 1.00]); canonInstCount += 1.00; }
+  if (canonBits & 8) { tierCandidates.push([ty.canonBit3, 0.75]); canonInstCount += 0.75; }
+  if (canonBits & 16) { tierCandidates.push([ty.canonBit4, 0.75]); canonInstCount += 0.75; }
   if (canonBits & 32) { tierCandidates.push([ty.canonBit5, 0.45]); canonInstCount += 0.45; }
 
   if (!tierCandidates.length) return null;
 
   tierCandidates.sort((a, b) => b[0] - a[0]);
-  // Anchor on top-2 distinct recognition tiers so minor mentions never pull down a GOTY/Hall-of-Fame classic
   const topSlice = tierCandidates.slice(0, 2);
   let yNum = 0;
   let yDen = 0;
@@ -299,31 +344,14 @@ function buildHonorChannel(w, cfg) {
   }
   const yBase = yDen > 0 ? (yNum / yDen) : tierCandidates[0][0];
 
-  // Decorrelated effective institution count (awards capped by distinct organizations + canon entries)
   const awardInstEff = orgCnt > 0 ? orgCnt : 0;
   const nInst = Math.max(0.45, awardInstEff + canonInstCount);
   const yHonor = Math.min(hCfg.maxY, yBase + hCfg.breadthSlope * Math.log1p(Math.max(0, nInst - 1.0)));
   const nEff = Math.log1p(nInst);
   const tauHonor = twoComponentTau(nEff, hCfg.sigmaSysSq, hCfg.sigmaSampSq);
-  return { name: "honor", y: yHonor, tau: tauHonor };
+  return { name: "honor", y: yHonor, tau: tauHonor, nInst };
 }
 
-function psiLeaky(u, delta, beta) {
-  if (u > delta) return delta + beta * (u - delta);
-  if (u < -delta) return -delta + beta * (u + delta);
-  return u;
-}
-
-/**
- * Solve the unified strictly convex two-slope (leaky) Huber M-estimation equation for ALL m >= 1:
- *   F(theta) = tau0 * psiLeaky(theta - mu0, priorDelta, priorBeta)
- *            + sum_j tau_j * psiLeaky(theta - y_j, delta, beta) = 0.
- * Since F is strictly increasing and continuous (slope >= tau0 * priorBeta + beta * sum tau_j > 0
- * everywhere), the root is unique, globally continuous, and strictly increasing in every y_j
- * with zero flat plateaus and no single-observation branch divergence.
- * Nominal posterior SD sigma = (tau0 + sum_j tau_j)^(-1/2) depends strictly on sample sizes,
- * never on residual agreement/disagreement.
- */
 function solveHuberTerms(terms, obsCount, prior) {
   const mu0 = prior.mu0;
   const tau0 = prior.tau0;
@@ -336,10 +364,10 @@ function solveHuberTerms(terms, obsCount, prior) {
   }
   const sigma = 1.0 / Math.sqrt(totTau);
 
-  const delta = prior.huberDelta ?? 7.0;
-  const beta = prior.huberBeta ?? 0.08;
-  const pDelta = prior.priorDelta ?? 8.5;
-  const pBeta = prior.priorBeta ?? 0.18;
+  const delta = prior.huberDelta ?? 8.0;
+  const beta = prior.huberBeta ?? 0.22;
+  const pDelta = prior.priorDelta ?? 100.0;
+  const pBeta = prior.priorBeta ?? 1.0;
   let lo = mu0;
   let hi = mu0;
   for (let i = 0; i < terms.length; i++) {
@@ -349,7 +377,7 @@ function solveHuberTerms(terms, obsCount, prior) {
   }
   let x = 0.5 * (lo + hi);
   if (lo < hi) {
-    for (let iter = 0; iter < 12; iter++) {
+    for (let iter = 0; iter < 14; iter++) {
       const u0 = x - mu0;
       let f = tau0 * (u0 > pDelta ? pDelta + pBeta * (u0 - pDelta) : u0 < -pDelta ? -pDelta + pBeta * (u0 + pDelta) : u0);
       let df = tau0 * (u0 > pDelta || u0 < -pDelta ? pBeta : 1.0);
@@ -375,7 +403,6 @@ function solveHuberTerms(terms, obsCount, prior) {
     }
   }
   const theta = x;
-
   const rankScore = theta - prior.kappa * sigma;
   return { theta, sigma, rankScore, obsCount };
 }
@@ -422,11 +449,19 @@ export function computeWorkScore(w, overrideCfg = null) {
     }
   }
   const cfg = overrideCfg || ACTIVE_CFG;
-  // Zero-allocation fast path for the ~55k mainstream works with no ratings and no honors
+  if (!overrideCfg && NON_GAME_SET.has(w.id)) {
+    const zOut = getZeroObsScore(cfg);
+    w._ebScore = zOut;
+    w._rk = -1;
+    w._rt = -1;
+    w._rkEpoch = SCORING_EPOCH;
+    return zOut;
+  }
+  // Zero-allocation fast path for mainstream works with no ratings and no honors
   if (
     w.mc == null && w.oc == null && w.spct == null && w.vndb == null
     && !(HONOR_SIG_MAP && HONOR_SIG_MAP[w.id])
-    && !(w.noms > 0) && !w.thinky && !((w.poolMask || 0) & 640)
+    && !(w.noms > 0) && !((w.poolMask || 0) & 640)
     && !(w.resSeriesIds && w.resSeriesIds.length)
   ) {
     const zOut = getZeroObsScore(cfg);
@@ -438,8 +473,9 @@ export function computeWorkScore(w, overrideCfg = null) {
     }
     return zOut;
   }
-  const nonSteamTerms = [];
-  let nonSteamObsCount = 0;
+
+  const isAddon = !overrideCfg && ADDON_SET.has(w.id);
+  const addonFac = isAddon ? (cfg.addonTauFactor ?? 0.55) : 1.0;
 
   const curYr = cfg.currentYear || 2026;
   const yr = w.year != null ? Number(w.year) : null;
@@ -453,43 +489,68 @@ export function computeWorkScore(w, overrideCfg = null) {
     || ((yr == null || yr > curYr) && !hasReleasedNonSteam && w.st?.[1] === 3 && !(w.wins > 0))
   );
 
-  // 1. Decorrelated Critic Family (constant-sum correlated sub-terms; no threshold discontinuity)
-  const rawMc = !isUpcoming && w.mc != null && w.mc >= 10 && w.mc <= 100 ? Number(w.mc) : null;
-  let rawOc = !isUpcoming && w.oc != null && w.oc >= 10 && w.oc <= 100 ? Number(w.oc) : null;
-  if (rawOc != null && cfg.critic.ocPre2013DropWithMc && yr != null && yr < 2013 && rawMc != null) {
-    rawOc = null;
-  }
-  const yMc = rawMc != null ? interpMonotone(rawMc, cfg.knots.mc, cfg.knots.theta) : null;
-  const yOc = rawOc != null ? interpMonotone(rawOc, cfg.knots.oc, cfg.knots.theta) : null;
-  const ocAgeFactor = (yr != null && yr < 2015) ? cfg.critic.ocPre2015AgeFactor : 1.0;
+  // Precompute Honor & VNDB effective votes first so critic precision scales smoothly with observable footprint
+  const honorChan = buildHonorChannel(w, cfg);
+  const honInst = honorChan ? honorChan.nInst : 0.0;
 
-  if (yMc != null && yOc != null) {
-    nonSteamTerms.push({ name: "mc", y: yMc, tau: cfg.critic.tauMcPaired });
-    nonSteamTerms.push({ name: "oc", y: yOc, tau: cfg.critic.tauOcPaired * ocAgeFactor });
-    nonSteamObsCount += 1;
-  } else if (yMc != null) {
-    nonSteamTerms.push({ name: "mc", y: yMc, tau: cfg.critic.tauMcOnly });
-    nonSteamObsCount += 1;
-  } else if (yOc != null) {
-    nonSteamTerms.push({ name: "oc", y: yOc, tau: cfg.critic.tauOcOnly * ocAgeFactor });
-    nonSteamObsCount += 1;
-  }
-
-  // 2. VNDB Community Rating Channel
+  const vnCfg = cfg.vndb;
+  let effVnVotes = 0;
+  let vnTerm = null;
   if (w.vndb != null && w.vndb >= 100) {
-    const vnCfg = cfg.vndb;
-    const rawV = w.vndb_v ?? MAIN_VN_VOTES?.[w.id] ?? SPEC_VN_VOTES?.[w.id] ?? null;
+    const rawV = w.vndb_v ?? (!overrideCfg ? (MAIN_VN_VOTES?.[w.id] ?? SPEC_VN_VOTES?.[w.id]) : null) ?? null;
     const effV = rawV != null
       ? Number(rawV)
       : (w.tier === "specialist_vn" ? vnCfg.defaultSpecialistVotes : vnCfg.defaultMainstreamVotes);
     if (effV >= vnCfg.minVotes) {
+      effVnVotes = effV;
       const vSm = (Number(w.vndb) * effV + vnCfg.priorRating * vnCfg.priorStrength) / (effV + vnCfg.priorStrength);
       const yVn = interpMonotone(vSm, cfg.knots.vndbX, cfg.knots.vndbTheta);
       const nEff = Math.log1p(effV / vnCfg.nScale);
-      const tauVn = twoComponentTau(nEff, vnCfg.sigmaSysSq, vnCfg.sigmaSampSq);
-      nonSteamTerms.push({ name: "vndb", y: yVn, tau: tauVn });
-      nonSteamObsCount += 1;
+      const tauVn = twoComponentTau(nEff, vnCfg.sigmaSysSq, vnCfg.sigmaSampSq) * addonFac;
+      vnTerm = { name: "vndb", y: yVn, tau: tauVn };
     }
+  }
+
+  // 1. Footprint-Scaled Decorrelated Critic Family
+  const crCfg = cfg.critic;
+  const rchNh = Number(w.reachNh) || 0;
+  const audN = Math.max(Number(w.scnt) || 0, effVnVotes * 4.0);
+  const audEv = Math.max(
+    Math.log1p(audN / Math.max(1.0, crCfg.audScale ?? 3500.0)),
+    rchNh / 36.0,
+  );
+  const footEv = honInst * (crCfg.honInstWeight ?? 1.15) + audEv;
+  const covBoth = Math.min(1.0, (crCfg.covBothBase ?? 0.36) + (crCfg.covBothSlope ?? 0.34) * footEv);
+  const covMcOnly = Math.min(1.0, (crCfg.covMcBase ?? 0.32) + (crCfg.covMcSlope ?? 0.36) * footEv);
+  const covOcOnly = Math.min(1.0, (crCfg.covOcBase ?? 0.14) + (crCfg.covOcSlope ?? 0.35) * footEv);
+
+  const nonSteamTerms = [];
+  let nonSteamObsCount = 0;
+  const rawMc = !isUpcoming && w.mc != null && w.mc >= 10 && w.mc <= 100 ? Number(w.mc) : null;
+  let rawOc = !isUpcoming && w.oc != null && w.oc >= 10 && w.oc <= 100 ? Number(w.oc) : null;
+  if (rawOc != null && crCfg.ocPre2013DropWithMc && yr != null && yr < 2013 && rawMc != null) {
+    rawOc = null;
+  }
+  const yMc = rawMc != null ? interpMonotone(rawMc, cfg.knots.mc, cfg.knots.theta) : null;
+  const yOc = rawOc != null ? interpMonotone(rawOc, cfg.knots.oc, cfg.knots.theta) : null;
+  const ocAgeFactor = (yr != null && yr < 2015) ? crCfg.ocPre2015AgeFactor : 1.0;
+
+  if (yMc != null && yOc != null) {
+    nonSteamTerms.push({ name: "mc", y: yMc, tau: crCfg.tauMcPaired * covBoth * addonFac });
+    nonSteamTerms.push({ name: "oc", y: yOc, tau: crCfg.tauOcPaired * ocAgeFactor * covBoth * addonFac });
+    nonSteamObsCount += 1;
+  } else if (yMc != null) {
+    nonSteamTerms.push({ name: "mc", y: yMc, tau: crCfg.tauMcOnly * covMcOnly * addonFac });
+    nonSteamObsCount += 1;
+  } else if (yOc != null) {
+    nonSteamTerms.push({ name: "oc", y: yOc, tau: crCfg.tauOcOnly * ocAgeFactor * covOcOnly * addonFac });
+    nonSteamObsCount += 1;
+  }
+
+  // 2. VNDB Community Rating Channel
+  if (vnTerm) {
+    nonSteamTerms.push(vnTerm);
+    nonSteamObsCount += 1;
   }
 
   // 3. Steam Player Approval Channel (with late-port lag guard)
@@ -497,25 +558,36 @@ export function computeWorkScore(w, overrideCfg = null) {
   let ratingObsCount = nonSteamObsCount;
   const stRes = computeCalibratedSteamScore(w.spct, w.scnt, cfg);
   if (stRes) {
-    const isPortLag = w._portLag === false ? false : Boolean(w._portLag || PORT_LAG_SET.has(w.id));
-    const effTauSt = isPortLag ? (stRes.tau * cfg.steam.portLagFactor) : stRes.tau;
+    const isPortLag = w._portLag === false ? false : Boolean(w._portLag || (!overrideCfg && PORT_LAG_SET.has(w.id)));
+    const effTauSt = (isPortLag ? (stRes.tau * cfg.steam.portLagFactor) : stRes.tau) * addonFac;
     ratingTerms.push({ name: "steam", y: stRes.y, tau: effTauSt });
     ratingObsCount += 1;
   }
 
-  // 4. Decorrelated Honor & Historical Canon Channel
-  const honorChan = buildHonorChannel(w, cfg);
-
+  // 4. Non-Punitive C^0-Continuous Honor & Historical Canon Channel
   const ratingFit = solveHuberTerms(ratingTerms, ratingObsCount, cfg.prior);
-  const fullTerms = honorChan ? [...ratingTerms, honorChan] : ratingTerms;
-  const fullObsCount = honorChan ? (ratingObsCount + 1) : ratingObsCount;
+  let fullTerms = ratingTerms;
+  let fullObsCount = ratingObsCount;
+  if (honorChan) {
+    const baseAnchor = ratingObsCount > 0 ? ratingFit.theta : cfg.prior.mu0;
+    const belowSlope = cfg.honor.belowRatingSlope ?? 0.05;
+    const yHonEff = honorChan.y >= baseAnchor
+      ? honorChan.y
+      : (baseAnchor + belowSlope * (honorChan.y - baseAnchor));
+    fullTerms = [...ratingTerms, { name: "honor", y: yHonEff, tau: honorChan.tau * addonFac }];
+    fullObsCount = ratingObsCount + 1;
+  }
   const fullFit = solveHuberTerms(fullTerms, fullObsCount, cfg.prior);
+  const reachBonus = (fullFit.obsCount > 0 && !isAddon && rchNh > 0)
+    ? ((cfg.prior.maxReachBonus ?? 0.95) * (rchNh / 100.0))
+    : 0.0;
+  const finalRankScore = fullFit.obsCount > 0 ? (fullFit.rankScore + reachBonus) : -1;
 
   const out = {
     epoch: SCORING_EPOCH,
     theta: fullFit.theta,
     sigma: fullFit.sigma,
-    rankScore: fullFit.rankScore,
+    rankScore: finalRankScore,
     ratingTheta: ratingFit.theta,
     ratingSigma: ratingFit.sigma,
     ratingScore: ratingFit.rankScore,
@@ -546,7 +618,7 @@ export function computeReleaseRatingScore(r, overrideCfg = null) {
   if (isMainGame) {
     if (pwScore) {
       if (st) {
-        const isPortLag = r.store === "steam" && Boolean(pw._portLag || PORT_LAG_SET.has(pw.id));
+        const isPortLag = r.store === "steam" && Boolean(pw._portLag || (!overrideCfg && PORT_LAG_SET.has(pw.id)));
         const effStTau = isPortLag ? (st.tau * cfg.steam.portLagFactor) : st.tau;
         const terms = [...pwScore.nonSteamRatingTerms, { name: "steam", y: st.y, tau: effStTau }];
         return solveHuberTerms(terms, pwScore.nonSteamObsCount + 1, cfg.prior).rankScore;
@@ -565,12 +637,12 @@ export function computeReleaseRatingScore(r, overrideCfg = null) {
   if (st) {
     const terms = [{ name: "steam", y: st.y, tau: st.tau }];
     if (pwScore && pwScore.ratingObsCount > 0) {
-      terms.push({ name: "parent", y: pwScore.ratingTheta, tau: 0.20 });
+      terms.push({ name: "parent", y: pwScore.ratingTheta, tau: 0.35 });
     }
     return solveHuberTerms(terms, 1, cfg.prior).rankScore;
   }
   if (pwScore && pwScore.ratingObsCount > 0) {
-    return solveHuberTerms([{ name: "parent", y: pwScore.ratingTheta, tau: 0.25 }], 1, cfg.prior).rankScore;
+    return solveHuberTerms([{ name: "parent", y: pwScore.ratingTheta, tau: 0.45 }], 1, cfg.prior).rankScore;
   }
   return -1;
 }

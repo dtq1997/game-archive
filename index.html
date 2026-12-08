@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261206-58">
-  <script type="module" src="./assets/app.js?v=20261206-58"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261206-60">
+  <script type="module" src="./assets/app.js?v=20261206-60"></script>
 </head>
 <body>
   <header class="topbar">
@@ -80,6 +80,7 @@
               <option value="awards">获奖与提名较多优先</option>
               <option value="consensus">同类奖项记录较多优先</option>
               <option value="rating">高评分优先</option>
+              <option value="reach">知名度优先</option>
               <option value="dur_asc">游玩时长：从短到长</option>
               <option value="dur_desc">游玩时长：从长到短</option>
               <option value="disc_desc">折扣力度：从大到小</option>
@@ -229,6 +230,18 @@
                   <button type="button" data-val="long" class="fpill" title="通关约 15 至 40 小时">中长篇 (15–40h)</button>
                   <button type="button" data-val="xlong" class="fpill" title="通关约 40 小时以上">长篇 (40h+)</button>
                   <button type="button" data-val="open" class="fpill" title="按单局对战、街机挑战或自由沙盒游玩的无固定通关时长作品">无固定时长</button>
+                </div>
+              </div>
+
+              <div class="facet-row">
+                <span class="facet-label">知名度</span>
+                <div class="facet-pills" data-facet="reach">
+                  <button type="button" data-val="" class="fpill active">不限</button>
+                  <button type="button" data-val="famous" class="fpill" title="跨平台或游戏史上广泛熟知且多语种资料深厚的代表作">广为人知</button>
+                  <button type="button" data-val="known" class="fpill" title="在主流玩家群体或对应平台与类型中知名度较高的作品">较有名气</button>
+                  <button type="button" data-val="modest" class="fpill" title="在特定类型或爱好者圈层内有一定关注度的作品">小有名气</button>
+                  <button type="button" data-val="niche" class="fpill" title="已发售渠道实测玩家记录较少、受众范围较小的作品，可配合「高评分优先」筛选冷门佳作">比较冷门</button>
+                  <button type="button" data-val="unknown" class="fpill" title="未发售、刚发售或早期主机渠道缺少公开统计记录，暂不足以判断知名度">资料不足</button>
                 </div>
               </div>
 
@@ -607,6 +620,7 @@
               <option value="awards">获奖与提名较多优先</option>
               <option value="consensus">同类奖项记录较多优先</option>
               <option value="rating">高评分优先</option>
+              <option value="reach">知名度优先</option>
               <option value="dur_asc">游玩时长：从短到长</option>
               <option value="dur_desc">游玩时长：从长到短</option>
               <option value="disc_desc">折扣力度：从大到小</option>
@@ -679,6 +693,16 @@
               <option value="long">中长篇 (15–40h)</option>
               <option value="xlong">长篇 (40h+)</option>
               <option value="open">无固定时长</option>
+            </select>
+          </label>
+          <label><span>知名度</span>
+            <select name="reach" id="coll-reach">
+              <option value="">不限</option>
+              <option value="famous">广为人知</option>
+              <option value="known">较有名气</option>
+              <option value="modest">小有名气</option>
+              <option value="niche">比较冷门</option>
+              <option value="unknown">资料不足</option>
             </select>
           </label>
         </div>
