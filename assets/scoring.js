@@ -435,9 +435,27 @@ export function computeWorkScore(w, overrideCfg = null) {
         ratingTheta = pair[2];
         nonSteamObsCount = pair[3] || 0;
         if (pair.length >= 6) {
+          const curYr = ACTIVE_CFG.currentYear || 2026;
+          const yr = w.year != null ? Number(w.year) : null;
+          const hasRelNs = Boolean(
+            w.nso?.length
+            || w.ownVers?.some(v => v[0] !== "steam")
+            || w.msAll?.some(m => m[2] === 1 || m[2] === 5)
+          );
+          const isUp = Boolean(
+            w.acq?.[0] === "upcoming"
+            || ((yr == null || yr > curYr) && !hasRelNs && w.st?.[1] === 3 && !(w.wins > 0))
+          );
+          const hasMc = !isUp && w.mc != null && w.mc >= 10 && w.mc <= 100;
+          const hasOc = !isUp && w.oc != null && w.oc >= 10 && w.oc <= 100
+            && !(ACTIVE_CFG.critic?.ocPre2013DropWithMc && yr != null && yr < 2013 && hasMc);
+          const expNames = [];
+          if (hasMc) expNames.push("mc");
+          if (hasOc) expNames.push("oc");
+          expNames.push("vndb");
           nonSteamRatingTerms = [];
           for (let j = 4; j + 1 < pair.length; j += 2) {
-            nonSteamRatingTerms.push({ name: "boot", y: pair[j], tau: pair[j + 1] });
+            nonSteamRatingTerms.push({ name: expNames[(j - 4) >> 1] || "boot", y: pair[j], tau: pair[j + 1] });
           }
         }
       } else if (pair[1] >= 0 || w.mc != null || w.oc != null || w.vndb != null) {

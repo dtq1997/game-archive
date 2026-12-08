@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-62";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-63";
 
 const ASSET_VER = (() => {
   try {
@@ -4865,6 +4865,13 @@ function fmtApproxScale(n, unit) {
       const y = Math.floor(y10 / 10);
       const d = y10 % 10;
       return d === 0 ? `${fmtNum(y)} 亿${unit}` : `${fmtNum(y)}.${d} 亿${unit}`;
+    }
+    if (v >= 10000000000) {
+      const bv = BigInt(v);
+      const digits = bv.toString().length;
+      const step = 10n ** BigInt(digits - 2);
+      const rounded = ((bv + step / 2n) / step) * step;
+      return `${fmtNum(Number(rounded / 100000000n))} 亿${unit}`;
     }
     const yi = Math.floor((v + 50000000) / 100000000);
     return `${fmtNum(yi)} 亿${unit}`;
