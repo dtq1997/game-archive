@@ -2137,10 +2137,38 @@ async function fetchEdgeLiveItems(rawIds, includePlayers = false, forceNoCache =
   }
 }
 
-async function fetchEdgeMultiStoreItems(store, rawIds, forceNoCache = false) {
+function switchNsuidForMarket(row, reg) {
+  if (!row) return null;
+  if (reg === "hk" || reg === "tw") return row[10];
+  if (reg === "jp") return row[11];
+  if (AMERICAS_SWITCH_CC[reg]) return row[12];
+  if (PAL_SWITCH_MKTS[reg]) return row[13];
+  if (reg === "kr") return row[14];
+  return null;
+}
+
+// Refresh the actual storefront used for each reference price. A US-only
+// NSUID sent to the HK price endpoint can otherwise look unavailable.
+async function refreshSwitchDetail(ids) {
+  const groups = new Map();
+  for (const id of ids) {
+    const info = getMultiStoreOfferInfo("nintendo_eshop", id, activeRegion);
+    if (info?.status === "retail_only") continue;
+    let market = activeRegion;
+    if (!SWITCH_NATIVE_REGS.has(market)) {
+      const ns = info?.nsuids;
+      market = ["hk", "jp", "us"].find(r => ns?.[r] && r === info?.priceReg)
+        || ["hk", "jp", "us"].find(r => ns?.[r]) || activeRegion;
+    }
+    if (!groups.has(market)) groups.set(market, []);
+    groups.get(market).push(id);
+  }
+  await Promise.all([...groups].map(([market, keys]) => fetchEdgeMultiStoreItems("nintendo_eshop", keys, false, market)));
+}
+
+async function fetchEdgeMultiStoreItems(store, rawIds, forceNoCache = false, reg = activeRegion) {
   if (store !== "nintendo_eshop" && store !== "gog") return {};
   const now = Date.now();
-  const reg = activeRegion;
   const queryIds = [];
   const queryToExtKeys = new Map();
   const seenExt = new Set();
@@ -2154,13 +2182,7 @@ async function fetchEdgeMultiStoreItems(store, rawIds, forceNoCache = false) {
     let qId = extK;
     if (store === "nintendo_eshop") {
       const sp = MULTISTORE_PRICES?.switch?.[extK];
-      const knownNs = (reg === "hk" || reg === "tw")
-        ? sp?.[10]
-        : reg === "jp"
-          ? sp?.[11]
-          : ["us", "ca", "mx", "br", "ar", "cl", "co", "pe"].includes(reg)
-            ? sp?.[12]
-            : (!SWITCH_NATIVE_REGS.has(reg) ? sp?.[10] : null);
+      const knownNs = switchNsuidForMarket(sp, reg) || (!SWITCH_NATIVE_REGS.has(reg) ? sp?.[10] : null);
       if (knownNs && /^700\d{11}$/.test(String(knownNs))) {
         qId = String(knownNs);
       } else if (/^0[14]00[0-9a-f]{12}$/i.test(extK)) {
@@ -2426,13 +2448,23 @@ function registerMultiStoreSearchOrDeltaObj(ms) {
     extId = SWITCH_EXT_BY_NSUID.get(extId);
   }
   const rid = makeReleaseId(st, extId);
+  const switchRow = st === "nintendo_eshop" ? MULTISTORE_PRICES?.switch?.[extId] : null;
   if (ms.prices || ms.p) {
     for (const [rk, rv] of Object.entries(ms.prices || ms.p || {})) {
+      // A search for the US ID can return "not_found" for Japan. It says
+      // nothing about a different Japanese ID attached to the same game.
+      const expected = switchNsuidForMarket(switchRow, rk);
+      const requestedId = String(ms.ext_id || ms.id || "");
+      const nsuid = rv?.nsuid || (/^700\d{11}$/.test(requestedId) ? requestedId : null);
+      if (switchRow && nsuid && String(expected || "") !== String(nsuid)) continue;
+      const wallMs = ms.u > 0 ? Number(ms.u) * 1000 : Date.now();
+      if (Date.now() - wallMs > LIVE_QUOTE_TTL_MS || getFreshLiveMsRec(st, extId, rk)) continue;
       if (Array.isArray(rv)) {
         const [fVal, oVal, dVal] = rv;
         if (fVal != null) {
           const defCur = rk === "jp" ? "JPY" : rk === "hk" ? "HKD" : rk === "us" ? "USD" : (REGION_META[rk]?.cur || "CNY");
           LIVE_MS_CACHE.set(`${st}:${extId}:${rk}`, {
+            _wallMs: wallMs, nsuid,
             st: 1,
             cur: defCur,
             market: rk,
@@ -2448,6 +2480,7 @@ function registerMultiStoreSearchOrDeltaObj(ms) {
         LIVE_MS_CACHE.set(`${st}:${extId}:${rk}`, {
           st: rv.st ?? 1,
           ...rv,
+          _wallMs: wallMs, nsuid,
           priceReg: rv.priceReg || rv.market || rk,
           isRefMarket: (rv.priceReg || rv.market || rk) !== rk,
         });
@@ -3854,18 +3887,33 @@ function approxCnyComparable(info) {
  * Resolve Nintendo eShop / GOG / Epic / console store status & price in `reg`.
  * Never mislabels HK/JP/US Switch eShop prices as Mainland CNY (`mktNote` explicitly marks `港服` / `日服` / `美服` when `reg === "cn"`).
  */
+function switchCatalogRow(key) {
+  const row = MULTISTORE_PRICES?.switch?.[key];
+  if (!row || !(row[3] || row[6] || row[9])) return row;
+  const now = Date.now() / 1000;
+  let result = row;
+  for (const [cc, off, id] of [["hk", 1, 10], ["jp", 4, 11], ["us", 7, 12]]) {
+    if (!row[off + 2]) continue;
+    const end = MULTISTORE_PRICES?.switchRegion?.[cc]?.[row[id]]?.[1];
+    if (end > now) continue;
+    if (result === row) result = row.slice();
+    result[off] = row[off + 1] ?? null;
+    result[off + 1] = null;
+    result[off + 2] = 0;
+  }
+  return result;
+}
+
 function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode = 1) {
   const k = String(extId ?? "").trim();
   if (!store || !k) return null;
-  const spStatic = store === "nintendo_eshop" ? MULTISTORE_PRICES?.switch?.[k] : null;
+  const spStatic = store === "nintendo_eshop" ? switchCatalogRow(k) : null;
   const gpStatic = store === "gog" ? MULTISTORE_PRICES?.gog?.[k] : null;
   const staticSwNsuids = spStatic
     ? { hk: spStatic[10] || null, jp: spStatic[11] || null, us: spStatic[12] || null, eu: spStatic[13] || null, kr: spStatic[14] || null }
     : undefined;
   const isKnownRetailOnly = fallbackStCode === 5 || spStatic?.[0] === 5 || LIVE_MS_RETAIL_SET.has(`${store}:${k}`);
-  const expectedNsForReg = store === "nintendo_eshop"
-    ? (reg === "hk" || reg === "tw" ? spStatic?.[10] : reg === "jp" ? spStatic?.[11] : reg === "us" ? spStatic?.[12] : null)
-    : null;
+  const expectedNsForReg = switchNsuidForMarket(spStatic, reg);
 
   const isConfirmedNonLiveMs = (candReg) => {
     const r = getFreshLiveMsRec(store, k, candReg);
@@ -3925,6 +3973,13 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
   if (!liveRec || liveRec.st === -1) {
     if (isKnownRetailOnly) {
       return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "retail_only", mktNote: "", status: "retail_only", onlyHere: false, anyLive: true, priceKind: "none", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: staticSwNsuids };
+    }
+    const local = MULTISTORE_PRICES?.switchRegion?.[reg]?.[expectedNsForReg]?.[0];
+    if (store === "nintendo_eshop" && local != null && local !== 1 && !LIVE_MS_STAMPS.has(msKey)) {
+      const status = local === 2 ? "delisted" : local === 3 ? "upcoming" : "locked";
+      return { store, reg, priceReg: reg, isRefMarket: false, localStatus: status, mktNote: "", status,
+        onlyHere: false, anyLive: spStatic[0] === 1, priceKind: "none", finalVal: null, origVal: null,
+        discPct: 0, endTs: 0, nsuids: staticSwNsuids };
     }
     const hasStaticCatPriceForReg = store === "nintendo_eshop"
       ? Boolean(spStatic && spStatic[0] === 1 && (
@@ -4079,6 +4134,8 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
     const anyLive = stCode === 1 || hasHk || hasJp || hasUs;
 
     const buildMkt = (pReg, mNote, fVal, oVal, dVal, hasMkt, isRef = false) => {
+      const endTs = MULTISTORE_PRICES?.switchRegion?.[pReg]?.[allSwNsuids[pReg]]?.[1] || 0;
+      if (dVal > 0 && endTs) schedulePromoExpiryRefresh(endTs);
       const pRegKey = `${store}:${k}:${pReg}`;
       const isCatFallbackAfterFail = Boolean(
         (!LIVE_MS_STAMPS.has(msKey) && LIVE_MS_FAILED.has(msKey))
@@ -4088,7 +4145,7 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
         return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: "free", isCatalogFallback: isCatFallbackAfterFail, finalVal: 0, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
       }
       if (fVal != null && fVal > 0) {
-        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: dVal > 0 ? "sale" : "regular", isCatalogFallback: isCatFallbackAfterFail, finalVal: fVal, origVal: oVal > 0 ? oVal : null, discPct: dVal || 0, endTs: 0, nsuids: allSwNsuids };
+        return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: isRef ? "unknown" : "live", mktNote: mNote, status: "live", onlyHere: false, anyLive: true, priceKind: dVal > 0 ? "sale" : "regular", isCatalogFallback: isCatFallbackAfterFail, finalVal: fVal, origVal: oVal > 0 ? oVal : null, discPct: dVal || 0, endTs, nsuids: allSwNsuids };
       }
       if (!hasMkt && anyPriced) {
         return { store, reg, priceReg: pReg, isRefMarket: isRef, localStatus: "unknown", mktNote: mNote, status: "unindexed", onlyHere: false, anyLive: true, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
@@ -4107,7 +4164,7 @@ function getMultiStoreOfferInfo(store, extId, reg = activeRegion, fallbackStCode
       if (anyConfirmedNonLive) {
         return { store, reg, priceReg: reg, isRefMarket: false, localStatus: "unknown", mktNote: "", status: "live", onlyHere: false, anyLive: true, priceKind: "unknown", livePendingOrFailed: true, finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
       }
-      return buildMkt("hk", "港服", null, null, 0, true, true);
+      return buildMkt("hk", "港服", null, null, 0, hasHk, true);
     }
     return { store, reg, priceReg: reg, isRefMarket: false, localStatus: anyLive ? "unknown" : "delisted", mktNote: "", status: anyLive ? "live" : "delisted", onlyHere: false, anyLive, priceKind: "unknown", finalVal: null, origVal: null, discPct: 0, endTs: 0, nsuids: allSwNsuids };
   }
@@ -4526,7 +4583,8 @@ const STORE_MIN_LAUNCH_YEAR = {
 
 // A multi-work release can have its own collection record (bit 8) or
 // a specific base edition. Otherwise the first member is just a member.
-function releasePrimaryId(workIds, prodFlags, editionId) {
+function releasePrimaryId(workIds, prodFlags, editionId, hostIds) {
+  if (!editionId && hostIds?.length > 1 && hostIds.includes(workIds[0])) return null;
   if ((prodFlags & 4) && !(prodFlags & 8) && !editionId) return null;
   return workIds[0] || null;
 }
@@ -4546,7 +4604,7 @@ function hydrateRelease(row, meta) {
   const acqOrd = row[10] ?? null;
   const systems = row[11] ?? [];
   const workIds = row[12] ?? [];
-  const primaryWork = WORK_BY_ID.get(releasePrimaryId(workIds, row[16], row[19])) || null;
+  const primaryWork = WORK_BY_ID.get(releasePrimaryId(workIds, row[16], row[19], row[20])) || null;
   const allWorks = workIds.length
     ? (workIds.length === 1 ? (primaryWork ? [primaryWork] : []) : workIds.map(wid => WORK_BY_ID.get(wid)).filter(Boolean))
     : [];
@@ -6576,7 +6634,7 @@ async function ensureVnLoaded() {
       if (Array.isArray(RELEASES)) {
         for (const rel of RELEASES) {
           if (rel.workIds?.length && rel.allWorks.length < rel.workIds.length) {
-            rel.primaryWork = WORK_BY_ID.get(releasePrimaryId(rel.workIds, rel.prodFlags, rel.editionId)) || null;
+            rel.primaryWork = WORK_BY_ID.get(releasePrimaryId(rel.workIds, rel.prodFlags, rel.editionId, rel.addonHostIds)) || null;
             rel.allWorks = rel.workIds.map(id => WORK_BY_ID.get(id)).filter(Boolean);
           }
         }
@@ -11670,10 +11728,11 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       if (seq !== ROUTE_SEQ) return;
       summary = WORK_BY_ID.get(workId);
     }
-    // A former standalone Steam entry can become a demo or bonus. Keep
-    // bookmarks on that exact AppID, without granting or opening its parent.
-    if (!summary && /^work:steam-[1-9][0-9]*$/.test(workId)) {
-      const rid = makeReleaseId("steam", workId.slice("work:steam-".length));
+    // When a product becomes a bundle, demo or bonus, its old bookmark
+    // still identifies that release, never an arbitrary member or parent.
+    const legacy = !summary && /^work:(?:steam-([1-9][0-9]*)|switch-([0-9a-f]{16}|700[0-9]{11}))$/.exec(workId);
+    if (legacy) {
+      const rid = legacy[1] ? makeReleaseId("steam", legacy[1]) : makeReleaseId("nintendo_eshop", legacy[2]);
       await ensureReleasesLoaded();
       if (seq !== ROUTE_SEQ) return;
       if (RELEASE_BY_ID.has(rid)) {
@@ -11715,9 +11774,10 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       !GAME_SERIES_DATA ? ensureSeriesLoaded() : Promise.resolve(),
       workSteamAids.length ? ensurePriceLowsLoaded() : Promise.resolve(),
       needBlockingSteam ? fetchEdgeLiveItems(workSteamAids.slice(0, 4), true, false, seq) : Promise.resolve(),
-      needBlockingSwitch ? fetchEdgeMultiStoreItems("nintendo_eshop", workSwitchIds.slice(0, 6), false) : Promise.resolve(),
+      needBlockingSwitch ? refreshSwitchDetail(workSwitchIds.slice(0, 6)) : Promise.resolve(),
       needBlockingGog ? fetchEdgeMultiStoreItems("gog", workGogIds.slice(0, 6), false) : Promise.resolve(),
     ]);
+    if (!needBlockingSwitch && workSwitchIds.length && seq === ROUTE_SEQ) void refreshSwitchDetail(workSwitchIds.slice(0, 6));
   } catch (err) {
     if (seq !== ROUTE_SEQ) return;
     delete container.dataset.renderedWorkId;
@@ -12507,7 +12567,7 @@ function hasExpiredOrUnknownSteamPriceInCache(cEnt, sLiveKey = "", nowMs = Date.
 
 function applySwitchCatalogBackfill(msid, regs, opts = null) {
   if (!msid || !regs) return regs;
-  const spBack = MULTISTORE_PRICES?.switch?.[msid];
+  const spBack = switchCatalogRow(msid);
   if (!spBack || spBack[0] !== 1 || opts?.isKnownRetail) return regs;
   const strictNs = Boolean(opts?.strictNs);
   const effHk = opts?.effHk || "";
@@ -12536,6 +12596,7 @@ function applySwitchCatalogBackfill(msid, regs, opts = null) {
         free: fVal === 0,
         f: fVal,
         o: spBack[oIdx] || null,
+        e: dVal ? MULTISTORE_PRICES?.switchRegion?.[rk]?.[spBack[nsIdx]]?.[1] || 0 : 0,
         d: dVal,
         cur: curC,
         fmt: fmtS,
@@ -13721,9 +13782,7 @@ async function loadAllRegionsIntoFold(foldEl, forceRefresh = false) {
         for (const [rk, rv] of Object.entries(regs)) {
           const msKey = `${foldStore}:${msid}:${rk}`;
           if (rv && rv.st !== -1 && !rv.isCatalogFallback) {
-            const expStaticNs = spCur
-              ? (rk === "hk" || rk === "tw" ? spCur[10] : rk === "jp" ? spCur[11] : rk === "us" ? spCur[12] : null)
-              : null;
+            const expStaticNs = switchNsuidForMarket(spCur, rk);
             if (expStaticNs && rv.nsuid && String(rv.nsuid) !== String(expStaticNs)) continue;
             if (shouldApplyMsField(msKey, allRegStamp)) {
               const normRv = normalizeMultiStorePriceObj(rv, rk, Math.floor(snapTs / 1000));
@@ -14487,6 +14546,17 @@ function renderMultiStoreReleaseRegionCards(store, storeName, extId, baseStCode,
   </section>`;
 }
 
+async function redirectSwitchBookmark(id, seq) {
+  const key = /^(?:ed:work:[^:]+:ns-|nintendo_eshop:)([0-9a-f]{16}|700[0-9]{11}|ns_jp:[0-9a-z_-]+)$/.exec(id)?.[1];
+  if (!key) return false;
+  await Promise.all([ensureReleasesLoaded(), ensureMultistorePricesLoaded()]);
+  if (seq !== ROUTE_SEQ) return true;
+  const rid = makeReleaseId("nintendo_eshop", SWITCH_EXT_BY_NSUID.get(key) || key);
+  if (rid === id || !RELEASE_BY_ID.has(rid)) return false;
+  location.replace('#release?id=' + encodeURIComponent(rid));
+  return true;
+}
+
 async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   const container = $("#release-detail-container");
   const releaseId = String(rawReleaseId ?? "").trim();
@@ -14518,6 +14588,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       wSum = WORK_BY_ID.get(parentWid);
     }
     if (!wSum) {
+      if (await redirectSwitchBookmark(releaseId, seq)) return;
       container.innerHTML = `<div class="detail-back-bar"><a href="${esc(lastListHash)}">← 返回列表</a></div><div class="empty-state">没有找到这个发行版本。</div>`;
       return;
     }
@@ -14545,6 +14616,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       ? [releaseId, matchOffer.edition || matchOffer.name || detail.t, "original", matchOffer.date || (matchOffer.year ? String(matchOffer.year) : detail.date), matchOffer.systems || detail.plats || [], matchOffer.cov, null, matchOffer.diff || null]
       : null);
     if (!edTuple) {
+      if (await redirectSwitchBookmark(releaseId, seq)) return;
       container.innerHTML = `<div class="detail-back-bar"><a href="#work?id=${encodeURIComponent(parentWid)}">← 返回作品页</a></div><div class="empty-state">没有找到这个发行版本。</div>`;
       return;
     }
@@ -14724,6 +14796,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   let normId = releaseId;
   if (/^steam:\d+$/.test(normId)) normId = `steam:app:${normId.slice(6)}`;
   let rel = getKnownReleaseById(normId) || null;
+  if (!rel && normId.startsWith("nintendo_eshop:") && await redirectSwitchBookmark(normId, seq)) return;
   let relSteamAid = null;
   let needBgSteamRelCcu = false;
 
@@ -14850,7 +14923,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   }
   const workDetails = await Promise.all(linkedWorks.slice(0, 12).map(w => fetchWorkDetail(w.id, w.shard).catch(() => null)));
   if (seq !== ROUTE_SEQ) return;
-  const primaryId = releasePrimaryId(rel.workIds, rel.prodFlags, rel.editionId);
+  const primaryId = releasePrimaryId(rel.workIds, rel.prodFlags, rel.editionId, rel.addonHostIds);
   const primaryWork = linkedWorks[0]?.id === primaryId ? linkedWorks[0] : null;
   const primaryDetail = primaryWork ? workDetails[0] : null;
 
@@ -15203,12 +15276,13 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
     });
   }
 
-  const needBgMsRelFetch = (rel.store === "nintendo_eshop" && (!["cn", "hk", "jp", "us"].includes(activeRegion) || !MULTISTORE_PRICES?.switch?.[String(rel.extId)]))
+  const needBgMsRelFetch = rel.store === "nintendo_eshop"
     || (rel.store === "gog" && (!["cn", "us"].includes(activeRegion) || !MULTISTORE_PRICES?.gog?.[String(rel.extId)]));
   if (needBgMsRelFetch && rel.extId) {
     const beforeSig = offerInfoSig(getMultiStoreOfferInfo(rel.store, rel.extId, activeRegion, rel.saleCode));
     void (async () => {
-      await fetchEdgeMultiStoreItems(rel.store, [rel.extId], false);
+      if (rel.store === "nintendo_eshop") await refreshSwitchDetail([rel.extId]);
+      else await fetchEdgeMultiStoreItems(rel.store, [rel.extId], false);
       if (seq !== ROUTE_SEQ) return;
       const afterSig = offerInfoSig(getMultiStoreOfferInfo(rel.store, rel.extId, activeRegion, rel.saleCode));
       if (afterSig !== beforeSig) {
@@ -16738,11 +16812,12 @@ function applyMultistorePricesOverlay(msData) {
   MULTISTORE_PRICES = msData || { gog: {}, switch: {} };
   SWITCH_EXT_BY_NSUID.clear();
   for (const [extK, sp] of Object.entries(MULTISTORE_PRICES?.switch || {})) {
-    if (sp?.[10]) SWITCH_EXT_BY_NSUID.set(String(sp[10]), extK);
-    if (sp?.[11]) SWITCH_EXT_BY_NSUID.set(String(sp[11]), extK);
-    if (sp?.[12]) SWITCH_EXT_BY_NSUID.set(String(sp[12]), extK);
-    if (sp?.[13]) SWITCH_EXT_BY_NSUID.set(String(sp[13]), extK);
-    if (sp?.[14]) SWITCH_EXT_BY_NSUID.set(String(sp[14]), extK);
+    for (const n of sp.slice(10, 15)) {
+      if (!n) continue;
+      // Prefer a known console application over its duplicate raw NSUID.
+      const old = SWITCH_EXT_BY_NSUID.get(String(n));
+      if (!old || old === String(n)) SWITCH_EXT_BY_NSUID.set(String(n), extK);
+    }
   }
 }
 
