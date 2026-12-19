@@ -298,8 +298,15 @@ def _app_options(it: dict):
 
 def _free_item(it: dict) -> bool:
     # Retired listings can keep a legacy free flag on an empty store page.
-    return bool(it.get("is_free") and (
-        it.get("appid") not in _STEAM_OFFERS["retired_free"] or any(_app_options(it))
+    if it.get("is_free"):
+        return it.get("appid") not in _STEAM_OFFERS["retired_free"] or any(_app_options(it))
+    # A Friend's Pass can start the paid client. The license is free only
+    # for the specified listing, never for the full game or an EA Play grant.
+    license_id = _STEAM_OFFERS["free_licenses"].get(str(it.get("appid")))
+    return bool(license_id and any(
+        opt.get("packageid") == license_id and opt.get("is_free_license")
+        and not opt.get("free_with_master_sub_appid") and str(opt.get("final_price_in_cents")) == "0"
+        for opt in _app_options(it)
     ))
 
 
@@ -408,13 +415,16 @@ class SteamKeepAliveClient:
                         return None
                     out: dict[int, dict] = {}
                     for it in store_items:
-                        if not isinstance(it, dict) or it.get("item_type", 0) != 0 or not it.get("appid"):
+                        if not isinstance(it, dict) or it.get("item_type", 0) != 0:
+                            continue
+                        # A region-specific denial can carry the requested id and appid=0.
+                        if not it.get("appid") and not (it.get("success") == 15 and it.get("id") and it.get("visible") is False):
                             continue
                         # An alternate client may point back to the main appid. Keep the
                         # requested store ID so its options never overwrite the main row.
                         aid = int(it.get("id") or it["appid"])
                         if aid in appids:
-                            out[aid] = it if aid == it["appid"] else dict(it, appid=aid)
+                            out[aid] = it if aid == it.get("appid") else dict(it, appid=aid)
                     return out
                 retry_after_hdr = resp.getheader("Retry-After")
                 self.reset()
