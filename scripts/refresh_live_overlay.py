@@ -642,18 +642,6 @@ def collect_steam_store(
     cs_top_deals: set[str] = set(state.get("cheapshark_top_deals", []))
 
     appids = targets.all_steam_appids
-    # 2026-12-19: these low-water marks came from packages, books or add-ons.
-    # Rebuild only the affected aggregates. The monthly raw history is immutable.
-    if "pending_standalone_prices" not in state:
-        invalid_lows = (10, 80, 280, 320, 340, 360, 380, 420, 620, 107410, 203160,
-                        255710, 393380, 782330, 1265920, 1265930, 1938090, 3240220)
-        for aid in invalid_lows:
-            price_lows.pop(str(aid), None)
-        # Black Ops III's multiplayer starter pack undercut the game only in HK.
-        for field in ("hk", "hk_max", "hk_pct", "hk_dt"):
-            price_lows.get("311210", {}).pop(field, None)
-        state["pending_standalone_prices"] = [*invalid_lows, 311210, 518790, 1238810, 1426210, 2183900]
-    recheck = set(state["pending_standalone_prices"]).intersection(appids)
     today_str = datetime.now(CST).strftime("%Y-%m-%d")
     t_start = time.monotonic()
     soft_deadline = t_start + float(budget_sec)
@@ -678,10 +666,10 @@ def collect_steam_store(
         and len(prev_steam) >= 60000
         and hours_since(steam_ts) < 72.0
     ):
-        missing_aids = [a for a in appids if a in recheck or str(a) not in prev_steam]
+        missing_aids = [a for a in appids if str(a) not in prev_steam]
         print(
             f"[steam_store] Reusing <72h steam_v3 state ({len(prev_steam)} items, updated {steam_ts}) "
-            f"+ fetching {len(missing_aids)} new or stale AppIDs across CN/HK/JP/US...",
+            f"+ fetching {len(missing_aids)} newly added AppIDs across CN/HK/JP/US...",
             flush=True,
         )
         live_steam_inc: dict[str, list] = {str(a): list(prev_steam[str(a)]) for a in appids if str(a) in prev_steam}
@@ -694,9 +682,6 @@ def collect_steam_store(
                 live_steam_inc[str(aid)] = _merge_steam_row(
                     aid, prev_steam.get(str(aid)), reg_fetched, targets.baseline_st_code, price_lows, cs_top_deals, today_str
                 )
-            if all(reg_fetched.get(r) is not None for r in ("cn", "hk", "jp", "us")):
-                recheck.difference_update(chunk)
-        state["pending_standalone_prices"] = sorted(recheck)
         if own_client:
             client.reset()
         for aid in appids:
@@ -720,8 +705,8 @@ def collect_steam_store(
     # Cloud / rolling budget mode:
     # 1) Always refresh hot-set (awarded unowned works + substantive addons) first.
     # 2) Then advance rolling cold-cursor across remaining catalog until soft_deadline or 429 threshold.
-    hot_set = set(targets.awarded_unowned_work_appids) | set(targets.awarded_unowned_addon_appids) | recheck
-    hot_ids = sorted((a for a in appids if a in hot_set), key=lambda a: (a not in recheck, a))
+    hot_set = set(targets.awarded_unowned_work_appids) | set(targets.awarded_unowned_addon_appids)
+    hot_ids = sorted(a for a in appids if a in hot_set)
     cold_ids = sorted(a for a in appids if a not in hot_set)
     cold_len = len(cold_ids)
     cursor = int(state.get("steam_cold_cursor") or 0) % max(1, cold_len) if cold_len else 0
@@ -759,8 +744,6 @@ def collect_steam_store(
                     aid, live_steam.get(k), reg_fetched, targets.baseline_st_code, price_lows, cs_top_deals, today_str
                 )
             hot_scanned += len(chunk)
-            if ok_regs == 4:
-                recheck.difference_update(chunk)
         if client.consecutive_429 >= max_429:
             stopped_early = True
             stop_reason = "rate_limited_hot"
@@ -830,7 +813,6 @@ def collect_steam_store(
     sale_counts, cn_locked_count = _summarize_live_steam(live_steam)
 
     # Drop ephemeral legacy per-region checkpoints to keep live_state.json compact
-    state["pending_standalone_prices"] = sorted(recheck)
     state["steam_v3"] = live_steam
     state.pop("reg_scan_v3", None)
     state.pop("steam_v2", None)
