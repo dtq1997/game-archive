@@ -261,18 +261,46 @@ def load_target_graph(data_dir: Path) -> TargetGraph:
 # Provider 1: Steam Storefront Batch Collector (Prices, Discounts, Status, Reviews, Deck)
 # ---------------------------------------------------------------------------
 
-# StoreBrowse reports zero games for the standalone standard editions under the HQ.
-_HQ_EDITIONS = {3606480: (1430343, 1430350, 1430351), 4435490: (1743482, 1743483, 1743484)}
+# Price ownership is narrower than package membership. An empty list represents
+# a set with no standalone component quote. Kept identical to the Worker file.
+_STEAM_OFFERS = json.loads(Path(__file__).with_name("steam_package_prices.json").read_text(encoding="utf-8"))
+_PACKAGE_PRICES = _STEAM_OFFERS["prices"]
+
+
+def _quotes_app(it: dict, option: dict) -> bool:
+    if not option.get("packageid") or option.get("bundleid") or int(option.get("final_price_in_cents") or 0) <= 0:
+        return False
+    if option.get("recurrence_info") or (option.get("package_group") or "").lower() == "subscriptions":
+        return False
+    ids = _PACKAGE_PRICES.get(str(option["packageid"]))
+    games = int(option.get("included_game_count") or 0)
+    if ids is not None:
+        count = _STEAM_OFFERS["multi"].get(str(option["packageid"]))
+        return it.get("appid") in ids and (games == count if count else games <= len(ids))
+    if it.get("type") in (4, 11):
+        return games == 0
+    return games <= 1 and not (it.get("type") == 0 and option.get("included_game_count") == 0)
 
 
 def _app_options(it: dict):
-    # Sub 59321 includes 407530 with 346110. Only the latter has a standalone price.
+    # A retired page may advertise another app. Exclude only the observed offers.
+    ads = _STEAM_OFFERS["promotions"].get(str(it.get("appid")), ())
     for option in [it.get("best_purchase_option"), *(it.get("purchase_options") or [])]:
-        if not option or (it.get("appid") == 407530 and option.get("packageid") == 59321):
+        if not option:
+            continue
+        key = f"b:{option['bundleid']}" if option.get("bundleid") else option.get("packageid")
+        if key in ads:
             continue
         if it.get("type") != 4 and (option.get("package_group") or "").lower() == "codpoints":
             continue
         yield option
+
+
+def _free_item(it: dict) -> bool:
+    # Retired listings can keep a legacy free flag on an empty store page.
+    return bool(it.get("is_free") and (
+        it.get("appid") not in _STEAM_OFFERS["retired_free"] or any(_app_options(it))
+    ))
 
 
 def _extract_steam_price(it: dict) -> tuple[str, int, int, int, int]:
@@ -280,18 +308,11 @@ def _extract_steam_price(it: dict) -> tuple[str, int, int, int, int]:
     Returns (kind, final_cents, orig_cents, disc_pct, end_ts)
       kind: 'free' | 'noprice' | 'priced'
     """
-    if it.get("is_free"):
+    if _free_item(it):
         return ("free", 0, 0, 0, 0)
     # Steam can list a cheaper book, subscription, upgrade or guest pass on a game page.
     # Prefer Valve's default package, then the store order. A DLC can contain zero games.
-    chosen = next((
-        po for po in _app_options(it) if po.get("packageid") and not po.get("bundleid")
-        and (int(po.get("included_game_count") or 0) <= 1 or
-             (po["packageid"] == 1664 and po.get("included_game_count") == 2 and it.get("appid") in (33900, 33910)))
-        and not (it.get("type") == 0 and po.get("included_game_count") == 0
-                 and po["packageid"] not in _HQ_EDITIONS.get(it.get("appid"), ()))
-        and int(po.get("final_price_in_cents") or 0) > 0
-    ), None)
+    chosen = next((po for po in _app_options(it) if _quotes_app(it, po)), None)
     if not chosen:
         return ("noprice", 0, 0, 0, 0)
 
@@ -320,7 +341,7 @@ def _classify_region_item(it: dict | None) -> str:
     rel = it.get("release") or {}
     if rel.get("is_coming_soon"):
         return "upcoming"
-    if it.get("is_free") or any(_app_options(it)):
+    if _free_item(it) or any(_app_options(it)):
         return "live"
     return "delisted"
 
@@ -387,9 +408,13 @@ class SteamKeepAliveClient:
                         return None
                     out: dict[int, dict] = {}
                     for it in store_items:
-                        aid = it.get("appid") if isinstance(it, dict) else None
-                        if aid:
-                            out[int(aid)] = it
+                        if not isinstance(it, dict) or it.get("item_type", 0) != 0 or not it.get("appid"):
+                            continue
+                        # An alternate client may point back to the main appid. Keep the
+                        # requested store ID so its options never overwrite the main row.
+                        aid = int(it.get("id") or it["appid"])
+                        if aid in appids:
+                            out[aid] = it if aid == it["appid"] else dict(it, appid=aid)
                     return out
                 retry_after_hdr = resp.getheader("Retry-After")
                 self.reset()
@@ -547,12 +572,15 @@ def _merge_steam_row(
     for idx, (_, _, cur_code, rkey, whole_unit, with_meta) in enumerate(STEAM_REGIONS):
         shift = idx * 2
         res_map = reg_fetched.get(rkey)
-        if res_map is None:
+        it = res_map.get(aid) if res_map else None
+        # An omitted row, opaque error or partial HTTP 200 cannot clear a known price.
+        if not it or (it.get("success") != 15 and (
+            it.get("success", 1) != 1 or not isinstance(it.get("visible"), bool)
+        )):
             all_reg_ok = False
             reg_states[idx] = (prev_m8 >> shift) & 3
             reg_prices[idx] = prev_prices[idx]
             continue
-        it = res_map.get(aid)
         st_c = _CLS_CODE[_classify_region_item(it)]
         p_enc, _ = _encode_region_price(
             it, st_c, cur_code, rkey, k, price_lows, cs_top_deals, today_str, whole_unit=whole_unit
@@ -1151,7 +1179,11 @@ def _build_history_entries(
     changed_lines: list[str] = []
     pending_updates: dict[str, list] = {}
     for aid_k, row_s in live_steam.items():
-        if not isinstance(row_s, list) or len(row_s) < 2 or not str(aid_k).isdigit():
+        if not isinstance(row_s, list) or not row_s or not str(aid_k).isdigit():
+            continue
+        # A mask-only row can end a previous sale. Clear its signature, otherwise an
+        # identical price after a relisting would never enter history.
+        if len(row_s) == 1 and aid_k not in last_snap:
             continue
         compact_sig = [_price_sig_slot(row_s[i] if len(row_s) > i else 0) for i in (4, 5, 6, 7)]
         if last_snap.get(aid_k) != compact_sig:
