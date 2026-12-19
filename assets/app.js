@@ -4525,7 +4525,7 @@ const STORE_MIN_LAUNCH_YEAR = {
 };
 
 function hydrateRelease(row, meta) {
-  // [0:storeIdx, 1:extId, 2:kindIdx, 3:name, 4:secOrEd, 5:year, 6:saleCode, 7:ownCode, 8:shareIdx, 9:acqAt, 10:acqOrd, 11:systems, 12:workIds, 13:deckCode, 14:cov, 15:nonSteamUrl, 16:prodFlags]
+  // [0:storeIdx, 1:extId, 2:kindIdx, 3:name, 4:secOrEd, 5:year, 6:saleCode, 7:ownCode, 8:shareIdx, 9:acqAt, 10:acqOrd, 11:systems, 12:workIds, 13:deckCode, 14:cov, 15:nonSteamUrl, 16:prodFlags, 17:mpPacked, 18:rtaxMask, 19:editionId, 20:addonHostIds]
   const store = meta.stores[row[0]] || "steam";
   const extId = row[1];
   const kind = meta.kinds[row[2]] || "game";
@@ -4560,6 +4560,7 @@ function hydrateRelease(row, meta) {
   const rel = {
     id: makeReleaseId(store, extId),
     store, extId, kind, prodFlags, mpPacked, rtaxMask, editionId, name, secName,
+    addonHostIds: row[20],
     year: safeRowYr ?? safeWorkYr ?? null,
     saleCode,
     ownSt, shareMode, acqAt, acqOrd,
@@ -7336,9 +7337,20 @@ function releaseOwnedBadgeHtml(rel, emptyFallback = "") {
   return emptyFallback;
 }
 
+// The collection has its own page, but does not add a game to the box.
+function releaseMembers(rel) {
+  if (rel.prodFlags & 8) return rel.workIds.slice(1);
+  if (rel.prodFlags & 4) return rel.workIds;
+  if ((rel.prodFlags & 3) || rel.kind.startsWith("dlc") || rel.kind === "soundtrack") {
+    return rel.workIds.slice(0, 1);
+  }
+  return rel.workIds;
+}
+
 function renderReleaseCard(rel) {
   const [kindLbl, kindCls] = RELEASE_KIND_BADGES[rel.kind] || ["数字版", "badge-subtle"];
-  const p = rel.primaryWork;
+  const shown = releaseMembers(rel);
+  const p = WORK_BY_ID.get(shown[0]) || rel.primaryWork;
   const topLeft = `<span class="badge ${kindCls}">${esc(kindLbl)}</span>`;
   const topRight = releaseOwnedBadgeHtml(rel, "");
   const stBadge = releaseStoreBadgeHtml(rel, true);
@@ -7364,9 +7376,9 @@ function renderReleaseCard(rel) {
     rightMeta = relPtVerbose || sysText || (rel.ownSt === "owned" ? "已入库" : "未拥有");
   }
 
-  const relRolePrefix = rel.kind === "bundle" || rel.workIds.length > 1 ? "收录作品" : rel.kind === "game" ? "所属作品" : "对应作品";
+  const relRolePrefix = rel.kind === "bundle" || shown.length > 1 ? "收录作品" : rel.kind === "game" ? "所属作品" : "对应作品";
   const subLine = p && String(p.title || "").trim().toLowerCase() !== String(rel.name || "").trim().toLowerCase()
-    ? `${relRolePrefix}：${p.title}${rel.workIds.length > 1 ? ` 等 ${rel.workIds.length} 部` : ""}`
+    ? `${relRolePrefix}：${p.title}${shown.length > 1 ? ` 等 ${shown.length} 部` : ""}`
     : (rel.secName || (p?.dev ? `开发：${p.dev}` : ""));
   const showDirectWorkAwards = Boolean(p && rel.kind === "game");
 
@@ -7401,7 +7413,8 @@ function renderReleaseCard(rel) {
 function renderReleaseTable(items) {
   const rows = items.map(rel => {
     const [kindLbl, kindCls] = RELEASE_KIND_BADGES[rel.kind] || ["数字版", "badge-subtle"];
-    const p = rel.primaryWork;
+    const shown = releaseMembers(rel);
+    const p = WORK_BY_ID.get(shown[0]) || rel.primaryWork;
     const thumb = coverUrl(rel.cov, "card");
     const stBadge = releaseStoreBadgeHtml(rel, false);
     const ownBadge = releaseOwnedBadgeHtml(rel, `<span style="color:#64748b;font-size:0.8rem">未拥有</span>`);
@@ -7420,7 +7433,7 @@ function renderReleaseTable(items) {
       </td>
       <td><span class="badge ${kindCls}">${esc(kindLbl)}</span>${relPtLbl ? `<div style="font-size:0.74rem;color:#64748b;margin-top:2px;white-space:nowrap">${esc(relPtLbl)}</div>` : ""}</td>
       <td>
-        ${p ? `<a href="#work?id=${encodeURIComponent(p.id)}"><strong>${esc(p.title)}</strong></a>${rel.workIds.length > 1 ? ` <small style="color:#64748b">+${rel.workIds.length - 1}</small>` : ""}` : "—"}
+        ${p ? `<a href="#work?id=${encodeURIComponent(p.id)}"><strong>${esc(p.title)}</strong></a>${shown.length > 1 ? ` <small style="color:#64748b">+${shown.length - 1}</small>` : ""}` : "—"}
         ${(rel.kind === "game" && p?.hl?.[0]) ? `<div class="table-award-hl">${esc(p.hl[0])}</div>` : ""}
       </td>
       <td>${esc(rel.systems.map(s => SYS_SHORT[s] || s).join("·") || "—")}</td>
@@ -14821,11 +14834,15 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   const storeName = CATALOG.stores[rel.store] || rel.store;
 
   const isComp = Boolean(rel.prodFlags & 4) && linkedWorks.length >= 2;
-  const hasIncludedExtra = !isComp && linkedWorks.length > 1;
-  const isDlcPkg = Boolean(rel.prodFlags & 1);
-  const isMusicPkg = Boolean(rel.prodFlags & 2);
+  const isDlcPkg = Boolean(rel.prodFlags & 1) || rel.kind.startsWith("dlc");
+  const isMusicPkg = Boolean(rel.prodFlags & 2) || rel.kind === "soundtrack";
+  const isAddon = !isComp && (isDlcPkg || isMusicPkg);
+  const hostIds = rel.addonHostIds ?? rel.workIds.slice(0, 1);
+  const hasIncludedExtra = !isComp && !isAddon && linkedWorks.length > 1;
+  const skipCollection = isComp && (rel.prodFlags & 8) && primaryWork?.id === rel.workIds[0] ? 1 : 0;
+  const memberCount = linkedWorks.length - skipCollection;
   const pkgDesc = isComp
-    ? `多作品合集（本站收录其中 ${linkedWorks.length} 部）`
+    ? `多作品合集（本站收录其中 ${memberCount} 部）`
     : isMusicPkg
       ? "游戏原声带"
       : isDlcPkg
@@ -14895,13 +14912,13 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   // Contained / Parent Works Section (shown for multi-work bundles/anthologies or when webNavHtml is absent)
   let containedWorksHtml = "";
   if (linkedWorks.length > 1 || (linkedWorks.length === 1 && !webNavHtml)) {
-    const cwCards = linkedWorks.map((w, idx) => {
-      const wd = workDetails[idx];
+    const cwCards = linkedWorks.slice(skipCollection).map((w, idx) => {
+      const wd = workDetails[idx + skipCollection];
       const matchOff = wd?.offers?.find(o => o.rid === rel.id);
-      const roleTag = rel.kind === "soundtrack"
+      const roleTag = isAddon && (hostIds.includes(w.id) || (!matchOff && wd?.kind === "game"))
         ? "所属作品"
-        : rel.kind.startsWith("dlc")
-          ? (w.id === primaryWork?.id && wd?.kind !== "game" ? "对应资料片" : "所属作品")
+        : rel.kind.startsWith("dlc") && wd && wd.kind !== "game"
+          ? "对应资料片"
           : matchOff?.role === "included_work"
             ? "收录作品"
             : idx === 0
@@ -14931,7 +14948,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
         </div>
       </article>`;
     }).join("");
-    const cwHeading = linkedWorks.length > 1 ? `收录作品 (${linkedWorks.length} 部)` : "所属作品";
+    const cwHeading = !isAddon && linkedWorks.length > 1 ? `收录作品 (${memberCount} 部)` : "所属作品";
     containedWorksHtml = `<section class="panel-box">
       <h2>${esc(cwHeading)}</h2>
       <div class="rel-works-grid">${cwCards}</div>
@@ -15025,12 +15042,13 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           .filter(x => /^0[14]00[0-9a-f]{12}$/.test(x))
       ).size
     : 0;
+  const editionLabel = primaryMatchOff?.edition?.startsWith("收录于《") ? "" : primaryMatchOff?.edition;
   const relEdIdentity = [
-    primaryMatchOff?.edition || "",
+    editionLabel || "",
     swHexTidCount > 1 ? "多编号发行版本（各编号商店页与支持语言独立）" : "",
   ].filter(Boolean).join(" · ");
   const relLineageCtx = primaryDetail
-    ? buildWorkLineageContextHtml(primaryDetail, primaryWork, primaryWork?.id || "", rel.kind)
+    ? buildWorkLineageContextHtml(primaryDetail, primaryWork, primaryWork?.id || "", rel.kind, hostIds)
     : { topBadgesHtml: "", kvRowsHtml: "" };
 
   let swRegStoreLinksHtml = "";
@@ -15104,7 +15122,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           ${renderReleaseNaturePillsHtml(primaryMatchOff?.rtax || rel.rtaxMask || 0, false)}
           ${isComp && !((primaryMatchOff?.rtax || rel.rtaxMask || 0) & 16) ? `<span class="badge badge-lineage">多作品合集</span>` : ""}
           <span class="badge badge-subtle">${esc(storeName)}</span>
-          ${primaryMatchOff?.edition ? `<span class="badge badge-ver">${esc(primaryMatchOff.edition)}</span>` : ""}
+          ${editionLabel ? `<span class="badge badge-ver">${esc(editionLabel)}</span>` : ""}
         </div>
         <h1>${esc(rel.name)}</h1>
         ${(rel.secName || primaryMatchOff?.sec) && (rel.secName || primaryMatchOff?.sec) !== rel.name ? `<p class="detail-subtitles">${esc(rel.secName || primaryMatchOff?.sec)}</p>` : ""}
@@ -16143,7 +16161,7 @@ function renderCardLineagePillHtml(workId) {
   return "";
 }
 
-function buildWorkLineageContextHtml(detail, summary, workId, releaseKind = "game") {
+function buildWorkLineageContextHtml(detail, summary, workId, releaseKind = "game", hostIds = []) {
   const topBadges = [];
   const kvRows = [];
   const rels = Array.isArray(detail?.rel_works) ? detail.rel_works : [];
@@ -16166,11 +16184,15 @@ function buildWorkLineageContextHtml(detail, summary, workId, releaseKind = "gam
   const fmtWorkLink = rw => `<a href="#work?id=${encodeURIComponent(rw.id)}">《${esc(rw.t)}》</a>${rw.yr ? `（${rw.yr} 年）` : ""}`;
 
   // 1. Nature badge & origin/derived callout
-  const isDlcRel = releaseKind && releaseKind !== "game" && releaseKind !== "bundle" && releaseKind !== "edition_bundle";
+  const isDlcRel = releaseKind.startsWith("dlc") || releaseKind === "soundtrack";
   let natureSummaryHtml = "";
   if (isDlcRel && summary) {
     const dlcRoleLbl = releaseKind === "soundtrack" ? "游戏原声带" : "追加内容 (DLC)";
-    natureSummaryHtml = `${dlcRoleLbl} · 所属本体：<a href="#work?id=${encodeURIComponent(summary.id)}">《${esc(summary.title)}》</a>${summary.year ? `（${summary.year} 年）` : ""}`;
+    const hosts = hostIds.map(id => WORK_BY_ID.get(id)).filter(Boolean);
+    if (hosts.length) {
+      const links = hosts.map(w => fmtWorkLink({ id: w.id, t: w.title, yr: w.year }));
+      natureSummaryHtml = `${dlcRoleLbl} · 所属本体：${links.join("、")}`;
+    }
   } else if (remakeOrigins.length || taxIds.has("form.remake_work")) {
     topBadges.push(`<span class="badge badge-remake-card">完全重制版</span>`);
     natureSummaryHtml = remakeOrigins.length
