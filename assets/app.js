@@ -11670,6 +11670,17 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
       if (seq !== ROUTE_SEQ) return;
       summary = WORK_BY_ID.get(workId);
     }
+    // A former standalone Steam entry can become a demo or bonus. Keep
+    // bookmarks on that exact AppID, without granting or opening its parent.
+    if (!summary && /^work:steam-[1-9][0-9]*$/.test(workId)) {
+      const rid = makeReleaseId("steam", workId.slice("work:steam-".length));
+      await ensureReleasesLoaded();
+      if (seq !== ROUTE_SEQ) return;
+      if (RELEASE_BY_ID.has(rid)) {
+        location.replace(`#release?id=${encodeURIComponent(rid)}`);
+        return;
+      }
+    }
     if (!summary) {
       delete container.dataset.renderedWorkId;
       container.innerHTML = `<div class="detail-back-bar"><a href="${esc(lastListHash)}">← 返回列表</a></div><div class="empty-state">没有找到这部作品。</div>`;
