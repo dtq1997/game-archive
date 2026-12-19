@@ -11730,7 +11730,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     }
     // When a product becomes a bundle, demo or bonus, its old bookmark
     // still identifies that release, never an arbitrary member or parent.
-    const legacy = !summary && /^work:(?:steam-([1-9][0-9]*)|switch-([0-9a-f]{16}|700[0-9]{11}))$/.exec(workId);
+    const legacy = !summary && /^work:(?:steam-([1-9][0-9]*)|switch-(?:ns_jp-)?([0-9a-f]{16}|700[0-9]{11}))$/.exec(workId);
     if (legacy) {
       const rid = legacy[1] ? makeReleaseId("steam", legacy[1]) : makeReleaseId("nintendo_eshop", legacy[2]);
       await ensureReleasesLoaded();
@@ -14546,12 +14546,16 @@ function renderMultiStoreReleaseRegionCards(store, storeName, extId, baseStCode,
   </section>`;
 }
 
-async function redirectSwitchBookmark(id, seq) {
+async function redirectStoreBookmark(id, seq) {
   const key = /^(?:ed:work:[^:]+:ns-|nintendo_eshop:)([0-9a-f]{16}|700[0-9]{11}|ns_jp:[0-9a-z_-]+)$/.exec(id)?.[1];
-  if (!key) return false;
-  await Promise.all([ensureReleasesLoaded(), ensureMultistorePricesLoaded()]);
+  const steam = /^ed:work:[^:]+:(stcat|steam|steam-comp|stbun)-([1-9][0-9]*)$/.exec(id);
+  if (!key && !steam) return false;
+  if (steam) await ensureReleasesLoaded();
+  else await Promise.all([ensureReleasesLoaded(), ensureMultistorePricesLoaded()]);
   if (seq !== ROUTE_SEQ) return true;
-  const rid = makeReleaseId("nintendo_eshop", SWITCH_EXT_BY_NSUID.get(key) || key);
+  const rid = steam
+    ? makeReleaseId("steam", steam[1] === "stbun" ? "b:" + steam[2] : steam[2])
+    : makeReleaseId("nintendo_eshop", SWITCH_EXT_BY_NSUID.get(key) || key);
   if (rid === id || !RELEASE_BY_ID.has(rid)) return false;
   location.replace('#release?id=' + encodeURIComponent(rid));
   return true;
@@ -14588,7 +14592,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       wSum = WORK_BY_ID.get(parentWid);
     }
     if (!wSum) {
-      if (await redirectSwitchBookmark(releaseId, seq)) return;
+      if (await redirectStoreBookmark(releaseId, seq)) return;
       container.innerHTML = `<div class="detail-back-bar"><a href="${esc(lastListHash)}">← 返回列表</a></div><div class="empty-state">没有找到这个发行版本。</div>`;
       return;
     }
@@ -14616,7 +14620,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       ? [releaseId, matchOffer.edition || matchOffer.name || detail.t, "original", matchOffer.date || (matchOffer.year ? String(matchOffer.year) : detail.date), matchOffer.systems || detail.plats || [], matchOffer.cov, null, matchOffer.diff || null]
       : null);
     if (!edTuple) {
-      if (await redirectSwitchBookmark(releaseId, seq)) return;
+      if (await redirectStoreBookmark(releaseId, seq)) return;
       container.innerHTML = `<div class="detail-back-bar"><a href="#work?id=${encodeURIComponent(parentWid)}">← 返回作品页</a></div><div class="empty-state">没有找到这个发行版本。</div>`;
       return;
     }
@@ -14796,7 +14800,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   let normId = releaseId;
   if (/^steam:\d+$/.test(normId)) normId = `steam:app:${normId.slice(6)}`;
   let rel = getKnownReleaseById(normId) || null;
-  if (!rel && normId.startsWith("nintendo_eshop:") && await redirectSwitchBookmark(normId, seq)) return;
+  if (!rel && normId.startsWith("nintendo_eshop:") && await redirectStoreBookmark(normId, seq)) return;
   let relSteamAid = null;
   let needBgSteamRelCcu = false;
 
