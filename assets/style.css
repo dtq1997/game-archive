@@ -1258,15 +1258,17 @@ a:hover { text-decoration: underline; }
 /* Store Summary Cards */
 .store-summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 8px;
   margin-bottom: 12px;
 }
 .store-card {
+  display: flex;
+  flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 9px 12px;
+  padding: 9px 7px;
   cursor: pointer;
   text-align: left;
   transition: border-color 0.14s, background 0.14s;
@@ -1277,7 +1279,7 @@ a:hover { text-decoration: underline; }
 }
 .store-card strong { display: block; font-size: 0.88rem; color: var(--ink); }
 .store-card span { font-size: 1.08rem; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
-.store-card small { display: block; font-size: 0.73rem; color: var(--ink-muted); }
+.store-card small { display: block; word-break: keep-all; font-size: 0.73rem; color: var(--ink-muted); }
 
 /* Work Detail View */
 .detail-back-bar {

@@ -268,11 +268,13 @@ const ACQ_STORE_BITS = {
   steam_lineage: 2048,
   ea_app: 4096,
   nintendo_nso: 8192,
+  ubisoft_store: 16384,
 };
 
 const STORE_CHIP_LABELS = {
   steam: "Steam",
   itch: "itch.io",
+  ubisoft_store: "Ubisoft Connect",
   gog: "GOG",
   epic: "Epic",
   web_free: "网页版或免费下载",
@@ -788,10 +790,10 @@ const LIVE_MS_RETAIL_SET = new Set();   // `${store}:${extId}` confirmed retail_
 const FRESH_MS_TS = new Map();          // `${store}:${extId}:${reg}` -> unix ms last checked
 
 const EDGE_API = "https://game-archive-live.dtq-game-archive.workers.dev";
-const LIVE_OWNED_MAP = new Map();       // aid -> { acqAt, shareable }
+const LIVE_OWNED_MAP = new Map();       // aid -> { shareable }
 const LIVE_APPLIED_OWNED = new Set();   // aids dynamically added to in-memory works/stats
 const LIVE_REVOKED_SET = new Set();     // aids revoked via live edge sync
-const LIVE_MS_OWNED_MAP = new Map();    // `${store}:${extId}` -> { store, extId, acqAt, shareable, shareMode, title, kind }
+const LIVE_MS_OWNED_MAP = new Map();    // `${store}:${extId}` -> { store, extId, shareable, shareMode, title, kind }
 const LIVE_APPLIED_MS_OWNED = new Set();// `${store}:${extId}` dynamically added to in-memory works/stats
 const LIVE_MS_REVOKED_SET = new Set();  // `${store}:${extId}` revoked via live edge sync
 let EDGE_OWNERSHIP_SEQ = 0;
@@ -1730,9 +1732,9 @@ function hydrateShardedSteamTuple(row) {
     saleCode: stCode,
     ownSt: liveOwn ? "owned" : null,
     shareMode: liveOwn ? (liveOwn.shareable ? "steam_family" : "none") : "none",
-    acqAt: liveOwn?.acqAt || null,
+    acqAt: null,
     acqOrd: null,
-    acqPrec: liveOwn?.acqAt ? "day" : "unknown",
+    acqPrec: "unknown",
     systems,
     workIds: allWorks.map(w => w.id),
     primaryWork,
@@ -2714,10 +2716,6 @@ function syncLiveIntoCollectionOffers() {
         }
         existing[7] = "owned";
         existing[8] = shareMode;
-        if (!existing[12] && info.acqAt) {
-          existing[12] = info.acqAt;
-          existing[14] = "observed_sync";
-        }
         collChanged = true;
       } else if (existing[8] !== shareMode && (existing._edgeAdded || existing._origStatus !== undefined)) {
         existing[8] = shareMode;
@@ -2728,6 +2726,9 @@ function syncLiveIntoCollectionOffers() {
     const rel = RELEASE_BY_ID.get(rid);
     const w = (WORKS_BY_STEAM_AID.get(aid) || [])[0] || WORK_BY_STEAM_AID.get(aid) || null;
     const rec = EDGE_DELTA_APPS.get(aid);
+    // Only add identified products. The live library also reports tools and private playtests.
+    if (rel?.kind === "other" || Number(rec?.t) === 4) continue;
+    if (!rel && !w && !(rec?.nm || rec?.zh)) continue;
     const title = rel?.name || rec?.zh || rec?.nm || w?.title || `Steam AppID ${aid}`;
     const kind = rel?.kind || (rec?.t === 1 ? "dlc_minor" : rec?.t === 2 ? "soundtrack" : rec?.t === 3 ? "demo" : rec?.t === 4 ? "other" : "game");
     const pmSys = rec?.pm ? systemsFromSteamMask(rec.pm) : [];
@@ -2741,7 +2742,7 @@ function syncLiveIntoCollectionOffers() {
       sys, deck,
       "owned", shareMode,
       `https://store.steampowered.com/app/${aid}/`, cov, w?.id || null,
-      info.acqAt || null, null, info.acqAt ? "observed_sync" : "unknown", `Steam (AppID ${aid})`, rid,
+      null, null, "unknown", `Steam (AppID ${aid})`, rid,
       null, stMp,
     ];
     row._edgeAdded = true;
@@ -2762,10 +2763,6 @@ function syncLiveIntoCollectionOffers() {
         }
         existing[7] = "owned";
         existing[8] = shareMode;
-        if (!existing[12] && info.acqAt) {
-          existing[12] = info.acqAt;
-          existing[14] = "observed_sync";
-        }
         collChanged = true;
       } else if (existing[8] !== shareMode && (existing._edgeAdded || existing._origStatus !== undefined)) {
         existing[8] = shareMode;
@@ -2783,7 +2780,7 @@ function syncLiveIntoCollectionOffers() {
       rel?.secName || null, rel?.year || w?.year || null, rel?.systems || defaultSys, null,
       "owned", shareMode, rel?.url || defaultMultiStoreUrl(info.store, info.extId),
       rel?.cov || w?.cov || null, w?.id || null,
-      info.acqAt || null, null, info.acqAt ? "observed_sync" : "unknown",
+      null, null, "unknown",
       `${CATALOG?.stores?.[info.store] || info.store} 版`, rid,
       null, msMp,
     ];
@@ -2881,7 +2878,9 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
     }
   }
 
-  for (const [rawAid, acqAt, shareFlag] of (ownedDelta || [])) {
+  // The live service provides an observation date, not proof of acquisition.
+  // Only the canonical library export can supply a grant date.
+  for (const [rawAid, , shareFlag] of (ownedDelta || [])) {
     const aid = Number(rawAid);
     if (!aid || revSet.has(aid)) continue;
     LIVE_REVOKED_SET.delete(aid);
@@ -2889,7 +2888,7 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
     const shareMode = shareable ? "steam_family" : "none";
     const prevLive = LIVE_OWNED_MAP.get(aid);
     const shareChanged = Boolean(prevLive && prevLive.shareable !== shareable);
-    LIVE_OWNED_MAP.set(aid, { acqAt, shareable });
+    LIVE_OWNED_MAP.set(aid, { shareable });
 
     const rid = `steam:app:${aid}`;
     const existingRel = RELEASE_BY_ID.get(rid);
@@ -2955,7 +2954,7 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
           } else {
             const stEntryForMp = (w.stAll || []).find(s => Number(s[0]) === aid);
             const verMp = existingRel?.mpPacked || stEntryForMp?.[7] || w.mpPacked || 0;
-            const newVer = ["steam", aidSystems, shareMode, aidDeck, acqAt || null, null, acqAt ? "observed_sync" : "exact_date", `Steam (AppID ${aid})`, "owned", "game", String(aid), verMp];
+            const newVer = ["steam", aidSystems, shareMode, aidDeck, null, null, "snapshot_baseline", `Steam (AppID ${aid})`, "owned", "game", String(aid), verMp];
             newVer._edgeAdded = true;
             newVer._edgeAid = aid;
             newVer._edgeRid = rid;
@@ -2983,8 +2982,6 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
               rel._origShareMode = rel.shareMode;
             }
             rel.ownSt = "owned";
-            rel.acqAt = rel.acqAt || acqAt || null;
-            rel.acqPrec = acqAt ? "day" : rel.acqPrec;
             rel.shareMode = shareMode;
             rel._edgeOwned = true;
             changed = true;
@@ -2996,8 +2993,6 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
           rel = buildReleaseFromEdgeObj(aid, EDGE_DELTA_APPS.get(aid));
           if (rel) {
             rel.ownSt = "owned";
-            rel.acqAt = acqAt || null;
-            rel.acqPrec = acqAt ? "day" : "unknown";
             rel.shareMode = shareMode;
             rel._edgeOwned = true;
             RELEASES.unshift(rel);
@@ -3087,7 +3082,7 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
 
   for (const row of (msOwnedDelta || [])) {
     if (!Array.isArray(row) || row.length < 2) continue;
-    const [rawStore, rawExtId, acqAt, shareFlag, rawTitle = "", rawItemKind = "game"] = row;
+    const [rawStore, rawExtId, , shareFlag, rawTitle = "", rawItemKind = "game"] = row;
     const st = String(rawStore || "").trim();
     const extId = String(rawExtId || "").trim();
     if (!st || !extId) continue;
@@ -3107,7 +3102,7 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
         : "none";
     const prevMs = LIVE_MS_OWNED_MAP.get(msKey);
     const shareChanged = Boolean(prevMs && prevMs.shareMode !== shareMode);
-    LIVE_MS_OWNED_MAP.set(msKey, { store: st, extId, acqAt, shareable, shareMode, title: rawTitle, kind: isNonBaseKind ? itemKind : (itemKind === "bundle" || itemKind === "edition_bundle" ? itemKind : "game") });
+    LIVE_MS_OWNED_MAP.set(msKey, { store: st, extId, shareable, shareMode, title: rawTitle, kind: isNonBaseKind ? itemKind : (itemKind === "bundle" || itemKind === "edition_bundle" ? itemKind : "game") });
 
     if (!LIVE_APPLIED_MS_OWNED.has(msKey) || shareChanged) {
       const stripped = String(rawTitle || "").replace(/\s*(?:[-–—:：]?\s*)?(?:nintendo\s+switch\s*2?\s+edition|for\s+nintendo\s+switch|switch\s+edition|deluxe\s+edition|complete\s+edition|gold\s+edition)\s*$/i, "").trim();
@@ -3157,7 +3152,7 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
           } else {
             const msEntryForMp = (w.msAll || []).find(m => m[0] === st && String(m[1]) === extId);
             const verMp = existingRel?.mpPacked || msEntryForMp?.[7] || w.mpPacked || 0;
-            const newVer = [st, effSys, shareMode, null, acqAt || null, null, acqAt ? "observed_sync" : "snapshot_baseline", verLbl, "owned", "game", extId, verMp];
+            const newVer = [st, effSys, shareMode, null, null, null, "snapshot_baseline", verLbl, "owned", "game", extId, verMp];
             newVer._edgeAdded = true;
             newVer._edgeMsKey = msKey;
             newVer._edgeRid = rid;
@@ -3189,8 +3184,6 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
               rel._origShareMode = rel.shareMode;
             }
             rel.ownSt = "owned";
-            rel.acqAt = rel.acqAt || acqAt || null;
-            rel.acqPrec = acqAt ? "day" : rel.acqPrec;
             rel.shareMode = shareMode;
             rel._edgeOwned = true;
             changed = true;
@@ -3202,8 +3195,6 @@ function applyEdgeOwnershipDelta(ownedDelta = [], ownedRevoked = [], msOwnedDelt
           rel = EDGE_DELTA_MS.get(rid) || registerMultiStoreSearchOrDeltaObj({ store: st, ext_id: extId, title: rawTitle || extId, kind: itemKind });
           if (rel) {
             rel.ownSt = "owned";
-            rel.acqAt = acqAt || null;
-            rel.acqPrec = acqAt ? "day" : "unknown";
             rel.shareMode = shareMode;
             rel._edgeOwned = true;
             RELEASES.unshift(rel);
@@ -5155,7 +5146,7 @@ function hasNonSteamPlayableAlt(w, reg = activeRegion) {
     const inf = getMultiStoreOfferInfo(mOff[0], mOff[1], reg, mOff[2]);
     if (inf && (inf.status === "live" || inf.status === "retail_only")) return true;
   }
-  const nonSteamChannelBits = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 4096 | 8192;
+  const nonSteamChannelBits = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 4096 | 8192 | 16384;
   const hasConcreteMsStores = new Set((w.msAll ?? []).map(m => m[0]));
   let effMask = (w.acqMask ?? 0) & nonSteamChannelBits;
   if (hasConcreteMsStores.has("nintendo_eshop")) effMask &= ~8;
@@ -5315,7 +5306,7 @@ function matchWorkReleases(w, f, reg = activeRegion) {
   }
 
   // 3. Work-level Ownership & Negative Ownership Check (for pure ownership browsing without concrete offer predicates, AND global xown veto)
-  const personalStoreKeys = ["steam", "nintendo_eshop", "playstation_store", "gog", "epic", "ea_app", "xbox_store"];
+  const personalStoreKeys = ["steam", "nintendo_eshop", "playstation_store", "gog", "epic", "ea_app", "xbox_store", "itch", "ubisoft_store"];
   const scopedPersonalStores = new Set([...stores].filter(s => personalStoreKeys.includes(s)));
   const scopeOwnToStores = stores.size > 0;
   const scopedOwnFilterSet = scopeOwnToStores ? stores : null;
@@ -5547,6 +5538,8 @@ function matchWorkReleases(w, f, reg = activeRegion) {
       gog: ["Windows", "macOS", "Linux"],
       epic: ["Windows", "macOS"],
       ea_app: ["Windows", "macOS"],
+      itch: ["Windows", "macOS", "Linux", "网页浏览器"],
+      ubisoft_store: ["Windows"],
       mobile: ["iOS", "Android"],
     };
     const channelSatisfiesOwn = ch => {
@@ -5580,7 +5573,7 @@ function matchWorkReleases(w, f, reg = activeRegion) {
     if (stores.size === 0) {
       if (avails.has("steam_unavail_alt") && isSteamUnavailHere) {
         if (!matchedMsOffers.length) {
-          const playableChKeys = ["nintendo_nso", "itch", "gog", "epic", "nintendo_eshop", "playstation_store", "xbox_store", "web_free", "mobile", "vn_store", "ea_app"]
+          const playableChKeys = ["nintendo_nso", "itch", "ubisoft_store", "gog", "epic", "nintendo_eshop", "playstation_store", "xbox_store", "web_free", "mobile", "vn_store", "ea_app"]
             .filter(k => !xstores.has(k));
           for (const ch of playableChKeys) {
             const hasNonMsOwn = matchingVersions(w, { store: ch, systems, mps, xmps }).some(v => v[9] !== "soundtrack")
@@ -6522,13 +6515,7 @@ function summarizeOwnedVersions(vers, maxShow = 2, preferEarliest = false) {
   const labels = [...new Set(vers.map(formatOwnedVersionPill))];
   const shown = labels.slice(0, maxShow).join(" / ") + (labels.length > maxShow ? ` +${labels.length - maxShow}` : "");
   const fullTitle = vers.map(v => `${v[7]} [${v[1].join("/")}] · ${formatAcqLabel(v[4], v[5], v[6], false)}`).join("\n");
-  const dated = vers.filter(v => v[4]).sort((a, b) =>
-    preferEarliest
-      ? (a[4].localeCompare(b[4]) || ((a[5] ?? 999999) - (b[5] ?? 999999)))
-      : (b[4].localeCompare(a[4]) || ((b[5] ?? -1) - (a[5] ?? -1)))
-  );
-  const ordered = vers.filter(v => v[5] != null).sort((a, b) => preferEarliest ? (a[5] - b[5]) : (b[5] - a[5]));
-  const bestV = preferEarliest ? (ordered[0] && !dated.some(v => v[4] < "2026-06-01") && dated.length && dated[0][0] === "nintendo_eshop" ? ordered[0] : (dated[0] || ordered[0] || vers[0])) : (dated[0] || ordered[0] || vers[0]);
+  const bestV = versionAcqSortTuple(vers, preferEarliest ? "asc" : "desc")[3];
   return {
     text: shown,
     fullTitle,
@@ -6539,27 +6526,20 @@ function summarizeOwnedVersions(vers, maxShow = 2, preferEarliest = false) {
 
 function versionAcqSortTuple(vers, direction = "desc", useHardwareFloor = false) {
   if (!vers.length) return [3, 0, 999999];
-  const dated = [];
+  // Use the same version for the sort key and the visible date, including
+  // ascending multi-platform results and undated Switch purchase order.
+  const desc = direction === "desc";
+  let best = null;
   for (const v of vers) {
-    const effYmd = v[4] ? Number(v[4].replaceAll("-", "")) : (v[5] != null ? switchOrdComparableYmd(v[5], useHardwareFloor) : null);
-    if (effYmd != null) {
-      dated.push([effYmd, v[5] ?? null]);
+    const day = v[4] ? Number(v[4].replaceAll("-", "")) : (v[5] != null ? switchOrdComparableYmd(v[5], useHardwareFloor) : null);
+    const bucket = day != null ? 0 : v[5] != null ? 1 : 2;
+    const key = (day ?? 0) * (desc ? -1 : 1);
+    const rank = desc ? -(v[5] ?? -1) : v[5] ?? 999999;
+    if (!best || bucket < best[0] || (bucket === best[0] && (key < best[1] || (key === best[1] && rank < best[2])))) {
+      best = [bucket, key, rank, v];
     }
   }
-  if (dated.length) {
-    if (direction === "desc") {
-      dated.sort((a, b) => b[0] - a[0] || (b[1] ?? -1) - (a[1] ?? -1));
-      return [0, -dated[0][0], -(dated[0][1] ?? -1)];
-    }
-    dated.sort((a, b) => a[0] - b[0] || (a[1] ?? 999999) - (b[1] ?? 999999));
-    return [0, dated[0][0], dated[0][1] ?? 999999];
-  }
-  const ordered = vers.filter(v => v[5] != null).map(v => v[5]);
-  if (ordered.length) {
-    const rank = direction === "desc" ? -Math.max(...ordered) : Math.min(...ordered);
-    return [1, 0, rank];
-  }
-  return [2, 0, 999999];
+  return best;
 }
 
 async function ensureVnLoaded() {
@@ -6659,8 +6639,6 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
               rel._origOwnSt = rel._origOwnSt ?? rel.ownSt;
               rel._origShareMode = rel._origShareMode ?? rel.shareMode;
               rel.ownSt = "owned";
-              rel.acqAt = rel.acqAt || info.acqAt;
-              rel.acqPrec = info.acqAt ? "day" : rel.acqPrec;
               rel.shareMode = info.shareable ? "steam_family" : "none";
               rel._edgeOwned = true;
             }
@@ -6668,8 +6646,6 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
             rel = buildReleaseFromEdgeObj(aid, EDGE_DELTA_APPS.get(aid));
             if (rel) {
               rel.ownSt = "owned";
-              rel.acqAt = info.acqAt || null;
-              rel.acqPrec = info.acqAt ? "day" : "unknown";
               rel.shareMode = info.shareable ? "steam_family" : "none";
               rel._edgeOwned = true;
               RELEASES.unshift(rel);
@@ -6688,8 +6664,6 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
               rel._origOwnSt = rel._origOwnSt ?? rel.ownSt;
               rel._origShareMode = rel._origShareMode ?? rel.shareMode;
               rel.ownSt = "owned";
-              rel.acqAt = rel.acqAt || info.acqAt || null;
-              rel.acqPrec = info.acqAt ? "day" : rel.acqPrec;
               rel.shareMode = info.shareMode || "none";
               rel._edgeOwned = true;
             }
@@ -6702,8 +6676,6 @@ async function ensureReleasesLoaded(preloadedRawPromise = null) {
             });
             if (rel) {
               rel.ownSt = "owned";
-              rel.acqAt = info.acqAt || null;
-              rel.acqPrec = info.acqAt ? "day" : "unknown";
               rel.shareMode = info.shareMode || "none";
               rel._edgeOwned = true;
               RELEASES.unshift(rel);
@@ -6803,7 +6775,11 @@ async function ensureCollectionLoaded(preloadedRawPromise = null) {
   if (!COLLECTION) {
     if (!COLLECTION_PROMISE) {
       COLLECTION_PROMISE = (async () => {
-        COLLECTION = (preloadedRawPromise ? await preloadedRawPromise : null) || await loadJson("./data/collection.json");
+        // Per-store counts and systems depend on all works, even when the
+        // smaller collection request finishes before the complete catalog.
+        const collection = (preloadedRawPromise ? await preloadedRawPromise : null) || await loadJson("./data/collection.json");
+        if (CATALOG_PARTIAL) await ensureFullCatalogLoaded();
+        COLLECTION = collection;
         rebuildSwitchOrdAnchors();
         if (!syncLiveIntoCollectionOffers()) {
           initCollectionUI();
@@ -7032,7 +7008,7 @@ function ballotOwnedPillHtml(w) {
   };
   const stores = [...new Set(w.ownVers.map(v => {
     if (v[0] === "nintendo_eshop" && v[1]?.includes("Nintendo Switch 2")) return "Switch 2";
-    return storeShortMap[v[0]] || v[0];
+    return storeShortMap[v[0]] || STORE_CHIP_LABELS[v[0]] || v[0];
   }))];
   const shares = [...new Set(w.ownVers.map(v => v[2]).filter(s => s && s !== "none"))];
   const shareTail = shares.includes("steam_family") ? " · 可共享"
@@ -7289,7 +7265,7 @@ function renderGameTable(items, getVers = w => w.ownVers, getSteamOff = () => nu
     const borrowedMatched = rawVers.filter(v => v[8] === "borrowed_family");
     const borrowedOnly = !directVers.length && (borrowedMatched.length > 0 || (!w.ownVers.length && w.borrowedVers.length > 0));
     const ownsOtherOnly = !directVers.length && !borrowedMatched.length && w.ownVers.length > 0;
-    const verSummary = summarizeOwnedVersions(directVers.length ? directVers : (ownsOtherOnly ? w.ownVers : []), 3);
+    const verSummary = summarizeOwnedVersions(directVers.length ? directVers : (ownsOtherOnly ? w.ownVers : []), 3, ACTIVE_FACETS?.sort === "acq_asc");
     const stLink = workAcquisitionHtml(w, false, true, getSteamOff(w), getMsOff(w));
     const hlHtml = effectiveWorkAwardLines(w).map(h => `<div class="table-award-hl">${esc(h)}</div>`).join("");
     const qualTag = formatQualityMeta(w, "");
@@ -7818,9 +7794,10 @@ function sortWorks(list, mode, getVers = w => w.ownVers, getSteamOff = w => pick
       const vs = getVers(w);
       return !vs.length || vs.every(v => v[0] === "nintendo_eshop" && v[5] != null);
     });
+    const dates = new Map(copy.map(w => [w, versionAcqSortTuple(getVers(w), dir, isSwitchOnly)]));
     copy.sort((a, b) => {
-      const ta = versionAcqSortTuple(getVers(a), dir, isSwitchOnly);
-      const tb = versionAcqSortTuple(getVers(b), dir, isSwitchOnly);
+      const ta = dates.get(a);
+      const tb = dates.get(b);
       return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || (b.wins - a.wins) || cmpZh(a.title, b.title);
     });
   } else if (mode === "newest") {
@@ -9107,7 +9084,7 @@ function renderAwardsView(params) {
     const edWorks = [...new Set(finalMatches.map(r => r[5]).filter(Boolean))].map(wid => WORK_BY_ID.get(wid)).filter(Boolean);
     const edOwnedCnt = edWorks.filter(w => w.ownVers.length > 0).length;
     const edSteamCnt = edWorks.filter(w => w.stAll.length > 0).length;
-    const edNonSteamLiveCnt = edWorks.filter(w => !w.stAll.length && (w.acqMask & (1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 4096))).length;
+    const edNonSteamLiveCnt = edWorks.filter(w => !w.stAll.length && (w.acqMask & (1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 4096 | 16384))).length;
     const edAcqStat = edWorks.length
       ? [
           `共 ${edWorks.length} 部作品`,
@@ -10369,12 +10346,12 @@ function effectiveAddonOwnInfo(a) {
     const aid = Number(extId);
     if (aid && LIVE_REVOKED_SET.has(aid)) return { ownSt: "unowned", acqAt: null };
     const dyn = aid ? LIVE_OWNED_MAP.get(aid) : null;
-    if (dyn) return { ownSt: "owned", acqAt: rawAcqAt || dyn.acqAt || null };
+    if (dyn) return { ownSt: "owned", acqAt: rawAcqAt || null };
   } else if (store && extId) {
     const mk = `${store}:${extId}`;
     if (LIVE_MS_REVOKED_SET.has(mk)) return { ownSt: "unowned", acqAt: null };
     const dyn = LIVE_MS_OWNED_MAP.get(mk);
-    if (dyn) return { ownSt: "owned", acqAt: rawAcqAt || dyn.acqAt || null };
+    if (dyn) return { ownSt: "owned", acqAt: rawAcqAt || null };
   }
   return { ownSt: rawOwnSt, acqAt: rawAcqAt };
 }
@@ -10594,6 +10571,7 @@ const EDITION_CHANNEL_PLAT_MAP = {
   humble: new Set(["Windows", "PC (Microsoft Windows)", "macOS", "Linux"]),
   ea_app: new Set(["Windows", "PC (Microsoft Windows)", "macOS"]),
   ubisoft: new Set(["Windows", "PC (Microsoft Windows)"]),
+  ubisoft_store: new Set(["Windows", "PC (Microsoft Windows)"]),
   battle_net: new Set(["Windows", "PC (Microsoft Windows)", "macOS"]),
   web_play: new Set(["Windows", "PC (Microsoft Windows)", "macOS", "Linux", "网页浏览器"]),
   ifdb_play: new Set(["Windows", "PC (Microsoft Windows)", "macOS", "Linux", "网页浏览器"]),
@@ -11189,7 +11167,7 @@ function renderVersionsComparisonTable(detail, currentRid = "") {
     const effShare = effStatus === "owned"
       ? (dynSteamOwn ? (dynSteamOwn.shareable ? "steam_family" : "none") : (dynMsOwn ? (dynMsOwn.shareMode || "none") : o.share))
       : "none";
-    const effAcq = effStatus === "unowned" ? null : (o.acq || dynSteamOwn?.acqAt || dynMsOwn?.acqAt || null);
+    const effAcq = effStatus === "unowned" ? null : (o.acq || null);
     const effPrec = o.prec || (effAcq ? "observed_sync" : null);
     const baseCode = { live: 1, delisted: 2, upcoming: 3, cn_locked: 4, retail_only: 5 }[o.sale] ?? (o.delisted ? 2 : 1);
     const stPill = oRefId
@@ -11656,6 +11634,10 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     if (!summary && CATALOG_PARTIAL) {
       await ensureFullCatalogLoaded();
       if (seq !== ROUTE_SEQ) return;
+      summary = WORK_BY_ID.get(workId);
+    }
+    if (!summary && Object.hasOwn(CATALOG?.work_redirects ?? {}, workId)) {
+      workId = CATALOG.work_redirects[workId];
       summary = WORK_BY_ID.get(workId);
     }
     if (!summary && !VN_LOADED) {
@@ -16965,12 +16947,11 @@ async function ensureFullCatalogLoaded() {
         LIVE_APPLIED_OWNED.clear();
         LIVE_APPLIED_MS_OWNED.clear();
         ownReconciled = applyEdgeOwnershipDelta(
-          [...LIVE_OWNED_MAP.entries()].map(([a, inf]) => [a, inf.shareable ? 1 : 0, inf.acqAt || null]),
+          [...LIVE_OWNED_MAP.entries()].map(([a, inf]) => [a, null, inf.shareable ? 1 : 0]),
           [...LIVE_REVOKED_SET],
-          [...LIVE_MS_OWNED_MAP.values()].map(inf => ({
-            store: inf.store, ext_id: inf.extId, share_mode: inf.shareMode,
-            acquired_at: inf.acqAt, title: inf.title, kind: inf.kind,
-          })),
+          [...LIVE_MS_OWNED_MAP.values()].map(inf => [
+            inf.store, inf.extId, null, inf.shareable ? 1 : 0, inf.title, inf.kind,
+          ]),
           [...LIVE_MS_REVOKED_SET],
         );
       }
