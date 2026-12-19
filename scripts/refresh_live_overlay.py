@@ -296,7 +296,14 @@ def _app_options(it: dict):
         yield option
 
 
+def _archived_test(it: dict) -> bool:
+    return (it.get("appid") in _STEAM_OFFERS["archived_tests"]
+            and not (it.get("release") or {}).get("steam_release_date") and not any(_app_options(it)))
+
+
 def _free_item(it: dict) -> bool:
+    if _archived_test(it):
+        return False
     # Retired listings can keep a legacy free flag on an empty store page.
     if it.get("is_free"):
         return it.get("appid") not in _STEAM_OFFERS["retired_free"] or any(_app_options(it))
@@ -345,8 +352,10 @@ def _extract_steam_price(it: dict) -> tuple[str, int, int, int, int]:
 def _classify_region_item(it: dict | None) -> str:
     if not it or not it.get("visible"):
         return "missing"
+    if _archived_test(it):
+        return "delisted"
     rel = it.get("release") or {}
-    if rel.get("is_coming_soon"):
+    if it.get("is_coming_soon") or rel.get("is_coming_soon"):
         return "upcoming"
     if _free_item(it) or any(_app_options(it)):
         return "live"
