@@ -5917,6 +5917,11 @@ const PAL_SWITCH_MKTS = {
 };
 const AMERICAS_SWITCH_CC = { us: "US", ca: "CA", mx: "MX", br: "BR", ar: "AR", cl: "CL", co: "CO", pe: "PE" };
 
+function nintendoEcUrl(cc, language, nsuid) {
+  const section = String(nsuid).startsWith("7005") ? "aocs" : String(nsuid).startsWith("7007") ? "bundles" : "titles";
+  return `https://ec.nintendo.com/${cc}/${language}/${section}/${nsuid}`;
+}
+
 function defaultMultiStoreUrl(store, extId, inf = null) {
   const k = String(extId ?? "").trim();
   if (!k) return null;
@@ -5926,8 +5931,8 @@ function defaultMultiStoreUrl(store, extId, inf = null) {
     const regNs = ns[pReg] || (pReg === "tw" ? ns.hk : null);
     const isHexTid = k.length === 16 && /^[0-9a-f]+$/i.test(k);
     if (pReg === "jp" && ns.jp) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
-    if (pReg === "tw" && (ns.tw || ns.hk)) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw || ns.hk}`;
-    if (pReg === "hk" && ns.hk) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
+    if (pReg === "tw" && (ns.tw || ns.hk)) return nintendoEcUrl("TW", "zh", ns.tw || ns.hk);
+    if (pReg === "hk" && ns.hk) return nintendoEcUrl("HK", "zh", ns.hk);
     if (pReg === "kr" && ns.kr) return `https://store.nintendo.co.kr/${ns.kr}`;
     if (AMERICAS_SWITCH_CC[pReg] && (regNs || ns.us) && /^700\d{11}$/.test(String(regNs || ns.us))) {
       return `https://www.nintendo.com/us/pos-redirect/${regNs || ns.us}/?c=${AMERICAS_SWITCH_CC[pReg]}&l=en`;
@@ -5936,11 +5941,11 @@ function defaultMultiStoreUrl(store, extId, inf = null) {
       const { cc, lang } = PAL_SWITCH_MKTS[pReg];
       const palNs = regNs || ns.eu;
       if ((pReg === "au" || pReg === "nz") && palNs && /^700\d{11}$/.test(String(palNs))) {
-        return `https://ec.nintendo.com/${cc}/en/titles/${palNs}`;
+        return nintendoEcUrl(cc, "en", palNs);
       }
       if (isHexTid) return `https://ec.nintendo.com/apps/${k.toLowerCase()}/${cc}`;
       if (palNs && /^700\d{11}$/.test(String(palNs))) {
-        return `https://ec.nintendo.com/${cc}/${lang}/titles/${palNs}`;
+        return nintendoEcUrl(cc, lang, palNs);
       }
     }
     if (isHexTid) {
@@ -5956,21 +5961,21 @@ function defaultMultiStoreUrl(store, extId, inf = null) {
       const r = getFreshLiveMsRec("nintendo_eshop", k, cr);
       return Boolean(r && r.st !== -1 && r.st !== 1 && r.st !== "live");
     };
-    if (ns.hk && !isRegConfirmedNonLive("hk")) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
-    if (ns.tw && !isRegConfirmedNonLive("tw")) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw}`;
+    if (ns.hk && !isRegConfirmedNonLive("hk")) return nintendoEcUrl("HK", "zh", ns.hk);
+    if (ns.tw && !isRegConfirmedNonLive("tw")) return nintendoEcUrl("TW", "zh", ns.tw);
     if (ns.jp && !isRegConfirmedNonLive("jp")) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
     if (ns.us && /^700\d{11}$/.test(String(ns.us)) && !isRegConfirmedNonLive("us")) return `https://www.nintendo.com/us/pos-redirect/${ns.us}/?c=US&l=en`;
-    if (ns.eu && /^700\d{11}$/.test(String(ns.eu)) && !isRegConfirmedNonLive("eu")) return `https://ec.nintendo.com/GB/en/titles/${ns.eu}`;
-    if (ns.hk) return `https://ec.nintendo.com/HK/zh/titles/${ns.hk}`;
-    if (ns.tw) return `https://ec.nintendo.com/TW/zh/titles/${ns.tw}`;
+    if (ns.eu && /^700\d{11}$/.test(String(ns.eu)) && !isRegConfirmedNonLive("eu")) return nintendoEcUrl("GB", "en", ns.eu);
+    if (ns.hk) return nintendoEcUrl("HK", "zh", ns.hk);
+    if (ns.tw) return nintendoEcUrl("TW", "zh", ns.tw);
     if (ns.jp) return `https://store-jp.nintendo.com/item/software/D${ns.jp}`;
     if (ns.us && /^700\d{11}$/.test(String(ns.us))) return `https://www.nintendo.com/us/pos-redirect/${ns.us}/?c=US&l=en`;
     if (/^700\d{11}$/.test(k)) {
       const spK = MULTISTORE_PRICES?.switch?.[k];
       if (spK?.[12] && !spK?.[10] && !spK?.[11]) return `https://www.nintendo.com/us/pos-redirect/${k}/?c=US&l=en`;
       if (pReg === "jp") return `https://store-jp.nintendo.com/item/software/D${k}`;
-      if (pReg === "tw") return `https://ec.nintendo.com/TW/zh/titles/${k}`;
-      return `https://ec.nintendo.com/HK/zh/titles/${k}`;
+      if (pReg === "tw") return nintendoEcUrl("TW", "zh", k);
+      return nintendoEcUrl("HK", "zh", k);
     }
     return null;
   }
@@ -15077,7 +15082,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
     const swHasEu = Boolean(effSwNsuids.eu);
     const swBtns = [];
     if (effSwNsuids.hk) {
-      swBtns.push(`<a class="badge badge-steam-link" href="${esc(`https://ec.nintendo.com/HK/zh/titles/${effSwNsuids.hk}`)}" target="_blank" rel="noopener noreferrer">港服 eShop ↗</a>`);
+      swBtns.push(`<a class="badge badge-steam-link" href="${esc(nintendoEcUrl("HK", "zh", effSwNsuids.hk))}" target="_blank" rel="noopener noreferrer">港服 eShop ↗</a>`);
     } else if (swHasHk && isHexTidSw) {
       swBtns.push(`<a class="badge badge-steam-link" href="${esc(`https://ec.nintendo.com/apps/${String(rel.extId).toLowerCase()}/HK`)}" target="_blank" rel="noopener noreferrer">港服 eShop ↗</a>`);
     }
