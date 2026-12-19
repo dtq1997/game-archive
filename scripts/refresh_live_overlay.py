@@ -261,6 +261,20 @@ def load_target_graph(data_dir: Path) -> TargetGraph:
 # Provider 1: Steam Storefront Batch Collector (Prices, Discounts, Status, Reviews, Deck)
 # ---------------------------------------------------------------------------
 
+# StoreBrowse reports zero games for the standalone standard editions under the HQ.
+_HQ_EDITIONS = {3606480: (1430343, 1430350, 1430351), 4435490: (1743482, 1743483, 1743484)}
+
+
+def _app_options(it: dict):
+    # Sub 59321 includes 407530 with 346110. Only the latter has a standalone price.
+    for option in [it.get("best_purchase_option"), *(it.get("purchase_options") or [])]:
+        if not option or (it.get("appid") == 407530 and option.get("packageid") == 59321):
+            continue
+        if it.get("type") != 4 and (option.get("package_group") or "").lower() == "codpoints":
+            continue
+        yield option
+
+
 def _extract_steam_price(it: dict) -> tuple[str, int, int, int, int]:
     """Extract a standalone price. A multi-game package is not an app price.
     Returns (kind, final_cents, orig_cents, disc_pct, end_ts)
@@ -270,11 +284,12 @@ def _extract_steam_price(it: dict) -> tuple[str, int, int, int, int]:
         return ("free", 0, 0, 0, 0)
     # Steam can list a cheaper book, subscription, upgrade or guest pass on a game page.
     # Prefer Valve's default package, then the store order. A DLC can contain zero games.
-    options = [it.get("best_purchase_option"), *(it.get("purchase_options") or [])]
     chosen = next((
-        po for po in options if po and po.get("packageid") and not po.get("bundleid")
-        and int(po.get("included_game_count") or 0) <= 1
-        and not (it.get("type") == 0 and po.get("included_game_count") == 0)
+        po for po in _app_options(it) if po.get("packageid") and not po.get("bundleid")
+        and (int(po.get("included_game_count") or 0) <= 1 or
+             (po["packageid"] == 1664 and po.get("included_game_count") == 2 and it.get("appid") in (33900, 33910)))
+        and not (it.get("type") == 0 and po.get("included_game_count") == 0
+                 and po["packageid"] not in _HQ_EDITIONS.get(it.get("appid"), ()))
         and int(po.get("final_price_in_cents") or 0) > 0
     ), None)
     if not chosen:
@@ -305,7 +320,7 @@ def _classify_region_item(it: dict | None) -> str:
     rel = it.get("release") or {}
     if rel.get("is_coming_soon"):
         return "upcoming"
-    if it.get("best_purchase_option") or it.get("purchase_options") or it.get("is_free"):
+    if it.get("is_free") or any(_app_options(it)):
         return "live"
     return "delisted"
 
