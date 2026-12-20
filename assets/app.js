@@ -1728,7 +1728,7 @@ function hydrateShardedSteamTuple(row) {
     prodFlags,
     name: dispTitle,
     secName,
-    year: yr ?? primaryWork?.year ?? null,
+    year: releaseYear(kind, yr, primaryWork?.year),
     saleCode: stCode,
     ownSt: liveOwn ? "owned" : null,
     shareMode: liveOwn ? (liveOwn.shareable ? "steam_family" : "none") : "none",
@@ -2513,7 +2513,7 @@ function registerMultiStoreSearchOrDeltaObj(ms) {
     prodFlags,
     name: rawTitle,
     secName: rawOrig,
-    year: ms.yr || matchedWork?.year || null,
+    year: releaseYear(normKind, ms.yr || null, matchedWork?.year),
     saleCode: ms.st ?? 1,
     ownSt: null,
     shareMode: st === "gog" && normKind === "game" ? "gog_drm_free" : "none",
@@ -4589,6 +4589,10 @@ function releasePrimaryId(workIds, prodFlags, editionId, hostIds) {
   return workIds[0] || null;
 }
 
+function releaseYear(kind, year, workYear) {
+  return year ?? (kind === "demo" ? null : workYear ?? null);
+}
+
 function hydrateRelease(row, meta) {
   // [0:storeIdx, 1:extId, 2:kindIdx, 3:name, 4:secOrEd, 5:year, 6:saleCode, 7:ownCode, 8:shareIdx, 9:acqAt, 10:acqOrd, 11:systems, 12:workIds, 13:deckCode, 14:cov, 15:nonSteamUrl, 16:prodFlags, 17:mpPacked, 18:rtaxMask, 19:editionId, 20:addonHostIds]
   const store = meta.stores[row[0]] || "steam";
@@ -4626,7 +4630,7 @@ function hydrateRelease(row, meta) {
     id: makeReleaseId(store, extId),
     store, extId, kind, prodFlags, mpPacked, rtaxMask, editionId, name, secName,
     addonHostIds: row[20],
-    year: safeRowYr ?? safeWorkYr ?? null,
+    year: releaseYear(kind, safeRowYr, safeWorkYr),
     saleCode,
     ownSt, shareMode, acqAt, acqOrd,
     acqPrec: acqOrd != null && !acqAt ? "purchase_order" : (acqAt ? "day" : "unknown"),
@@ -6884,7 +6888,7 @@ async function fetchWorkDetail(workId, shardId) {
         name: rel?.name || synthW.title,
         sec: rel?.secName || synthW.subtitle || null,
         url: rel?.url || (st === "steam" && extId ? `https://store.steampowered.com/app/${extId}/` : defaultMultiStoreUrl(st, extId)),
-        year: rel?.year || synthW.year || null,
+        year: releaseYear(rel?.kind, rel?.year, synthW.year),
         delisted: rel?.saleCode === 2 ? 1 : 0,
         sale: rel?.saleCode === 2 ? "delisted" : rel?.saleCode === 4 ? "cn_locked" : rel?.saleCode === 3 ? "upcoming" : "live",
         systems: sys || ["Windows"],
