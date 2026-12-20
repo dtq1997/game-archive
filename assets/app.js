@@ -15133,7 +15133,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
   const relDateShow = safeOffDate
     || safePrimaryEdDate
     || (effRelYear ? String(effRelYear) : "年份不详");
-  const relDevShow = dedupCaseInsensitiveList(primaryDetail?.devs).slice(0, 3).join("、");
+  const relDevShow = dedupCaseInsensitiveList(primaryMatchOff?.devs ?? primaryDetail?.devs).slice(0, 3).join("、");
   const relPubShow = primaryMatchOff?.pub || dedupCaseInsensitiveList(primaryDetail?.pubs).slice(0, 2).join("、") || "";
   const relLangShow = primaryMatchOff ? formatOfferLangSummary(primaryMatchOff) : "";
   const relMpLine = formatOfferMpLine(primaryMatchOff, rel.mpPacked);
