@@ -11730,9 +11730,9 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     }
     // When a product becomes a bundle, demo or bonus, its old bookmark
     // still identifies that release, never an arbitrary member or parent.
-    const legacy = !summary && /^work:(?:steam-([1-9][0-9]*)|switch-(?:ns_jp-)?([0-9a-f]{16}|700[0-9]{11}))$/.exec(workId);
+    const legacy = !summary && /^work:(?:(steam|gog)-([1-9][0-9]*)|switch-(?:ns_jp-)?([0-9a-f]{16}|700[0-9]{11}))$/.exec(workId);
     if (legacy) {
-      const rid = legacy[1] ? makeReleaseId("steam", legacy[1]) : makeReleaseId("nintendo_eshop", legacy[2]);
+      const rid = makeReleaseId(legacy[1] || "nintendo_eshop", legacy[2] || legacy[3]);
       await ensureReleasesLoaded();
       if (seq !== ROUTE_SEQ) return;
       if (RELEASE_BY_ID.has(rid)) {
@@ -14548,13 +14548,13 @@ function renderMultiStoreReleaseRegionCards(store, storeName, extId, baseStCode,
 
 async function redirectStoreBookmark(id, seq) {
   const key = /^(?:ed:work:[^:]+:ns-|nintendo_eshop:)([0-9a-f]{16}|700[0-9]{11}|ns_jp:[0-9a-z_-]+)$/.exec(id)?.[1];
-  const steam = /^ed:work:[^:]+:(stcat|steam|steam-comp|stbun)-([1-9][0-9]*)$/.exec(id);
-  if (!key && !steam) return false;
-  if (steam) await ensureReleasesLoaded();
+  const product = /^ed:work:[^:]+:(stcat|steam|steam-comp|stbun|gog|pack-gog-offer)-([1-9][0-9]*)$/.exec(id);
+  if (!key && !product) return false;
+  if (product) await ensureReleasesLoaded();
   else await Promise.all([ensureReleasesLoaded(), ensureMultistorePricesLoaded()]);
   if (seq !== ROUTE_SEQ) return true;
-  const rid = steam
-    ? makeReleaseId("steam", steam[1] === "stbun" ? "b:" + steam[2] : steam[2])
+  const rid = product
+    ? makeReleaseId(product[1].includes("gog") ? "gog" : "steam", product[1] === "stbun" ? "b:" + product[2] : product[2])
     : makeReleaseId("nintendo_eshop", SWITCH_EXT_BY_NSUID.get(key) || key);
   if (rid === id || !RELEASE_BY_ID.has(rid)) return false;
   location.replace('#release?id=' + encodeURIComponent(rid));
