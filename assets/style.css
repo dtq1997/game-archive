@@ -2118,12 +2118,15 @@ a:hover { text-decoration: underline; }
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 3px 4px;
   background: #fff;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 2px 9px;
   max-width: 100%;
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .wtax-play-branch.has-primary {
   border-color: #bfdbfe;
@@ -3025,6 +3028,8 @@ a:hover { text-decoration: underline; }
   .series-strip-nav { padding: 10px; }
 }
 @media (max-width: 639px) {
+  .wtax-play-branch { padding: 4px 8px; border-radius: 8px; }
+  .wtax-chips { gap: 5px; }
   .card-meta { flex-wrap: wrap; row-gap: 2px; }
   .card-meta > span:last-child { white-space: normal; max-width: 100%; overflow: visible; text-overflow: clip; }
   .detail-back-bar { font-size: 0.82rem; gap: 8px; }

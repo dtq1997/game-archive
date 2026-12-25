@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261225-r3";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261225-r4";
 
 const ASSET_VER = (() => {
   try {
@@ -8285,7 +8285,24 @@ function syncFacetControlsUI(f, mode) {
     const onlyRes = f.resSet.size === 1 ? firstSetVal(f.resSet) : "";
     fResEl.value = onlyRes && !onlyRes.startsWith("grp:") ? onlyRes : "";
   }
-  $("#f-genre").value = f.genres.size === 1 ? firstSetVal(f.genres) : "";
+  const fGenreEl = $("#f-genre");
+  if (fGenreEl) {
+    for (const opt of fGenreEl.options) {
+      if (opt.dataset.baseLabel === undefined) opt.dataset.baseLabel = opt.textContent || "";
+      if (!opt.value) {
+        opt.textContent = f.genres.size >= 1
+          ? `+ 继续叠加分类 / 视角 / 结构 / 题材（已选 ${f.genres.size} 项）`
+          : "全部分类";
+      } else if (f.genres.has(opt.value)) {
+        opt.textContent = `✓ ${opt.dataset.baseLabel}`;
+      } else if (f.xgenres.has(opt.value)) {
+        opt.textContent = `✕ ${opt.dataset.baseLabel}`;
+      } else {
+        opt.textContent = opt.dataset.baseLabel;
+      }
+    }
+    fGenreEl.value = "";
+  }
   $("#f-year").value = f.years.size === 1 ? firstSetVal(f.years) : "";
   $("#f-system").value = f.systems.size === 1 ? firstSetVal(f.systems) : "";
 
@@ -17557,7 +17574,23 @@ function bindBootDomListenersOnce() {
   bindSelectToSet("#f-award-series", "seriesSet", "xseries");
   bindSelectToSet("#f-domain", "doms", "xdoms");
   if ($("#f-resource")) bindSelectToSet("#f-resource", "resSet", "xres");
-  bindSelectToSet("#f-genre", "genres", "xgenres");
+  const fGenreBindEl = $("#f-genre");
+  if (fGenreBindEl) {
+    fGenreBindEl.addEventListener("change", e => {
+      if (!ACTIVE_FACETS) return;
+      const v = e.target.value;
+      if (!v) return;
+      const posSet = ACTIVE_FACETS.genres;
+      const negSet = ACTIVE_FACETS.xgenres;
+      if (posSet.has(v)) {
+        posSet.delete(v);
+      } else {
+        negSet.delete(v);
+        posSet.add(v);
+      }
+      pushFacetState();
+    });
+  }
   bindSelectToSet("#f-year", "years", "xyears");
   bindSelectToSet("#f-system", "systems", "xsystems");
 
