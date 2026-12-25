@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261206-63";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261225-r3";
 
 const ASSET_VER = (() => {
   try {
@@ -735,6 +735,7 @@ let AMBIGUOUS_NORM_TITLES = new Set();
 let WORK_NORM_TITLE_BUILT = false;
 let SWITCH_EXT_BY_NSUID = new Map();
 let DESC_WID_SET = new Set();
+let NON_GAME_WID_SET = new Set();
 let RELEASE_BY_ID = new Map();
 let RELEASES_BY_STORE = new Map();
 let RELEASES_PROMISE = null;
@@ -4458,6 +4459,7 @@ function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
       wins: 0, noms: 0, vers: [], ownVers: [], borrowedVers: [],
       deck: null, spct: null, scnt: null, mc: null, oc: null, vndb: vndb ?? null, vndb_v: null, thinky: 0,
       hasDesc: DESC_WID_SET.has(id),
+      isNonGame: false,
       shard, st: null, stAll: [], msAll: [], nso: [], awMask: 0, seriesIds: [], domCounts: null, maxDomOrgs: 0, hl: [],
       specMask: 0, specHl: null, poolMask: 0, poolTags: [],
       resSeriesIds: [], resGroupMask: 0,
@@ -4548,6 +4550,7 @@ function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
     vers: vList, ownVers, borrowedVers,
     deck, spct, scnt: scnt ?? null, mc, oc: ocStatic ?? null,
     vndb: vndb ?? null, vndb_v: null, thinky: thinky ? 1 : 0,
+    isNonGame: NON_GAME_WID_SET.has(id),
     hasDesc: DESC_WID_SET.has(id),
     shard, st: st ?? null, stAll, msAll, nso,
     awMask: awMask ?? 0,
@@ -8421,7 +8424,11 @@ function canServeFromBootSubset(f, rawPage) {
   if (f.quals.size > 0) return false;
   const perPage = currentLayout === "grid" ? 36 : 50;
   const pNum = Math.max(1, Number(rawPage) || 1);
-  const bootLimit = f.sort === "prestige" ? 120 : (["awards", "rating", "reach", "consensus", "newest", "oldest"].includes(f.sort) ? 72 : 0);
+  const bootLimit = f.sort === "prestige"
+    ? 180
+    : (["awards", "rating", "reach", "consensus", "newest", "oldest"].includes(f.sort)
+      ? 144
+      : (["dur_asc", "dur_desc"].includes(f.sort) ? 72 : 0));
   return bootLimit > 0 && pNum * perPage <= bootLimit;
 }
 
@@ -8787,6 +8794,7 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
     : (usingBootSubset && !CATALOG_PARTIAL && BOOT_WORKS_SUBSET ? BOOT_WORKS_SUBSET : MAINSTREAM_WORKS);
 
   const filteredWorks = pool.filter(w => {
+    if (w.isNonGame) return false;
     if (!matchesSingleWorkPreds(w, f)) return false;
     const relRes = matchWorkReleases(w, f, activeRegion);
     if (!relRes.ok) return false;
@@ -8824,8 +8832,9 @@ async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const sortedWorks = sortWorks(filteredWorks, f.sort, getVers, getSteamOff, getMsOff);
   const perPage = currentLayout === "grid" ? 36 : 50;
   const pg = paginateList(sortedWorks, params.get("page"), perPage);
-  const displayTotal = (usingBootSubset && f.quals.size === 0 && CATALOG?.stats?.mainstream_works)
-    ? CATALOG.stats.mainstream_works
+  const bootWorksTotal = CATALOG?.stats?.mainstream_games ?? CATALOG?.stats?.mainstream_works;
+  const displayTotal = (usingBootSubset && f.quals.size === 0 && bootWorksTotal)
+    ? bootWorksTotal
     : pg.total;
   const displayTotalPages = Math.max(1, Math.ceil(displayTotal / perPage));
   const matchedSeriesHits = f.q.trim() ? findMatchingGameSeries(f.q.trim(), 4) : [];
@@ -16829,6 +16838,16 @@ function applyMultistorePricesOverlay(msData) {
   }
 }
 
+function syncNonGameFlags(ngList) {
+  NON_GAME_WID_SET = new Set(Array.isArray(ngList) ? ngList : []);
+  if (MAINSTREAM_WORKS.length) {
+    for (const w of MAINSTREAM_WORKS) w.isNonGame = NON_GAME_WID_SET.has(w.id);
+  }
+  if (BOOT_WORKS_SUBSET?.length) {
+    for (const w of BOOT_WORKS_SUBSET) w.isNonGame = NON_GAME_WID_SET.has(w.id);
+  }
+}
+
 async function ensureScoringConfigLoaded() {
   if (SCORING_CFG_OBJ && hasScoringConfig()) return SCORING_CFG_OBJ;
   if (!SCORING_CFG_PROMISE) {
@@ -16841,6 +16860,7 @@ async function ensureScoringConfigLoaded() {
             if (w.vndb_v == null && cfg.main_vn_v[w.id] != null) w.vndb_v = cfg.main_vn_v[w.id];
           }
         }
+        if (Array.isArray(cfg.non_game)) syncNonGameFlags(cfg.non_game);
         initScoring(cfg);
         return cfg;
       })
@@ -16881,7 +16901,7 @@ function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null, reachPack
         || prev.spct !== fresh.spct || prev.scnt !== fresh.scnt
         || prev.mc !== fresh.mc || prev.oc !== fresh.oc || prev.vndb !== fresh.vndb || prev.thinky !== fresh.thinky
         || (prev._staticDeck !== undefined ? prev._staticDeck : prev.deck) !== fresh.deck
-        || prev.hasDesc !== nextHasDesc || prev.ptSig !== fresh.ptSig || prev.reachPacked !== fresh.reachPacked
+        || prev.hasDesc !== nextHasDesc || prev.isNonGame !== fresh.isNonGame || prev.ptSig !== fresh.ptSig || prev.reachPacked !== fresh.reachPacked
         || JSON.stringify(prev.plats || []) !== JSON.stringify(fresh.plats || [])
         || JSON.stringify(prev.genres || []) !== JSON.stringify(fresh.genres || [])
         || JSON.stringify(prev.hl || []) !== JSON.stringify(fresh.hl || [])
@@ -16898,6 +16918,7 @@ function hydrateOrReuseMainstreamRow(r, scoringCfg, changeFlag = null, reachPack
     }
     Object.assign(prev, fresh);
     prev.hasDesc = nextHasDesc;
+    prev.isNonGame = NON_GAME_WID_SET.has(prev.id);
     prev._search = null;
     prev._ebScore = null;
     prev._rkEpoch = 0;
@@ -16946,6 +16967,7 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
             if (w.vndb_v == null && lateCfg.main_vn_v[w.id] != null) w.vndb_v = lateCfg.main_vn_v[w.id];
           }
         }
+        if (Array.isArray(lateCfg.non_game)) syncNonGameFlags(lateCfg.non_game);
         initScoring(lateCfg);
         if (ROUTE_SEQ > 0) void route(true);
       }
@@ -16962,6 +16984,7 @@ async function fetchAndHydrateFullCatalog(scoringCfgP) {
     RES_SERIES_LIST = Array.isArray(fullCat?.res_series) ? fullCat.res_series : RES_SERIES_LIST;
     RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
     if (isValidScoringConfig(scoringCfg)) {
+      if (Array.isArray(scoringCfg.non_game)) syncNonGameFlags(scoringCfg.non_game);
       initScoring(scoringCfg);
     }
     return descWidsChanged;
@@ -17701,6 +17724,7 @@ async function boot() {
         CATALOG_PARTIAL = true;
         SW2_NS_EXT_SET = new Set(Array.isArray(bootData.sw2_ns) ? bootData.sw2_ns : []);
         DESC_WID_SET = new Set(Array.isArray(bootData.desc_wids) ? bootData.desc_wids : []);
+        NON_GAME_WID_SET = new Set(Array.isArray(bootData.non_game) ? bootData.non_game : []);
         RES_SERIES_LIST = Array.isArray(bootData.res_series) ? bootData.res_series : [];
         RES_SERIES_BY_ID = new Map(RES_SERIES_LIST.map((rs, idx) => [rs.id, { ...rs, idx }]));
         seedBootScores(bootData.boot_scores, bootData.port_lag);
