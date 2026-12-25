@@ -1,5 +1,5 @@
 import { coverUrl, fallbackCoverUrl, isPortraitHint, coverMediaRole, iconUrl, monogramText } from "./cdn.js?v=20261203-1";
-import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261225-r12";
+import { initScoring, seedBootScores, attachVnVotes, hasScoringConfig, isValidScoringConfig, getWorkRankScore, getWorkRatingScore, computeReleaseRatingScore } from "./scoring.js?v=20261226-r13";
 
 const ASSET_VER = (() => {
   try {
@@ -7532,6 +7532,7 @@ function paginateList(list, page, perPage = 36) {
 }
 
 function renderPagination(el, page, totalPages, onPage) {
+  if (!el) return;
   if (totalPages <= 1) {
     if (el._lastPagHtml !== "") {
       el.innerHTML = "";
@@ -17978,12 +17979,25 @@ function creditDeptLabel(deptIdx) {
   return arr[deptIdx]?.[1] || "其他";
 }
 
+const DEFAULT_CHAR_IMPS = [
+  ["main", "主角"],
+  ["primary", "主要角色"],
+  ["side", "配角"],
+  ["appears", "客串"],
+  ["unknown", "出演角色"],
+];
+
+function charImpLabel(impIdx) {
+  const arr = PEOPLE_INDEX_DATA?.char_imp || DEFAULT_CHAR_IMPS;
+  return arr[impIdx]?.[1] || "出演角色";
+}
+
 function initPeopleIndex(raw) {
   if (!raw || !Array.isArray(raw.people)) return;
   PEOPLE_INDEX_DATA = raw;
   PEOPLE_BY_ID = new Map();
   PEOPLE_LIST = raw.people.map(r => {
-    const [id, name, zh, ja, cc, topRoles, topDepts, totW, mainCnt, ownCnt, wins, mobyId, samples, hasKeyLead] = r;
+    const [id, name, zh, ja, cc, topRoles, topDepts, totW, mainCnt, ownCnt, wins, mobyId, samples, hasKeyLead, hasCore, hasVa] = r;
     const disp = (zh && zh.trim()) ? zh.trim() : name;
     const subParts = [
       (zh && name && zh !== name) ? name : "",
@@ -18006,6 +18020,9 @@ function initPeopleIndex(raw) {
       mobyId: mobyId || null,
       samples: Array.isArray(samples) ? samples : [],
       hasKeyLead: Boolean(hasKeyLead),
+      coreW: typeof hasCore === "number" ? hasCore : (hasCore ? 1 : 0),
+      hasCore: hasCore !== undefined ? Boolean(hasCore) : (Boolean(hasKeyLead) || (Array.isArray(topDepts) && topDepts.some(d => d !== 5))),
+      hasVa: hasVa !== undefined ? Boolean(hasVa) : (Array.isArray(topRoles) && topRoles.some(ri => ri === 24 || ri === 25)),
       _search: normSearch([disp, name, zh, ja, ...(Array.isArray(samples) ? samples : [])].filter(Boolean).join(" ")),
     };
     PEOPLE_BY_ID.set(id, obj);
@@ -18085,7 +18102,8 @@ function renderWorkCreditsSectionHtml(creditsObj) {
   if (!creditsObj) return "";
   const coreList = Array.isArray(creditsObj.k) ? creditsObj.k : [];
   const castList = Array.isArray(creditsObj.c) ? creditsObj.c : [];
-  if (!coreList.length && !castList.length) return "";
+  const voiceRoles = Array.isArray(creditsObj.v) ? creditsObj.v : [];
+  if (!coreList.length && !castList.length && !voiceRoles.length) return "";
 
   const byDept = new Map();
   for (const row of coreList) {
@@ -18120,27 +18138,85 @@ function renderWorkCreditsSectionHtml(creditsObj) {
       </div>
     `).join("");
 
+  let voiceHtml = "";
+  const voicePidSet = new Set();
+  if (voiceRoles.length) {
+    const safeVoice = [];
+    const spoilVoice = [];
+    for (const vr of voiceRoles) {
+      voicePidSet.add(vr[0]);
+      if (vr[6]) spoilVoice.push(vr);
+      else safeVoice.push(vr);
+    }
+    const renderVoiceChip = vr => {
+      const [pid, disp, sub, charDisp, charAlt, impIdx, , edH] = vr;
+      const impLbl = charImpLabel(impIdx);
+      const cAltS = charAlt ? ` (${charAlt})` : "";
+      const edTag = edH ? `<span class="credit-ed-tag">${esc(edH)}</span>` : "";
+      const subTag = sub ? `<span class="credit-person-sub">${esc(sub)}</span>` : "";
+      return `<a class="credit-person-chip${impIdx === 0 ? " is-lead" : ""}" href="#person?id=${encodeURIComponent(pid)}">
+        <span class="credit-person-name">${esc(charDisp)}${cAltS ? `<span class="credit-person-sub">${esc(cAltS)}</span>` : ""}</span>
+        <span class="credit-person-role"><span class="char-imp-tag">${esc(impLbl)}</span> · ${esc(disp)}${subTag}${edTag}</span>
+      </a>`;
+    };
+    const byImp = new Map();
+    for (const vr of safeVoice) {
+      const impIdx = Number(vr[5] ?? 4);
+      if (!byImp.has(impIdx)) byImp.set(impIdx, []);
+      byImp.get(impIdx).push(vr);
+    }
+    const primaryGroups = [0, 1].filter(i => byImp.has(i)).map(i => `
+      <div class="credits-voice-group">
+        <div class="credits-voice-group-hdr">${esc(charImpLabel(i))}（${byImp.get(i).length}）</div>
+        <div class="credits-dept-chips">${byImp.get(i).map(renderVoiceChip).join("")}</div>
+      </div>
+    `).join("");
+    const secondaryVoice = [2, 3, 4].flatMap(i => byImp.get(i) || []);
+    const secondaryHtml = secondaryVoice.length ? `
+      <details class="credits-cast-fold"${!primaryGroups && !coreList.length ? " open" : ""}>
+        <summary>配角与客串角色配音（${secondaryVoice.length} 条记录）</summary>
+        <div class="credits-dept-chips" style="margin-top:10px">${secondaryVoice.map(renderVoiceChip).join("")}</div>
+      </details>
+    ` : "";
+    const spoilHtml = spoilVoice.length ? `
+      <details class="credits-cast-fold">
+        <summary>含剧情剧透的配音角色（${spoilVoice.length} 条，点击展开）</summary>
+        <div class="credits-dept-chips" style="margin-top:10px">${spoilVoice.map(renderVoiceChip).join("")}</div>
+      </details>
+    ` : "";
+    voiceHtml = `
+      <div class="credits-cast-fold">
+        <div class="credits-voice-group-hdr" style="font-size:0.86rem;color:var(--ink)">角色配音与演出阵容（${voiceRoles.length} 条角色记录）</div>
+        ${primaryGroups}
+        ${secondaryHtml}
+        ${spoilHtml}
+      </div>
+    `;
+  }
+
   let castHtml = "";
-  if (castList.length) {
-    const castChips = castList.map(row => {
+  const remainingCast = castList.filter(r => !(voicePidSet.has(r[0]) && (r[3] === 24 || r[3] === 25)));
+  if (remainingCast.length) {
+    const castChips = remainingCast.map(row => {
       const [pid, disp, sub, rIdx, dIdx, tIdx, rawT, edH] = row;
       return renderChip({ pid, disp, sub, rIdx, dIdx, tIdx, rawT, edH });
     }).join("");
     castHtml = `
-      <details class="credits-cast-fold"${!coreList.length ? " open" : ""}>
-        <summary>配音、演出与支持人员（${castList.length} 条记录）</summary>
+      <details class="credits-cast-fold"${!coreList.length && !voiceRoles.length ? " open" : ""}>
+        <summary>${voiceRoles.length ? "其他演出与支持人员" : "配音、演出与支持人员"}（${remainingCast.length} 条记录）</summary>
         <div class="credits-dept-chips" style="margin-top:10px">${castChips}</div>
       </details>
     `;
   }
 
-  const totalUnique = new Set([...coreList.map(r => r[0]), ...castList.map(r => r[0])]).size;
+  const totalUnique = new Set([...coreList.map(r => r[0]), ...castList.map(r => r[0]), ...voiceRoles.map(r => r[0])]).size;
   return `<section class="panel-box work-credits-panel">
     <div class="credits-panel-head">
       <h2>主创与制作人员 <span class="badge badge-subtle">${totalUnique} 人</span></h2>
       <a class="credits-panel-link" href="#people">浏览全部创作者目录 →</a>
     </div>
     ${deptRowsHtml ? `<div class="credits-dept-grid">${deptRowsHtml}</div>` : ""}
+    ${voiceHtml}
     ${castHtml}
   </section>`;
 }
@@ -18170,6 +18246,7 @@ function renderPeopleDirectoryView(params) {
   const container = $("#people-container");
   const q = params.get("q") || "";
   const dept = params.get("dept") || "";
+  const cls = params.get("cls") || "all";
   const scope = params.get("scope") || "all";
   const sort = params.get("sort") || "prestige";
   const pageNum = Number(params.get("page") || 1);
@@ -18177,6 +18254,8 @@ function renderPeopleDirectoryView(params) {
   const deptIdx = dept !== "" ? Number(dept) : -1;
 
   let list = PEOPLE_LIST.filter(p => {
+    if (cls === "core" && !p.hasCore) return false;
+    if (cls === "va" && !p.hasVa) return false;
     if (scope === "mainstream" && p.mainCnt <= 0) return false;
     if (scope === "owned" && p.ownCnt <= 0) return false;
     if (scope === "awarded" && p.wins <= 0) return false;
@@ -18193,6 +18272,20 @@ function renderPeopleDirectoryView(params) {
       if (sort === "awards") return (b.wins - a.wins) || (b.mainCnt - a.mainCnt) || cmpZh(a.disp, b.disp);
       return cmpZh(a.disp, b.disp);
     });
+  } else if (cls === "core") {
+    // In 核心主创 tab, rank by core-development authority (prevents prolific VAs with 1-2 minor credits outranking Miyamoto/Miyazaki/Kojima)
+    const coreScore = p => {
+      const coreRatio = p.totW > 0 ? (p.coreW / p.totW) : 0;
+      return (
+        (p.hasKeyLead ? 40 : 0)
+        + Math.min(p.coreW, 50) * 8
+        + Math.min(p.wins, 60) * 6
+        + Math.min(p.mainCnt, 40) * (coreRatio >= 0.4 ? 4 : 1)
+        + (p.mobyId ? 15 : 0)
+        - (p.hasVa && coreRatio < 0.25 ? 250 : 0)
+      );
+    };
+    list = [...list].sort((a, b) => (coreScore(b) - coreScore(a)) || (b.wins - a.wins) || (b.coreW - a.coreW) || cmpZh(a.disp, b.disp));
   }
 
   const pg = paginateList(list, pageNum, 36);
@@ -18231,6 +18324,11 @@ function renderPeopleDirectoryView(params) {
     <div class="gseries-dir-header">
       <h1>游戏创作者目录</h1>
       <p style="margin:0;color:#475569;font-size:0.88rem">按真实制作人员身份串联导演、设计、剧本、美术、程序与作曲，全库已关联 <strong>${fmtNum(stats.total_people || PEOPLE_LIST.length)}</strong> 位创作者与 <strong>${fmtNum(stats.works_with_credits || 0)}</strong> 部作品（目录索引 <strong>${fmtNum(PEOPLE_LIST.length)}</strong> 位主要创作者，当前匹配 <strong>${fmtNum(pg.total)}</strong> 位）。</p>
+      <div class="people-role-tabs" role="tablist" aria-label="创作者大类">
+        <button type="button" class="people-role-tab${cls === "all" ? " active" : ""}" data-people-cls="all">全部创作者</button>
+        <button type="button" class="people-role-tab${cls === "core" ? " active" : ""}" data-people-cls="core">核心主创（导·设·编·美·程·乐）</button>
+        <button type="button" class="people-role-tab${cls === "va" ? " active" : ""}" data-people-cls="va">配音与演出</button>
+      </div>
       <div class="gseries-dir-controls">
         <input id="people-q" type="search" value="${esc(q)}" placeholder="搜索创作者姓名、日文原名或代表作，如宫崎英高、小岛秀夫、下村阳子、麻枝准、Toby Fox…" autocomplete="off">
         <select id="people-dept" aria-label="主要部门">
@@ -18257,13 +18355,14 @@ function renderPeopleDirectoryView(params) {
     <div id="people-pagination" class="pagination"></div>
   `;
 
-  const pushDir = (nextPage = 1) => {
+  const pushDir = (nextPage = 1, nextCls = cls) => {
     const np = new URLSearchParams();
     if (activeRegion !== "cn") np.set("reg", activeRegion);
     const qv = $("#people-q")?.value.trim() || "";
     const dv = $("#people-dept")?.value || "";
     const scv = $("#people-scope")?.value || "all";
     const sv = $("#people-sort")?.value || "prestige";
+    if (nextCls && nextCls !== "all") np.set("cls", nextCls);
     if (qv) np.set("q", qv);
     if (dv !== "") np.set("dept", dv);
     if (scv !== "all") np.set("scope", scv);
@@ -18287,6 +18386,9 @@ function renderPeopleDirectoryView(params) {
   nextInput?.addEventListener("compositionend", () => {
     clearTimeout(qTimer);
     qTimer = setTimeout(() => pushDir(1), 160);
+  });
+  $$("[data-people-cls]", container).forEach(btn => {
+    btn.addEventListener("click", () => pushDir(1, btn.dataset.peopleCls || "all"));
   });
   $("#people-dept")?.addEventListener("change", () => pushDir(1));
   $("#people-scope")?.addEventListener("change", () => pushDir(1));
@@ -18402,51 +18504,101 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
   const filtOwn = params.get("own") || "all";
   const filtTier = params.get("tier") || "all";
   const sortW = params.get("sort") || "year_desc";
+  const pageW = Number(params.get("page") || 1);
+
+  const rowHasMajorVoice = row => Array.isArray(row[12]) && row[12].some(c => Number(c[2] ?? 4) <= 1);
+  const rowHasCore = row => (row[8] || []).some(r => r[2] <= 1);
 
   const filteredWorks = works.filter(row => {
     const liveW = WORK_BY_ID.get(row[0]);
     const isOwn = liveW ? (liveW.ownVers?.length > 0) : Boolean(row[5]);
     if (filtOwn === "owned" && !isOwn) return false;
     if (filtOwn === "unowned" && isOwn) return false;
-    if (filtTier === "core" && !(row[8] || []).some(r => r[2] <= 1)) return false;
+    if (filtOwn === "mainstream" && row[4] !== 0) return false;
+    if (filtTier === "major" && !rowHasCore(row) && !rowHasMajorVoice(row)) return false;
+    if (filtTier === "core" && !rowHasCore(row)) return false;
+    if (filtTier === "voice_lead" && !rowHasMajorVoice(row)) return false;
     return true;
   });
 
   const sortedWorks = [...filteredWorks].sort((a, b) => {
     if (sortW === "year_asc") return ((a[2] || 9999) - (b[2] || 9999)) || cmpZh(a[1], b[1]);
-    if (sortW === "prestige") return ((b[6] * 10 + b[7] * 2) - (a[6] * 10 + a[7] * 2)) || ((b[2] || 0) - (a[2] || 0));
+    if (sortW === "prestige") {
+      const impA = rowHasMajorVoice(a) || rowHasCore(a) ? 1 : 0;
+      const impB = rowHasMajorVoice(b) || rowHasCore(b) ? 1 : 0;
+      return (impB - impA) || ((b[6] * 10 + b[7] * 2) - (a[6] * 10 + a[7] * 2)) || ((b[2] || 0) - (a[2] || 0));
+    }
     return ((b[2] || 0) - (a[2] || 0)) || ((b[6] * 5 + b[7]) - (a[6] * 5 + a[7])) || cmpZh(a[1], b[1]);
   });
 
-  const rowsHtml = sortedWorks.map(row => {
-    const [wid, title, yr, cov, vnFlag, ownFlag, wins, noms, roleList] = row;
+  const pgW = paginateList(sortedWorks, pageW, 50);
+
+  const rowsHtml = pgW.slice.map(row => {
+    const [wid, title, yr, cov, vnFlag, ownFlag, wins, noms, roleList, dev0, plats2, scoreTok, charList] = row;
     const liveW = WORK_BY_ID.get(wid);
     const isOwn = liveW ? (liveW.ownVers?.length > 0) : Boolean(ownFlag);
-    const covU = cov ? coverUrl(cov, "card") : "";
+    const isNsfwCov = cov === "nsfw";
+    const covU = (cov && !isNsfwCov) ? coverUrl(cov, "card") : "";
+    const thumbHtml = covU
+      ? `<img class="person-game-thumb" src="${esc(covU)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+      : isNsfwCov
+        ? `<span class="person-game-thumb is-nsfw" title="成人向封面已按规范隐藏">18+</span>`
+        : `<span class="person-game-thumb is-empty">${esc(monogramText(title))}</span>`;
+
+    const metaBits = [];
+    if (dev0) metaBits.push(esc(dev0));
+    if (Array.isArray(plats2) && plats2.length) metaBits.push(esc(plats2.join(" / ")));
+    if (Array.isArray(scoreTok) && scoreTok.length === 2) {
+      const [sk, sv] = scoreTok;
+      if (sk === "mc") metaBits.push(`MC ${esc(String(sv))}`);
+      else if (sk === "st") metaBits.push(`Steam ${esc(String(sv))}%`);
+      else if (sk === "vn") metaBits.push(`VNDB ${esc(String(sv))}`);
+    }
+    const metaLineHtml = metaBits.length ? `<div class="person-game-meta-line">${metaBits.join(" · ")}</div>` : "";
+
     const roleTags = (roleList || []).map(([rIdx, , , rawT, edH]) => {
       const lbl = creditRoleLabel(rIdx);
       const extra = (rawT && rawT.toLowerCase() !== lbl.toLowerCase() && rawT.length <= 36) ? ` (${rawT})` : "";
       const edS = edH ? ` [${edH}]` : "";
       return `<span class="badge badge-subtle">${esc(lbl + extra + edS)}</span>`;
     }).join(" ");
+
+    let charChipsHtml = "";
+    if (Array.isArray(charList) && charList.length) {
+      const safeChars = charList.filter(c => !c[3]);
+      const spoilChars = charList.filter(c => c[3]);
+      const renderCharPill = c => {
+        const [cDisp, cAlt, impIdx] = c;
+        const impLbl = charImpLabel(impIdx ?? 4);
+        return `<span class="char-role-pill imp-${Number(impIdx ?? 4)}" title="${esc(cAlt || cDisp)}"><span class="char-imp-tag">${esc(impLbl)}</span>${esc(cDisp)}</span>`;
+      };
+      const spHtml = spoilChars.length
+        ? `<details class="char-spoiler-fold"><summary>剧透角色 ×${spoilChars.length}</summary><div class="person-char-chips">${spoilChars.map(renderCharPill).join("")}</div></details>`
+        : "";
+      charChipsHtml = `<div class="person-char-chips">${safeChars.map(renderCharPill).join("")}${spHtml}</div>`;
+    }
+
     return `<tr class="person-game-row${isOwn ? " is-owned" : ""}">
       <td class="person-game-yr">${yr ? esc(String(yr)) : "—"}</td>
       <td class="person-game-title-cell">
         <a class="person-game-link" href="#work?id=${encodeURIComponent(wid)}">
-          ${covU ? `<img class="person-game-thumb" src="${esc(covU)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="person-game-thumb is-empty">${esc(monogramText(title))}</span>`}
+          ${thumbHtml}
           <span>
             <strong>${esc(title)}</strong>
             ${vnFlag === 1 ? ` <span class="badge badge-subtle" style="font-size:0.68rem">视觉小说</span>` : ""}
+            ${metaLineHtml}
           </span>
         </a>
       </td>
-      <td class="person-game-roles"><div class="person-game-roles-wrap">${roleTags}</div></td>
+      <td class="person-game-roles"><div class="person-game-roles-wrap">${roleTags}</div>${charChipsHtml}</td>
       <td class="person-game-status">
         ${isOwn ? `<span class="badge badge-owned">已拥有</span>` : `<span class="badge badge-subtle">未拥有</span>`}
         ${wins > 0 ? `<span class="badge badge-gold">获奖 ×${wins}</span>` : noms > 0 ? `<span class="badge badge-nom">提名 ×${noms}</span>` : ""}
       </td>
     </tr>`;
   }).join("");
+
+  const totalCharCount = works.reduce((acc, r) => acc + (Array.isArray(r[12]) ? r[12].length : 0), 0);
 
   document.title = `${disp} · 游戏创作者 · 游戏数据库`;
   container.innerHTML = `
@@ -18461,6 +18613,7 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
         ${detail.cc ? `<span class="badge badge-subtle">${esc(detail.cc)}</span>` : ""}
         ${lifeSpan ? `<span class="badge badge-subtle">${esc(lifeSpan)}</span>` : ""}
         <span class="badge badge-subtle">参与 ${works.length} 部作品</span>
+        ${totalCharCount > 0 ? `<span class="badge badge-subtle">关联 ${totalCharCount} 个配音角色</span>` : ""}
         ${liveOwnCount > 0 ? `<span class="badge badge-owned">已拥有 ${liveOwnCount} / ${works.length} 部</span>` : ""}
         ${totalWins > 0 ? `<span class="badge badge-gold">参与作品获奖 ×${totalWins}</span>` : ""}
       </div>
@@ -18476,30 +18629,33 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
       <div class="person-gameography-head">
         <h2>参与作品年表 <span class="badge badge-subtle">${sortedWorks.length} / ${works.length} 部</span></h2>
         <div class="person-gameography-controls">
-          <select id="person-own-filter" aria-label="收藏状态筛选">
+          <select id="person-own-filter" aria-label="作品范围筛选">
             <option value="all"${filtOwn === "all" ? " selected" : ""}>全部作品</option>
+            <option value="mainstream"${filtOwn === "mainstream" ? " selected" : ""}>仅主流游戏</option>
             <option value="unowned"${filtOwn === "unowned" ? " selected" : ""}>只看我尚未拥有（探索补课）</option>
             <option value="owned"${filtOwn === "owned" ? " selected" : ""}>只看我已拥有</option>
           </select>
-          <select id="person-tier-filter" aria-label="职责级别筛选">
-            <option value="all"${filtTier === "all" ? " selected" : ""}>全部职责（含配音与支持）</option>
+          <select id="person-tier-filter" aria-label="重要度与职责筛选">
+            <option value="all"${filtTier === "all" ? " selected" : ""}>全部职责与角色</option>
+            <option value="major"${filtTier === "major" ? " selected" : ""}>仅核心主创与主角·主要角色</option>
             <option value="core"${filtTier === "core" ? " selected" : ""}>仅核心制作岗位</option>
+            <option value="voice_lead"${filtTier === "voice_lead" ? " selected" : ""}>仅配音主角与主要角色</option>
           </select>
           <select id="person-sort-select" aria-label="作品排序">
             <option value="year_desc"${sortW === "year_desc" ? " selected" : ""}>按年份由新到旧</option>
             <option value="year_asc"${sortW === "year_asc" ? " selected" : ""}>按年份由旧到新</option>
-            <option value="prestige"${sortW === "prestige" ? " selected" : ""}>按获奖与影响力</option>
+            <option value="prestige"${sortW === "prestige" ? " selected" : ""}>按重要度与获奖优先</option>
           </select>
         </div>
       </div>
-      ${sortedWorks.length ? `
+      ${pgW.slice.length ? `
         <div class="data-table-wrap">
           <table class="data-table person-gameography-table">
             <thead>
               <tr>
                 <th style="width:64px">年份</th>
                 <th>作品</th>
-                <th>担任职务</th>
+                <th>担任职务与配音角色</th>
                 <th style="width:150px">收藏与荣誉</th>
               </tr>
             </thead>
@@ -18507,10 +18663,11 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
           </table>
         </div>
       ` : `<div class="empty-state">当前筛选条件下暂无作品。</div>`}
+      <div id="person-pagination" class="pagination"></div>
     </section>
   `;
 
-  const updatePersonParams = () => {
+  const updatePersonParams = (nextPage = 1) => {
     const np = new URLSearchParams();
     np.set("id", personId);
     if (activeRegion !== "cn") np.set("reg", activeRegion);
@@ -18520,11 +18677,13 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
     if (ov !== "all") np.set("own", ov);
     if (tv !== "all") np.set("tier", tv);
     if (sv !== "year_desc") np.set("sort", sv);
+    if (nextPage > 1) np.set("page", String(nextPage));
     navigate("person", np, true);
   };
-  $("#person-own-filter")?.addEventListener("change", updatePersonParams);
-  $("#person-tier-filter")?.addEventListener("change", updatePersonParams);
-  $("#person-sort-select")?.addEventListener("change", updatePersonParams);
+  $("#person-own-filter")?.addEventListener("change", () => updatePersonParams(1));
+  $("#person-tier-filter")?.addEventListener("change", () => updatePersonParams(1));
+  $("#person-sort-select")?.addEventListener("change", () => updatePersonParams(1));
+  renderPagination($("#person-pagination"), pgW.page, pgW.totalPages, nextP => updatePersonParams(nextP));
 }
 
 void boot();

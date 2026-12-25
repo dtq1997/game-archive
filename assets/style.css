@@ -3325,6 +3325,108 @@ a:hover { text-decoration: underline; }
 .person-game-status {
   white-space: nowrap;
 }
+.person-game-meta-line {
+  margin-top: 2px;
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.person-game-thumb.is-nsfw {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+.person-char-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.char-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.73rem;
+  line-height: 1.3;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+.char-role-pill.imp-0 {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+  font-weight: 600;
+}
+.char-role-pill.imp-1 {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+.char-role-pill.imp-2 {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+.char-role-pill.imp-3 {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #64748b;
+}
+.char-imp-tag {
+  font-size: 0.66rem;
+  font-weight: 700;
+  opacity: 0.85;
+}
+.char-spoiler-fold {
+  display: inline-block;
+  font-size: 0.73rem;
+  color: #64748b;
+}
+.char-spoiler-fold > summary {
+  cursor: pointer;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  list-style: none;
+  display: inline-block;
+}
+.people-role-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.people-role-tab {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.people-role-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.credits-voice-group {
+  margin-top: 10px;
+}
+.credits-voice-group-hdr {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-bottom: 6px;
+}
 
 @media (max-width: 1020px) {
   .detail-hero.has-mp-side {
