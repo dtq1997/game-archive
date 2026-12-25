@@ -2998,6 +2998,334 @@ a:hover { text-decoration: underline; }
   gap: 8px;
 }
 
+/* ============================================================================
+ * MobyGames-Grade Credits & People Graph Styles
+ * ============================================================================ */
+
+.people-match-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  color: #14532d;
+}
+.people-match-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid #86efac;
+  color: #166534;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.82rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.people-match-chip:hover {
+  background: #dcfce7;
+  text-decoration: none;
+}
+
+.credits-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.credits-panel-head h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.credits-panel-link {
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.credits-dept-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.credits-dept-row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.credits-dept-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+.credits-dept-label {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--ink-secondary);
+  padding-top: 5px;
+}
+.credits-dept-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.credit-person-chip {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color 0.14s, background 0.14s;
+  max-width: 100%;
+}
+.credit-person-chip.is-lead {
+  background: #fff;
+  border-color: #cbd5e1;
+}
+.credit-person-chip:hover {
+  border-color: #93c5fd;
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.credit-person-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.credit-person-sub {
+  margin-left: 5px;
+  font-size: 0.74rem;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.credit-person-role {
+  font-size: 0.73rem;
+  color: var(--ink-secondary);
+  line-height: 1.25;
+}
+.credit-ed-tag {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.69rem;
+}
+.credits-cast-fold {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-strong);
+}
+.credits-cast-fold > summary {
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  user-select: none;
+}
+
+.people-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+}
+.person-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  text-decoration: none;
+  color: var(--ink);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.person-card:hover {
+  border-color: #93c5fd;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  text-decoration: none;
+}
+.person-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.person-card-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-weight: 700;
+  font-size: 0.88rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.person-card-titles {
+  min-width: 0;
+  flex: 1;
+}
+.person-card-name {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.person-cc-tag {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--surface-alt);
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-left: 4px;
+}
+.person-card-sub {
+  font-size: 0.77rem;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person-card-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.person-card-samples {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: auto;
+}
+
+.person-aliases-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 0.82rem;
+}
+.person-collab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.person-collab-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  text-decoration: none;
+}
+.person-collab-chip:hover {
+  border-color: #93c5fd;
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.person-collab-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.person-collab-meta {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+}
+.person-gameography-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.person-gameography-head h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.person-gameography-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.person-gameography-controls select {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.83rem;
+  background: #fff;
+  max-width: 100%;
+}
+.person-game-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.person-game-link:hover strong {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.person-game-thumb {
+  width: 44px;
+  height: 28px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: #e2e8f0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #475569;
+}
+.person-game-roles-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.person-game-status {
+  white-space: nowrap;
+}
+
 @media (max-width: 1020px) {
   .detail-hero.has-mp-side {
     grid-template-columns: 200px minmax(0, 1fr);
@@ -3026,6 +3354,9 @@ a:hover { text-decoration: underline; }
   .wtax-row { grid-template-columns: 1fr; gap: 4px; }
   .tax-atlas-header, .tax-facet-sec, .tax-hero, .gseries-dir-header, .gseries-detail-hero { padding: 14px; }
   .series-strip-nav { padding: 10px; }
+  .credits-dept-row { grid-template-columns: 1fr; gap: 6px; }
+  .people-grid, .person-collab-grid { grid-template-columns: minmax(0, 1fr); }
+  .person-gameography-table th:nth-child(4), .person-gameography-table td:nth-child(4) { white-space: normal; }
 }
 @media (max-width: 639px) {
   .wtax-play-branch { padding: 4px 8px; border-radius: 8px; }

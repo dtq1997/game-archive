@@ -7,8 +7,8 @@
   <meta name="description" content="游戏作品与发行版本目录：整理历届行业、独立与专门游戏奖项记录、商店地区价格及个人收藏。">
   <title>游戏数据库</title>
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./assets/style.css?v=20261225-r4">
-  <script type="module" src="./assets/app.js?v=20261225-r4"></script>
+  <link rel="stylesheet" href="./assets/style.css?v=20261225-r12">
+  <script type="module" src="./assets/app.js?v=20261225-r12"></script>
 </head>
 <body>
   <header class="topbar">
@@ -23,6 +23,7 @@
           <a href="#releases" data-nav="releases">发行版本</a>
           <a href="#taxonomy" data-nav="taxonomy">分类目录</a>
           <a href="#series" data-nav="series">游戏系列</a>
+          <a href="#people" data-nav="people">创作者</a>
           <a href="#awards" data-nav="awards">历届奖项</a>
           <a href="#collection" data-nav="collection">个人收藏</a>
         </nav>
@@ -739,6 +740,14 @@
     <section id="view-series" class="view-section" hidden>
       <div id="series-container"></div>
     </section>
+
+    <!-- 9. 游戏创作者目录与个人档案专页 -->
+    <section id="view-people" class="view-section" hidden>
+      <div id="people-container"></div>
+    </section>
+    <section id="view-person" class="view-section" hidden>
+      <div id="person-container"></div>
+    </section>
   </main>
 
   <footer class="site-footer">
@@ -749,12 +758,14 @@
   <script>
     (function () {
       var raw = (location.hash || "#works").slice(1);
-      var view = (raw.split("?")[0] || "works").toLowerCase();
-      var valid = { works: "view-catalog", releases: "view-catalog", awards: "view-awards", collection: "view-collection", work: "view-work", release: "view-release", taxonomy: "view-taxonomy", tag: "view-tag", series: "view-series" };
+      var parts = raw.split("?");
+      var view = (parts[0] || "works").toLowerCase();
+      if (view === "people" && /(?:^|&)id=/.test(parts[1] || "")) view = "person";
+      var valid = { works: "view-catalog", releases: "view-catalog", awards: "view-awards", collection: "view-collection", work: "view-work", release: "view-release", taxonomy: "view-taxonomy", tag: "view-tag", series: "view-series", people: "view-people", person: "view-person" };
       var targetId = valid[view] || "view-catalog";
-      var navMap = { works: "works", releases: "releases", awards: "awards", collection: "collection", work: "works", release: "releases", taxonomy: "taxonomy", tag: "taxonomy", series: "series" };
+      var navMap = { works: "works", releases: "releases", awards: "awards", collection: "collection", work: "works", release: "releases", taxonomy: "taxonomy", tag: "taxonomy", series: "series", people: "people", person: "people" };
       var navKey = navMap[view] || "works";
-      var ids = ["view-catalog", "view-awards", "view-collection", "view-work", "view-release", "view-taxonomy", "view-tag", "view-series"];
+      var ids = ["view-catalog", "view-awards", "view-collection", "view-work", "view-release", "view-taxonomy", "view-tag", "view-series", "view-people", "view-person"];
       for (var i = 0; i < ids.length; i++) {
         var sec = document.getElementById(ids[i]);
         if (sec) sec.hidden = ids[i] !== targetId;
@@ -764,9 +775,11 @@
         "release-detail-container": "正在加载版本详情…",
         "taxonomy-container": "正在加载分类目录…",
         "tag-detail-container": "正在加载分类详情…",
-        "series-container": "正在加载游戏系列…"
+        "series-container": "正在加载游戏系列…",
+        "people-container": "正在加载创作者目录…",
+        "person-container": "正在加载创作者档案…"
       };
-      var phMap = { "view-work": "work-detail-container", "view-release": "release-detail-container", "view-taxonomy": "taxonomy-container", "view-tag": "tag-detail-container", "view-series": "series-container" };
+      var phMap = { "view-work": "work-detail-container", "view-release": "release-detail-container", "view-taxonomy": "taxonomy-container", "view-tag": "tag-detail-container", "view-series": "series-container", "view-people": "people-container", "view-person": "person-container" };
       var boxId = phMap[targetId];
       if (boxId) {
         var box = document.getElementById(boxId);
