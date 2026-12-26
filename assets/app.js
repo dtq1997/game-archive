@@ -10009,6 +10009,7 @@ function syncDynamicSelectOption(selEl, activeSet, exclSet, labelFn) {
 }
 
 function renderCollectionView(params) {
+  document.title = `${$('[data-nav="collection"]').textContent} · 游戏数据库`;
   const form = $("#coll-form");
   const kind = params.get("kind") ?? "";
   collMode = (params.get("mode") === "offers" || (kind && kind !== "game")) ? "offers" : "works";
@@ -14789,7 +14790,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           ? `<span class="badge badge-subtle">硬件与外设</span>`
           : `<span class="badge badge-steam-link">游戏本体</span>`;
 
-    const cleanDevs = dedupCaseInsensitiveList(detail.devs);
+    const cleanDevs = dedupCaseInsensitiveList(rawEdTuple?.[8] ?? detail.devs);
     const edLineageCtx = buildWorkLineageContextHtml(detail, wSum, parentWid);
     const edFallbackList = lastListHash.startsWith("#release") ? "#releases" : lastListHash;
     const edTargetBack = ROUTE_STACK.length >= 2 ? ROUTE_STACK[ROUTE_STACK.length - 2] : edFallbackList;
