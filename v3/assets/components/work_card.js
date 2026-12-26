@@ -1,0 +1,84 @@
+import { EDGE } from "../core/regional.js";
+import { CATALOG, fetchJson } from "../core/data.js";
+import { coverUrl, isPortraitHint, monogramText } from "../core/cdn.js";
+import { esc, line, acquisition, displayPrice, shortPlatforms, OFFER_KIND_LABELS, SHARE_LABELS } from "../core/format.js";
+import { releasePriceInfo } from "../core/prices.js";
+import { getWorkRatingScore } from "../core/scoring.js";
+import { versionAcqSortTuple } from "../core/sort.js";
+import { workResults } from "../core/filter.js";
+import { to, layoutOf } from "../core/router.js";
+import { page, icon } from "./ui.js";
+import { filterBar } from "./filter_bar.js";
+
+export function cover(code,title,hero=false) {
+  const aid = /^st:([0-9]+)$/.exec(code)?.[1];
+  const url = !aid && coverUrl(code,hero?"hero":"card");
+  return `<span class="cover ${!isPortraitHint(code)?"wide":""}" aria-hidden="true"${aid ? ` data-steam-cover="${aid}"` : ""}>
+    <span>${esc(monogramText(title))}</span>${url && /^https:\/\//.test(url) ?
+      `<img src="${esc(url)}" alt="" loading="${hero?"eager":"lazy"}" referrerpolicy="no-referrer">` : ""}</span>`;
+}
+// Bare Steam IDs omit the current image path. Resolve one page at a time
+// instead of guessing a header URL for every game, including delisted ones.
+const headers = new Map();
+export async function loadHeaders(main) {
+  const nodes = [...main.querySelectorAll("[data-steam-cover]")];
+  const ids = [...new Set(nodes.map(el=>el.dataset.steamCover))].filter(id=>!headers.has(id)).slice(0,60);
+  if (ids.length) {
+    try {
+      const data = await fetchJson(EDGE+"items?ids="+ids.join(","),5500);
+      for (const id of ids) {
+        const row = data.items?.[id];
+        if (row?.hd || row?.st===1) headers.set(id,coverUrl("st:"+id+(row.hd?"/"+row.hd:"")));
+      }
+    } catch (error) { console.warn("Steam 封面路径读取失败",error.message); }
+  }
+  for (const node of nodes) {
+    const url = headers.get(node.dataset.steamCover);
+    if (!url || !node.isConnected) continue;
+    const img = new Image();
+    img.alt = "";
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    img.src = url;
+    node.append(img);
+  }
+}
+document.addEventListener("error",e=>{
+  if (e.target.matches?.(".cover img")) e.target.remove();
+},true);
+
+export const ownedMark = (status) => status==="owned" ? `<span class="owned">${icon("check")}已拥有</span>` : status==="borrowed_family" ? "家庭借入" : "";
+export function workCard(w, result, options={}) {
+  const rating = getWorkRatingScore(w);
+  const own = w.ownVers.length > 0;
+  const mark = ownedMark(own ? "owned" : w.borrowedVers.length ? "borrowed_family" : "");
+  const acquired = options.collection || result.sort.startsWith("acq");
+  const requested = options.prices || /^(price|disc)/.test(result.sort);
+  const price = !acquired || requested ? result.price(w) : null;
+  const showPrice = requested || !own || price?.discPct;
+  const versions = result.versions(w);
+  const selected = acquired && versionAcqSortTuple(versions,result.sort==="acq_asc"?"asc":"desc")[3];
+  const status = selected ? esc(line(CATALOG.stores[selected[0]],acquisition(selected[4],selected[5]))) : mark;
+  const meta = line(w.year, w.genres[0] || shortPlatforms(w.plats.slice(0,3)));
+  const extra = options.note?.(w);
+  return `<a class="card" href="${to("work",w.id)}" data-wid="${esc(w.id)}">
+    ${cover(w.cov,w.title)}
+    <span class="caption"><span class="card-name"><strong>${esc(w.title)}</strong></span>
+    <span class="card-meta">${esc(meta)}${rating>0 ? `<b title="综合口碑">${rating.toFixed(1)}</b>` : ""}</span>
+    ${extra?`<span class="credit-note">${esc(extra)}</span>`:""}</span>
+    <span class="card-foot">${status}${showPrice && price ? `<span class="price" title="${esc(CATALOG.stores[price.store])}">${esc(displayPrice(price))}</span>` : ""}</span></a>`;
+}
+export function releaseCard(r,batch) {
+  const meta = line(CATALOG.stores[r.store],r.year,OFFER_KIND_LABELS[r.kind]);
+  return `<a class="card" href="${to("release",r.id)}">
+    ${cover(r.cov,r.name)}<span class="caption"><strong>${esc(r.name)}</strong><span class="card-meta">${esc(meta)}</span>
+    <small>${esc(line(shortPlatforms(r.systems),SHARE_LABELS[r.shareMode]))}</small></span>
+    <span class="card-foot">${ownedMark(r.ownSt)} ${esc(acquisition(r.acqAt,r.acqOrd))}<span class="price">${esc(displayPrice(releasePriceInfo(r,batch)))}</span></span></a>`;
+}
+
+export async function workList(ctx,pool,options={}) {
+  const result = await workResults(ctx,pool,options);
+  const layout = layoutOf(ctx,options.layout);
+  const prices = options.prices || result.hasDeal;
+  return filterBar(ctx,result.items.length,options) + page(ctx,result.items,w => workCard(w,result,{...options,prices}),layout,layout==="grid"?36:24);
+}

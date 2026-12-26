@@ -1,0 +1,110 @@
+import { CATALOG, confirmedOffers, resolveWorks, WORK_BY_ID, entity, companies, json, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId } from "../core/data.js";
+import { detailPrices } from "../core/regional.js";
+import { to } from "../core/router.js";
+import { esc, line, shortPlatforms, REL_LABELS, unique } from "../core/format.js";
+import { cover, ownedMark } from "../components/work_card.js";
+import { section, missing, detailBack } from "../components/ui.js";
+import { creditsPanel } from "../components/credits_panel.js";
+import { editionMatrix, lowest } from "../components/edition_matrix.js";
+import { infobox, needsCompanyIndex } from "../components/infobox.js";
+import { timeline } from "./series.js";
+import { honors } from "./awards.js";
+
+function firstPlatforms(w,d) {
+  if (!w.year) return w.plats;
+  const year = String(w.year);
+  const first = d.date?.startsWith(year) ? d.date.slice(0,10) : year;
+  if (!d.editions?.length) return unique(d.offers.filter(o=>o.role==="base_game" && String(o.year)===year).flatMap(o=>o.systems||[]));
+  const systems = [];
+  for (const ed of d.editions||[]) {
+    const dated = (ed[6]||[]).filter(r=>r[1]);
+    if (dated.length) systems.push(...dated.filter(r=>r[1].startsWith(first)).map(r=>r[0]));
+    else if (ed[2]==="original" && ed[3]?.startsWith(first)) systems.push(...ed[4]||[]);
+  }
+  return unique(systems);
+}
+function workHeader(w,d) {
+  const original = [d.orig,d.en,w.subtitle].find(n=>n && n!==w.title);
+  const platforms = firstPlatforms(w,d);
+  const allTags = (d.tax||[]).map(([num])=>TAXON_BY_NUM.get(num)).filter(n=>n && !["device","form"].includes(n.facet));
+  const tags = allTags.filter(t=>!allTags.some(n=>n.parentId===t.id));
+  const links = tags.slice(0,3).map(n=>`<a href="${to("tag",n.id)}">${esc(n.shortZh)}</a>`);
+  const media = line(w.mc&&"Metacritic "+w.mc,w.oc&&"OpenCritic "+w.oc);
+  const players = line(w.spct!=null&&"Steam "+w.spct+"% 好评",w.vndb&&"VNDB "+w.vndb/100);
+  const prizes = line(w.wins&&w.wins+" 次获奖",w.noms&&w.noms+" 条荣誉记录");
+  const stores = unique(w.ownVers.map(v=>CATALOG.stores[v[0]]));
+  const ownership = stores.length ? ownedMark("owned")+" "+esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭借入" : "未拥有";
+  return `<header class="hero">${cover(w.cov,w.title,true)}<div class="hero-body">
+    <h1>${esc(w.title)}</h1><p class="original">${esc(line(original,w.year,shortPlatforms(platforms)))}</p>
+    <div class="hero-tags">${links.join("")}</div>
+    <div class="reputation">${[media,players,prizes].filter(Boolean).map(v=>`<span>${esc(v)}</span>`).join("")}</div>
+    <div class="status"><span>${ownership}</span><span data-best="${esc(w.id)}">${lowest(w)}</span></div>
+    </div></header>`;
+}
+export function related(d) {
+  const series = (d.series||[]).map(([id,name])=>{
+    const s = GAME_SERIES_BY_ID.get(id);
+    return s ? `<h3><a href="${to("series",id)}">${esc(name)} ↗</a></h3>${timeline(s,d.id)}`:"";
+  });
+  const info = new Map((d.rel_works||[]).map(r=>[r.id,r]));
+  const rels = (d.rels||[]).map(([id,title,rel,dir])=>{
+    const type = REL_LABELS[rel]?.[dir] || ({spiritual_successor:["精神前作","精神续作"],same_universe:["同一世界观","同一世界观"]})[rel]?.[dir];
+    if (!type) return "";
+    const r = info.get(id);
+    const extra = line(r?.yr,shortPlatforms(r?.plats),r?.w && r.w+" 次获奖");
+    return `<a class="pair" href="${to("work",id)}"><span>${type}</span>${esc(WORK_BY_ID.get(id)?.title||title)}<small>${esc(extra)}</small></a>`;
+  });
+  if (d.steam_rel) {
+    const [,aid,code,title,state] = d.steam_rel;
+    const kind = ({1:"重制版",5:"加强版",4:"正式版"})[code] || "系列续作";
+    rels.push(`<a class="pair" href="${to("release","steam:app:"+aid)}"><span>Steam ${kind}</span>${esc(title)} ${state===3?"即将发售":""}</a>`);
+  }
+  return section("系列脉络",series.join("")+rels.join(""));
+}
+export function addons(d,currentId="") {
+  const items = (d.addons||[]).filter(([id,store])=>makeReleaseId(store,id)!==currentId);
+  if (!items.length) return "";
+  return `<details><summary>附加内容 (${items.length})</summary>${items.map(([id,store,,name,year,,status,acq])=>
+    `<a class="pair" href="${to("release",makeReleaseId(store,id))}">${esc(line(year,name))} ${ownedMark(status)} ${esc(acq)}</a>`).join("")}</details>`;
+}
+async function credits(wid) {
+  try {
+    const data = await entity("credits",wid);
+    if (!data || ![data.k,data.c,data.v].some(rows=>rows?.length)) return "";
+    return creditsPanel(data,await json("people/index"));
+  } catch (error) {
+    return `<p class="muted" role="alert">制作人员读取失败. ${esc(error.message)}</p>`;
+  }
+}
+async function facts(d,w) {
+  if (!needsCompanyIndex(d)) return infobox(d,w);
+  let index;
+  try {
+    index = await companies();
+  } catch (error) {
+    console.warn("厂商链接读取失败",error);
+  }
+  return infobox(d,w,index);
+}
+export async function render(ctx) {
+  const {id} = ctx;
+  const wid = CATALOG.work_redirects[id] || CATALOG.ed_wids[id] || id;
+  const [w] = await resolveWorks([wid]);
+  if (!w) {
+    const legacy = /^work:(?:(steam|gog)-([1-9][0-9]*)|switch-(?:ns_jp-)?([0-9a-f]{16}|700[0-9]{11}))$/.exec(wid);
+    if (!legacy) return missing("works");
+    const rid = makeReleaseId(legacy[1]||"nintendo_eshop",legacy[2]||legacy[3]);
+    return (await import("./release.js")).render({...ctx,id:rid});
+  }
+  const detail = await entity("works",wid,w.shard);
+  if (!detail) return missing("works");
+  const d = {...detail,id:wid};
+  d.offers = await confirmedOffers(d);
+  const [staff,info,awards] = await Promise.all([credits(wid),facts(d,w),honors(d),detailPrices(ctx,d.offers)]);
+  const intro = section("作品介绍",(d.desc || d.origin || "").split(/\n+/).filter(Boolean).map(t=>`<p>${esc(t)}</p>`).join(""),"prose");
+  const terms = unique((d.tax||[]).map(([n])=>TAXON_BY_NUM.get(n))).map(n=>`<a href="${to("tag",n.id)}">${esc(n.nameZh)}</a>`);
+  const tax = terms.length?section("分类",`<div class="tag-links">${terms.join("")}</div>`):"";
+  return detailBack()+workHeader(w,d)+`<div class="columns"><div class="reading">
+    ${intro}${editionMatrix(d)}${addons(d)}${staff}${related(d)}${awards}${tax}
+    </div>${info}</div>`;
+}

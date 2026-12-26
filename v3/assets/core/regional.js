@@ -1,0 +1,161 @@
+import { LIVE, MULTISTORE_PRICES, fetchJson, priceLows } from "./data.js";
+import { activeRegion, REGION_META, REGION_KEYS, SWITCH_NATIVE_REGS, effSteamLiveReg, switchNsuidForMarket } from "./regions.js";
+import { fmtNum } from "./format.js";
+import { currentQuote, rememberQuote } from "./prices.js";
+
+export const EDGE = "https://game-archive-live.dtq-game-archive.workers.dev/v1/";
+
+function missingStores(f,reg) {
+  const stores = [];
+  if (!REGION_KEYS.includes(effSteamLiveReg(reg))) stores.push("steam");
+  if (!["cn","us"].includes(reg)) stores.push("gog");
+  if (SWITCH_NATIVE_REGS.has(reg) && !["hk","jp","us"].includes(reg)) stores.push("nintendo_eshop");
+  return stores.filter(s=>!f || (!f.xstores.has(s) && (!f.stores.size || f.stores.has(s))));
+}
+function steamQuote(item,cc) {
+  const raw = item?.px?.[cc] ?? item?.p?.[cc];
+  if (Array.isArray(raw)) return {st:1,f:raw[0],o:raw[1],d:raw[2],e:raw[3]};
+  if (typeof raw==="number") {
+    if (raw===0) return {st:0};
+    if (raw===2) return {st:1,pk:"noprice"};
+    if (raw>0) return {st:1,f:raw===1?0:raw};
+  }
+  return raw;
+}
+async function requestBatch(store,ids,reg,batch) {
+  const steam = store==="steam", cc = steam ? effSteamLiveReg(reg) : reg;
+  const query = new Map();
+  for (const id of ids) {
+    if (!batch && currentQuote(store,id,cc)) continue;
+    const key = store==="nintendo_eshop" && switchNsuidForMarket(MULTISTORE_PRICES.switch[id],cc);
+    query.set(id,key || id);
+  }
+  if (!query.size) return;
+  const params = new URLSearchParams({cc,ids:[...new Set(query.values())].join(",")});
+  if (!steam) params.set("store",store);
+  const data = await fetchJson(EDGE+(steam?"items?":"multistore-items?")+params,5500);
+  if (!data.ok || !data.items || data.extra_ok===false || data.is_ref_market || (data.market && data.market!==cc)) return;
+  if (data.ts && Date.now()/1000-data.ts>300) return;
+  for (const [id,key] of query) {
+    const item = data.items[key];
+    const c = steam ? steamQuote(item,cc) : item;
+    if (c?.st==null || c.st===-1 || c.isRefMarket || c.isCatalogFallback || (c.priceReg && c.priceReg!==cc)) continue;
+    if (c.nsuid && /^700\d{11}$/.test(key) && String(c.nsuid)!==key) continue;
+    if (batch) batch[store].set(id,c);
+    else rememberQuote(store,id,cc,c);
+  }
+}
+
+async function refresh(ctx,batches,reg,batch) {
+  const entries = Object.entries(batches).filter(([,ids])=>ids.size);
+  if (!entries.length) return;
+  const name = REGION_META[reg].name;
+  ctx.pending?.("正在查询"+name+"商店报价…");
+  const outcome = await Promise.allSettled(entries.map(([store,ids])=>requestBatch(store,ids,reg,batch)));
+  const error = outcome.find(r=>r.status==="rejected")?.reason;
+  if (batch) {
+    if (error) ctx.priceError = error.message;
+    return;
+  }
+  let available=0, requested=0;
+  for (const [store,ids] of entries) {
+    const cc = store==="steam" ? effSteamLiveReg(reg) : reg;
+    for (const id of ids) {
+      requested++;
+      if (currentQuote(store,id,cc)) available++;
+    }
+  }
+  ctx.coverage = available
+    ? name+"商店已返回 "+available+" / "+requested+" 项查询结果."
+    : name+"商店报价未取得"+(error?" ("+error.message+")":"")+". 该区价格覆盖不完整.";
+}
+
+export async function detailPrices(ctx,offers) {
+  const region = activeRegion;
+  const batches = Object.fromEntries(missingStores(null,region).map(s=>[s,new Set()]));
+  for (const {store,ext,rid} of offers) {
+    const ids = batches[store];
+    if (!ids || !ext || ids.size>=(store==="steam"?4:6)) continue;
+    ids.add(rid?.startsWith("steam:bundle:") ? "b:"+rid.slice(13) : String(ext));
+  }
+  await Promise.all([refresh(ctx,batches,region),offers.some(o=>o.store==="steam") &&
+    priceLows().catch(()=>{ctx.historyError="史低记录未取得."})]);
+}
+
+// Keep progress for paging and returning from details, within the quote lifetime.
+const lists = new Map();
+export async function cataloguePrices(ctx,f,candidates) {
+  const region = activeRegion;
+  const stores = missingStores(f,region);
+  if (!stores.length && !ctx.priceWarning) { f.batch = {}; return; }
+  const p = new URLSearchParams(ctx.p);
+  for (const k of ["page","layout","reg"]) p.delete(k);
+  p.sort();
+  const key = ctx.view+"?"+region+"&"+p;
+  for (const [k,list] of lists) if (list.until<=Date.now()) lists.delete(k);
+  const previous = lists.get(key);
+  const batch = previous?.batch || Object.fromEntries(stores.map(s=>[s,new Map()]));
+  f.batch = batch;
+  const requests = Object.fromEntries(stores.map(s=>[s,new Set()]));
+  const retry = ctx.priceAction==="retry";
+  const fetchMore = !previous || ctx.priceAction==="next";
+  for (const [store,raw] of candidates()) {
+    const ids = requests[store];
+    if (!ids || !raw) continue;
+    const id = String(raw), seen = batch[store].has(id);
+    if (seen && (!retry || batch[store].get(id))) continue;
+    if (ids.has(id)) continue;
+    if (ids.size < (store==="steam"?60:12) && (seen ? retry : fetchMore)) ids.add(id);
+    else if (!seen) {
+      ctx.morePrices = true;
+      if (stores.length===1) break;
+    }
+  }
+  for (const store of stores) for (const id of requests[store]) batch[store].set(id,null);
+  await refresh(ctx,requests,region,batch);
+  lists.set(key,{batch,until:previous?.until || Date.now()+300000});
+  let returned = 0, requested = 0;
+  for (const store of stores) for (const quote of batch[store].values()) {
+    requested++;
+    if (quote) returned++;
+  }
+  if (!requested) return;
+  ctx.coverage = REGION_META[region].name+"商店"+(returned ? "已返回 "+fmtNum(returned)+" 项报价." :
+    "报价未取得"+(ctx.priceError ? " ("+ctx.priceError+")" : "")+".");
+  ctx.retryPrices = returned < requested;
+}
+
+export function candidateCoverage(ctx,total,unknown,unit) {
+  if (!ctx.coverage && !ctx.priceWarning) return;
+  ctx.partial = unknown > 0;
+  if (!ctx.partial) ctx.morePrices = ctx.retryPrices = false;
+  ctx.coverage = (total===unknown && ctx.coverage ? ctx.coverage+" " : REGION_META[activeRegion].name+"区 ") +
+    "已核实 "+fmtNum(total-unknown)+" / "+fmtNum(total)+" "+unit+"候选.";
+}
+
+export function priceNote(main,ctx) {
+  const count = main.querySelector(".result-count");
+  const target = count || main.querySelector(".hero .status");
+  if (!target) return;
+  const store = main.querySelector(".infobox [data-quote]")?.dataset.quote.split(":")[0];
+  const catalogue = count && (ctx.priceFiltered || main.querySelector(".card .price:not(:empty)"));
+  const snapshots = [];
+  if ((catalogue && (!ctx.coverage || REGION_KEYS.includes(activeRegion))) || (store==="steam" && !ctx.coverage))
+    snapshots.push("Steam "+LIVE.updated_at.slice(0,10));
+  if (MULTISTORE_PRICES?.updated && !ctx.coverage && (catalogue || ["gog","nintendo_eshop"].includes(store)))
+    snapshots.push((store ? (store==="gog"?"GOG ":"Switch ") : "GOG / Switch ")+MULTISTORE_PRICES.updated);
+  const dates = snapshots.length ? "价格快照　"+snapshots.join(" · ") : "";
+  const text = [ctx.coverage,ctx.priceWarning,ctx.historyError,dates].filter(Boolean).join(" ");
+  if (!text) return;
+  const note = document.createElement("small");
+  note.className = "price-note muted";
+  note.textContent = text;
+  if (ctx.morePrices || (ctx.retryPrices && !main.querySelector("#retry"))) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.prices = ctx.morePrices ? "next" : "retry";
+    button.textContent = ctx.morePrices ? "继续查询下一批" : "重新查询";
+    note.append(button);
+  }
+  target.append(note);
+}
