@@ -192,29 +192,29 @@ const OFFER_KIND_LABELS = {
   bundle: "合集或完全版",
   edition_bundle: "豪华版或套装",
   dlc_work: "独立参评 DLC",
-  dlc: "DLC 与追加内容",
-  dlc_substantive: "DLC 与玩法扩展",
-  dlc_minor: "外观与附加道具",
+  dlc: "追加内容",
+  dlc_substantive: "扩展 DLC",
+  dlc_minor: "外观道具",
   soundtrack: "游戏原声带",
   demo: "试玩版",
-  other: "工具与其他商品",
+  other: "其他商品",
 };
 
 const RELEASE_KIND_BADGES = {
   game: ["游戏本体", "badge-steam-link"],
-  dlc_substantive: ["DLC 与玩法扩展", "badge-dlc"],
-  dlc: ["DLC 与追加内容", "badge-dlc"],
+  dlc_substantive: ["扩展 DLC", "badge-dlc"],
+  dlc: ["追加内容", "badge-dlc"],
   soundtrack: ["游戏原声带", "badge-music"],
-  bundle: ["合集与捆绑包", "badge-bundle"],
-  dlc_minor: ["外观与附加道具", "badge-subtle"],
+  bundle: ["合集包", "badge-bundle"],
+  dlc_minor: ["外观道具", "badge-subtle"],
   demo: ["试玩版", "badge-nom"],
-  other: ["工具与其他商品", "badge-subtle"],
+  other: ["其他商品", "badge-subtle"],
 };
 
 const ADDON_KIND_BADGES = {
-  dlc_substantive: ["玩法扩展与剧情 DLC", "badge-dlc"],
+  dlc_substantive: ["扩展 DLC", "badge-dlc"],
   soundtrack: ["游戏原声带", "badge-music"],
-  dlc_minor: ["外观与附加道具", "badge-subtle"],
+  dlc_minor: ["外观道具", "badge-subtle"],
 };
 
 const DOM_KEYS = [
@@ -222,21 +222,21 @@ const DOM_KEYS = [
   "audio_performance", "tech_engineering", "indie_impact", "genre_platform",
 ];
 const DOM_INDEX = Object.fromEntries(DOM_KEYS.map((k, i) => [k, i]));
-const DOM_SHORT_ZH = ["综合大奖", "游戏设计", "叙事", "美术", "音乐", "技术", "独立与社会议题", "类型与平台"];
+const DOM_SHORT_ZH = ["综合大奖", "玩法设计", "剧本角色", "美术动画", "音乐演出", "技术工程", "独立游戏 / 首作 / 社会议题", "分类奖"];
 
 const SPEC_TAG_DEFS = [
   ["puzzle_craft", "谜题设计"],
-  ["control_feel", "操控与手感"],
-  ["system_altctrl", "系统机制与特殊控制器"],
-  ["interactive_music", "互动配乐与音效"],
-  ["horror", "恐怖与惊悚游戏"],
-  ["vr_xr", "VR 与扩展现实"],
-  ["tabletop_strategy", "数字桌游与策略游戏"],
-  ["adventure_if", "互动小说与冒险游戏"],
+  ["control_feel", "操控手感"],
+  ["system_altctrl", "系统机制 / 特殊控制器"],
+  ["interactive_music", "互动音频"],
+  ["horror", "恐怖惊悚游戏"],
+  ["vr_xr", "VR / XR"],
+  ["tabletop_strategy", "数字桌游 / 策略游戏"],
+  ["adventure_if", "互动小说 / 冒险游戏"],
   ["rpg_craft", "角色扮演游戏"],
   ["accessibility", "无障碍设计"],
-  ["localization", "翻译与本地化"],
-  ["underrated_youth", "被低估作品与少儿评选"],
+  ["localization", "本地化"],
+  ["underrated_youth", "被低估作品 / 少儿评选"],
 ];
 const SPEC_TAG_INDEX = Object.fromEntries(SPEC_TAG_DEFS.map(([k], i) => [k, i]));
 
@@ -287,7 +287,7 @@ const STORE_CHIP_LABELS = {
   ea_app: "EA / PC 启动器",
   no_steam: "无 Steam 版",
   steam_lineage: "重制或续作在 Steam",
-  retro_archival: "老主机与历史作品",
+  retro_archival: "历史老主机",
 };
 
 const FACET_CHIP_LABELS = {
@@ -302,17 +302,17 @@ const FACET_CHIP_LABELS = {
   },
   dom: {
     "cons:any": "同类别获 ≥2 个奖项认可",
-    "cons:design_innovation": "设计获 ≥2 个奖项认可",
-    "cons:narrative_character": "叙事获 ≥2 个奖项认可",
-    "cons:visual_art": "美术获 ≥2 个奖项认可",
-    "cons:audio_performance": "音乐获 ≥2 个奖项认可",
+    "cons:design_innovation": "玩法设计获 ≥2 个奖项认可",
+    "cons:narrative_character": "剧本角色获 ≥2 个奖项认可",
+    "cons:visual_art": "美术动画获 ≥2 个奖项认可",
+    "cons:audio_performance": "音乐演出获 ≥2 个奖项认可",
     "cons:goty_grand": "综合大奖获 ≥2 个奖项认可",
-    "dom:design_innovation": "类别：设计与创新",
-    "dom:narrative_character": "类别：叙事与角色",
-    "dom:visual_art": "类别：美术与动画",
-    "dom:audio_performance": "类别：音乐与表演",
-    "dom:tech_engineering": "类别：技术与工程",
-    "dom:indie_impact": "类别：独立与社会议题",
+    "dom:design_innovation": "类别：玩法设计",
+    "dom:narrative_character": "类别：剧本角色",
+    "dom:visual_art": "类别：美术动画",
+    "dom:audio_performance": "类别：音乐演出",
+    "dom:tech_engineering": "类别：技术工程",
+    "dom:indie_impact": "类别：独立游戏 / 首作 / 社会议题",
     "dom:goty_grand": "类别：综合大奖",
     "pool:igf_snubbed": "曾报名 IGF 但未入围",
     "pool:igf_multi": "参加过至少两届 IGF",
@@ -325,7 +325,7 @@ const FACET_CHIP_LABELS = {
     "pool:cerebral_warp": "Cerebral 解谜节或 Warp Door",
     "pool:thinky_essential": "Thinky 入门推荐代表作",
     "pool:ifdb_alltime": "互动小说票选 Top 50",
-    "pool:designer_lineage": "设计灵感与玩家自制战役",
+    "pool:designer_lineage": "设计灵感 / 自制战役",
     ...Object.fromEntries(SPEC_TAG_DEFS.map(([k, v]) => [`tag:${k}`, `方向：${v}`])),
   },
   qual: {
@@ -342,19 +342,26 @@ const FACET_CHIP_LABELS = {
   },
   rkind: {
     game: "游戏本体",
-    dlc_substantive: "DLC 与玩法扩展",
+    dlc_substantive: "扩展 DLC",
     soundtrack: "游戏原声带",
-    bundle: "合集与捆绑包",
-    dlc_minor: "外观与附加道具",
+    bundle: "合集包",
+    dlc_minor: "外观道具",
     demo: "试玩版",
-    other: "工具与其他商品",
+    other: "其他商品",
   },
   prod: {
     game: "单独发售",
     dlc: "作为 DLC 发售",
     comp: "收录于合集",
   },
+  lang: { hans: "官方简中", hant: "官方繁中", audio: "中文配音", zh: "含中文" },
+  drm: {
+    free: "有无 DRM 版本",
+    no_denuvo: "排除已知 Denuvo",
+    offline: "排除已知全程联网",
+  },
   deal: {
+    low: "平史低或新史低",
     sale: "打折中",
     sale_50: "五折及以下",
     sale_75: "二五折及以下",
@@ -374,11 +381,11 @@ const FACET_CHIP_LABELS = {
     "grp:study": "深度报告或拆解",
     "grp:dev_talk": "GDC 等开发报告",
     "grp:design_essay": "GMTK 等视频拆解",
-    "grp:monograph_canon": "专著与经典书单",
+    "grp:monograph_canon": "典藏书目",
     "grp:som": "谜之声",
     "grp:dunkey": "游戏驴子",
     "grp:connoisseur_pick": "播主视频推荐",
-    "grp:showcase_direct": "官方直面会与独立展映",
+    "grp:showcase_direct": "直面会 / 独立展映",
     "grp:any": "任一专题、书单或视频收录",
   },
   mp: {
@@ -685,11 +692,11 @@ function renderOfferMpRowTag(o, showAlways = false) {
 }
 
 const RES_GROUP_LABELS = {
-  dev_talk: "开发者回顾与行业报告",
-  design_essay: "深度机制与文化视频拆解",
-  monograph_canon: "游戏专著、经典书单、博物馆展览与满分殿堂",
-  connoisseur_pick: "播主实况与评测推荐",
-  showcase_direct: "官方直面会与独立展映",
+  dev_talk: "开发回顾",
+  design_essay: "机制解析",
+  monograph_canon: "典藏书目",
+  connoisseur_pick: "播主推荐",
+  showcase_direct: "直面会 / 独立展映",
 };
 const RES_GROUP_BITS = {
   dev_talk: 1,
@@ -701,7 +708,7 @@ const RES_GROUP_BITS = {
   study: 64,
   dunkey: 128,
 };
-const RES_ROLE_LABELS = ["以本作为主题", "重点案例", "书单、榜单与展映", "实况或评测推荐", "片段提及"];
+const RES_ROLE_LABELS = ["以本作为主题", "重点案例", "入选记录", "实况或评测推荐", "片段提及"];
 
 let CATALOG = null;
 let CATALOG_PARTIAL = false;
@@ -3749,7 +3756,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     }
     let f = row[2], o = row[6] > 0 ? row[6] : null, d = row[7] ?? 0, e = row[8] ?? 0, l = row[9] ?? 0;
     if (d > 0 && e > 0 && e <= Math.floor(Date.now() / 1000)) { f = o > 0 ? o : f; o = null; d = 0; e = 0; l = 0; }
-    return { reg, status: "live", onlyHere: false, anyLive: true, priceKind: d > 0 ? "sale" : "regular", finalVal: f, origVal: o, discPct: d, endTs: e, lowFlag: l, spct: spct1, scnt: scnt1, deck: deck1 };
+    return { steamId: sAid, reg, status: "live", onlyHere: false, anyLive: true, priceKind: d > 0 ? "sale" : "regular", finalVal: f, origVal: o, discPct: d, endTs: e, lowFlag: l, spct: spct1, scnt: scnt1, deck: deck1 };
   }
 
   // v3 4-Region schema: [0:mask8(cn|hk<<2|jp<<4|us<<6), 1:spct, 2:scnt, 3:deck, 4:cn_p, 5:hk_p, 6:jp_p, 7:us_p, ?8:knownBits]
@@ -3837,7 +3844,7 @@ function getSteamRegionInfo(aid, reg = activeRegion, fallbackStCode = 1) {
     reg, status: "live", onlyHere, anyLive,
     priceKind: discPct > 0 ? "sale" : "regular",
     isCatalogFallback: isSnapFallback,
-    finalVal, origVal, discPct, endTs, lowFlag,
+    steamId: sAid, finalVal, origVal, discPct, endTs, lowFlag,
     spct, scnt, deck,
   };
 }
@@ -4463,7 +4470,7 @@ function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
       shard, st: null, stAll: [], msAll: [], nso: [], awMask: 0, seriesIds: [], domCounts: null, maxDomOrgs: 0, hl: [],
       specMask: 0, specHl: null, poolMask: 0, poolTags: [],
       resSeriesIds: [], resGroupMask: 0,
-      mpPacked,
+      mpPacked, support: row[15] || 0,
       ptMain, ptMode, ptBucket, ptLow, ptSig,
       reachPacked, reachTier, reachScore, reachNh,
       acq: acq ?? null, acqMask: acqMask ?? 0,
@@ -4566,7 +4573,7 @@ function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
     poolTags: pTags,
     resSeriesIds,
     resGroupMask,
-    mpPacked,
+    mpPacked, support: row[38] || 0,
     ptMain, ptMode, ptBucket, ptLow, ptSig,
     reachPacked, reachTier, reachScore, reachNh,
     acq: acq ?? null,
@@ -4990,8 +4997,16 @@ function renderWorkReachKvHtml(detail, summary) {
   return `<div style="grid-column: 1 / -1"><dt>知名度</dt><dd><strong>${esc(lbl)}</strong>${tail}</dd></div>`;
 }
 
+function matchesSupport(bits, f) {
+  const lang = v => Boolean(bits & ({ hans: 1, hant: 2, audio: 4, zh: 15 }[v] || 0));
+  const drm = v => v === "free" ? Boolean(bits & 16)
+    : v === "no_denuvo" ? !(bits & 32) : v === "offline" && !(bits & 128);
+  return (!f.langs?.size || [...f.langs].some(lang)) && (!f.xlangs?.size || ![...f.xlangs].some(lang))
+    && (!f.drms?.size || [...f.drms].every(drm)) && (!f.xdrms?.size || [...f.xdrms].every(v => !drm(v)));
+}
+
 function matchesSingleWorkPreds(w, f, skipYear = false) {
-  if (!w) return false;
+  if (!w || !matchesSupport(w.support, f)) return false;
   const serSet = f.seriesSet instanceof Set ? f.seriesSet : (f.series ? new Set([f.series]) : new Set());
   const xserSet = f.xseries instanceof Set ? f.xseries : new Set();
   const awSet = f.awards instanceof Set ? f.awards : (f.award ? new Set([f.award]) : new Set());
@@ -5132,6 +5147,11 @@ function matchesDealVal(inf, deal, allowRefMarket = false) {
   if (!inf) return false;
   const effLive = allowRefMarket ? inf.status === "live" : (inf.localStatus ?? inf.status) === "live";
   if (!effLive) return false;
+  if (deal === "low") {
+    const low = inf.steamId && PRICE_LOWS?.steam?.[inf.steamId]?.[inf.reg]?.[0];
+    return !inf.isCatalogFallback && inf.discPct > 0 && inf.finalVal > 0
+      && Number.isFinite(low) && inf.finalVal <= low;
+  }
   if (deal === "sale") return inf.discPct > 0;
   if (deal === "sale_50") return inf.discPct >= 50;
   if (deal === "sale_75") return inf.discPct >= 75;
@@ -5821,6 +5841,10 @@ function parseFacetsFromParams(viewName, params) {
     xprods: splitCsvSet(params.get("xprod")),
     avails: splitCsvSet(params.get("avail")),
     xavails: splitCsvSet(params.get("xavail")),
+    langs: splitCsvSet(params.get("lang")),
+    xlangs: splitCsvSet(params.get("xlang")),
+    drms: splitCsvSet(params.get("drm")),
+    xdrms: splitCsvSet(params.get("xdrm")),
     deals: splitCsvSet(params.get("deal")),
     xdeals: splitCsvSet(params.get("xdeal")),
     owns: splitCsvSet(rawOwn),
@@ -5895,11 +5919,16 @@ function parseFacetsFromParams(viewName, params) {
     }
   }
 
+  if (mode !== "works") {
+    for (const set of [f.langs, f.xlangs, f.drms, f.xdrms]) set.clear();
+    f.deals.delete("low");
+    f.xdeals.delete("low");
+  }
   // Ensure disjoint positive vs negative within each facet (negative wins if both supplied)
   for (const [pos, neg] of [
     [f.rkinds, f.xrkinds], [f.awards, f.xawards], [f.seriesSet, f.xseries], [f.gseriesSet, f.xgseries], [f.doms, f.xdoms],
     [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.durs, f.xdurs], [f.reaches, f.xreaches], [f.stores, f.xstores],
-    [f.prods, f.xprods], [f.avails, f.xavails], [f.deals, f.xdeals], [f.owns, f.xowns], [f.mps, f.xmps], [f.systems, f.xsystems],
+    [f.langs, f.xlangs], [f.drms, f.xdrms], [f.prods, f.xprods], [f.avails, f.xavails], [f.deals, f.xdeals], [f.owns, f.xowns], [f.mps, f.xmps], [f.systems, f.xsystems],
   ]) {
     for (const x of neg) pos.delete(x);
   }
@@ -5955,6 +5984,8 @@ function facetsToParams(f, mode) {
   emitPair("store", "xstore", f.stores, f.xstores);
   emitPair("prod", "xprod", f.prods, f.xprods);
   emitPair("avail", "xavail", f.avails, f.xavails);
+  emitPair("lang", "xlang", f.langs, f.xlangs);
+  emitPair("drm", "xdrm", f.drms, f.xdrms);
   emitPair("deal", "xdeal", f.deals, f.xdeals);
   emitPair("own", "xown", f.owns, f.xowns);
   emitPair("mp", "xmp", f.mps, f.xmps);
@@ -6573,11 +6604,11 @@ function formatOwnedVersionPill(v) {
     return "Switch 版";
   }
   if (store === "playstation_store") {
-    return systems.includes("PlayStation 4") && systems.includes("PlayStation 5") ? "PS4 与 PS5 版"
+    return systems.includes("PlayStation 4") && systems.includes("PlayStation 5") ? "PS4 / PS5 版"
       : systems.includes("PlayStation 5") ? "PS5 版" : "PS4 版";
   }
   if (store === "xbox_store") {
-    return systems.includes("Windows") ? "Xbox 与 Win 版" : "Xbox 主机版";
+    return systems.includes("Windows") ? "Xbox / Windows 版" : "Xbox 主机版";
   }
   if (store === "steam") {
     if (edLabel?.includes("合集收录") || edLabel?.includes("收录于")) return prodKind === "dlc" ? "Steam 合集 (DLC)" : "Steam 合集版";
@@ -6938,7 +6969,7 @@ async function fetchWorkDetail(workId, shardId) {
 
 function buildArchivalPlateInner(covCode, title, metaObj = null) {
   let cls = "archival-plate";
-  let kicker = "暂无封面";
+  let kicker = "";
   let metaLine = "";
   if (covCode === "nsfw") {
     cls += " is-nsfw";
@@ -6957,14 +6988,14 @@ function buildArchivalPlateInner(covCode, title, metaObj = null) {
       kicker = "参赛原型";
     } else if (acqKind === "disc" || acqKind === "discontinued" || acqKind === "lost_media" || acqKind === "abandon") {
       cls += " is-lost";
-      kicker = "暂无封面";
+      kicker = "";
     }
     const yr = metaObj.year || metaObj.yr || "";
     const dev = metaObj.dev || metaObj.devs?.[0] || "";
     metaLine = [yr, dev].filter(Boolean).join(" · ");
   }
   return `<div class="${cls}">
-    <span class="archival-plate-kicker">${esc(kicker)}</span>
+    ${kicker ? `<span class="archival-plate-kicker">${esc(kicker)}</span>` : ""}
     <div class="archival-plate-title">${esc(title || "")}</div>
     ${metaLine ? `<div class="archival-plate-meta">${esc(metaLine)}</div>` : ""}
   </div>`;
@@ -7139,12 +7170,12 @@ function matchingPoolTagForDom(w, dom) {
   const pk = dom.slice(5);
   if (pk.startsWith("igf_")) return tags.find(t => t.startsWith("IGF ")) || tags[0];
   if (["showcase_any", "day_of_devs_megabooth", "ludonarracon_wholesome", "cerebral_warp"].includes(pk)) {
-    return tags.find(t => t.startsWith("参展与推荐：") || t.startsWith("官方选片：")) || tags[0];
+    return tags.find(t => t.startsWith("展映推荐：") || t.startsWith("官方选片：")) || tags[0];
   }
   if (pk === "thinky_essential") return tags.find(t => t.startsWith("Thinky ")) || tags[0];
   if (pk === "ifdb_alltime") return tags.find(t => t.startsWith("intfiction.org ")) || tags[0];
   if (pk === "designer_lineage") {
-    return tags.find(t => !t.startsWith("IGF ") && !t.startsWith("参展与推荐：") && !t.startsWith("官方选片：") && !t.startsWith("Thinky ") && !t.startsWith("intfiction.org ")) || tags[0];
+    return tags.find(t => !t.startsWith("IGF ") && !t.startsWith("展映推荐：") && !t.startsWith("官方选片：") && !t.startsWith("Thinky ") && !t.startsWith("intfiction.org ")) || tags[0];
   }
   if (pk === "curated_zero_award") return tags[0];
   return null;
@@ -8253,6 +8284,7 @@ function syncFacetControlsUI(f, mode) {
     });
   }
 
+  $$("[data-works-only]").forEach(el => { el.hidden = mode !== "works"; });
   $("#f-include-vn").hidden = mode !== "works";
   $("#f-include-vn").classList.toggle("active", Boolean(f.incVn));
   $("#f-include-vn").setAttribute("aria-pressed", f.incVn ? "true" : "false");
@@ -8265,6 +8297,8 @@ function syncFacetControlsUI(f, mode) {
     store: [f.stores, f.xstores],
     prod: [f.prods, f.xprods],
     avail: [f.avails, f.xavails],
+    lang: [f.langs, f.xlangs],
+    drm: [f.drms, f.xdrms],
     deal: [f.deals, f.xdeals],
     own: [f.owns, f.xowns],
     mp: [f.mps, f.xmps],
@@ -8370,6 +8404,8 @@ function syncFacetControlsUI(f, mode) {
   pushSetChips(f.stores, f.xstores, v => `渠道：${STORE_CHIP_LABELS[v] || CATALOG.stores[v] || v}`);
   pushSetChips(f.prods, f.xprods, v => FACET_CHIP_LABELS.prod[v] || v);
   pushSetChips(f.avails, f.xavails, v => availMap[v] || v);
+  pushSetChips(f.langs, f.xlangs, v => FACET_CHIP_LABELS.lang[v] || v);
+  pushSetChips(f.drms, f.xdrms, v => FACET_CHIP_LABELS.drm[v] || v);
   pushSetChips(f.deals, f.xdeals, v => `${regName} · ${FACET_CHIP_LABELS.deal[v] || v}`);
   pushSetChips(f.owns, f.xowns, v => FACET_CHIP_LABELS.own[v] || v);
   pushSetChips(f.mps, f.xmps, v => FACET_CHIP_LABELS.mp[v] || v);
@@ -8426,7 +8462,7 @@ function pushFacetState() {
 }
 
 function canServeFromBootSubset(f, rawPage) {
-  if (f.incVn || f.q.trim()) return false;
+  if (f.incVn || f.q.trim() || f.langs.size || f.xlangs.size || f.drms.size || f.xdrms.size) return false;
   if (
     f.awards.size || f.xawards.size || f.seriesSet.size || f.xseries.size
     || f.gseriesSet.size || f.xgseries.size || f.doms.size || f.xdoms.size
@@ -8458,8 +8494,14 @@ function isBootableWorksView(f, rawPage) {
 async function renderUnifiedBrowser(viewName, params, seq = ROUTE_SEQ) {
   const { mode, f } = parseFacetsFromParams(viewName, params);
   objMode = mode;
+  document.title = mode === "works" ? "游戏数据库" : "发行版本 · 游戏数据库";
   ACTIVE_FACETS = f;
   syncFacetControlsUI(f, mode);
+  if (f.deals.has("low") || f.xdeals.has("low")) {
+    const [live, lows] = await Promise.all([ensureStaticLiveLoaded(), ensurePriceLowsLoaded()]);
+    if (seq !== ROUTE_SEQ) return;
+    if (!live || !lows?.steam) throw new Error("价格记录加载失败");
+  }
 
   const tokens = normSearch(f.q).split(/\s+/).filter(Boolean);
   if ((f.gseriesSet.size || f.xgseries.size) && !GAME_SERIES_DATA) {
@@ -9036,7 +9078,7 @@ function initAwardsUI() {
   $("#aw-domain").innerHTML = `<option value="">全部类别</option>` +
     `<optgroup label="按奖项大类">` +
     Object.entries(AWARDS.domains).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("") +
-    `</optgroup><optgroup label="按细分方向与题材">` +
+    `</optgroup><optgroup label="按细分方向">` +
     SPEC_TAG_DEFS.map(([k, v]) => `<option value="tag:${k}">${esc(v)}</option>`).join("") +
     `</optgroup>`;
 }
@@ -9456,9 +9498,9 @@ function initPoolsUI() {
   POOL_SERIES_BY_ID = new Map(POOLS.series.map((ps, idx) => [ps.id, { ...ps, idx }]));
   const kindGroups = [
     ["submission_pool", "比赛历届报名名单"],
-    ["curated_showcase", "独立游戏展与线上展映"],
-    ["canonical_poll", "编辑推荐与读者历届票选"],
-    ["designer_lineage", "开发者访谈、案例与玩家模组"],
+    ["curated_showcase", "独立游戏展映"],
+    ["canonical_poll", "编辑推荐 / 读者票选"],
+    ["designer_lineage", "开发访谈 / 玩家模组"],
   ];
   $("#pl-pool").innerHTML = `<option value="">全部 ${POOLS.series.length} 份名单 (${fmtNum(POOLS.items.length)} 条)</option>` +
     kindGroups.map(([gk, glbl]) => {
@@ -9468,6 +9510,11 @@ function initPoolsUI() {
         grp.map(ps => `<option value="${esc(ps.id)}">${esc(ps.name)} (${fmtNum(ps.count)})</option>`).join("") +
         `</optgroup>`;
     }).join("");
+}
+
+function poolWork(id) {
+  const work = WORK_BY_ID.get(id) || WORK_BY_ID.get(CATALOG.work_redirects?.[id]);
+  return work?._edgeSynthesized ? null : work;
 }
 
 function renderPoolsView(params) {
@@ -9544,9 +9591,9 @@ function renderPoolsView(params) {
     $("#pl-pagination").innerHTML = "";
     const kindLabels = {
       submission_pool: "比赛历届报名名单",
-      curated_showcase: "独立游戏展与线上展映",
-      canonical_poll: "编辑推荐与读者历届票选",
-      designer_lineage: "开发者访谈、案例与玩家自制战役",
+      curated_showcase: "独立游戏展映",
+      canonical_poll: "编辑推荐 / 读者票选",
+      designer_lineage: "开发访谈 / 玩家模组",
     };
     const blocksHtml = Object.entries(kindLabels).map(([gk, gtitle]) => {
       const list = POOLS.series.filter(ps => ps.kind === gk);
@@ -9585,13 +9632,13 @@ function renderPoolsView(params) {
     const [pIdx, yr, trk, , title, creator, wid, note, , outCode] = it;
     if (activePoolMeta && pIdx !== activePoolMeta.idx) return false;
     if (activeYr && yr !== activeYr) return false;
-    const oc = outCode ?? (wid ? 1 : 0);
-    if (outcome === "snubbed_linked" && oc !== 1) return false;
+    const w = poolWork(wid);
+    const oc = outCode ?? (w ? 1 : 0);
+    if (outcome === "snubbed_linked" && (!w || oc !== 1)) return false;
     if (outcome === "placed" && oc !== 2) return false;
-    if (outcome === "linked_any" && !wid) return false;
-    if (outcome === "prototype_only" && Boolean(wid)) return false;
+    if (outcome === "linked_any" && !w) return false;
+    if (outcome === "prototype_only" && w) return false;
 
-    const w = wid ? WORK_BY_ID.get(wid) : null;
     if (needWorkCheck) {
       if (store === "no_steam" && !w) {
         if (ownRaw) return false;
@@ -9606,16 +9653,17 @@ function renderPoolsView(params) {
     return true;
   });
 
-  const linkedSet = new Set(matches.map(it => it[6]).filter(Boolean));
+  const linkedSet = new Set(matches.map(it => poolWork(it[6])?.id).filter(Boolean));
   $("#pl-count").innerHTML = `<strong>${fmtNum(matches.length)}</strong> 条记录` +
     (linkedSet.size ? `（其中 <strong>${fmtNum(linkedSet.size)}</strong> 部已有作品页）` : "");
 
   const alnumCompare = s => normSearch(s).replace(/[^\p{L}\p{N}]+/gu, "");
   const pg = paginateList(matches, params.get("page"), 50);
   const rowsHtml = pg.slice.map(it => {
-    const [pIdx, yr, trk, rk, title, creator, wid, note, url, outCode, pCov] = it;
+    const [pIdx, yr, trk, rk, title, creator, id, note, url, outCode, pCov] = it;
     const ps = POOLS.series[pIdx];
-    const w = wid ? WORK_BY_ID.get(wid) : null;
+    const w = poolWork(id);
+    const wid = w?.id;
     const effPoolCov = w?.cov || pCov || null;
     const poolThumb = coverUrl(effPoolCov, "card");
     const poolFb = fallbackCoverUrl(effPoolCov, "card");
@@ -9629,7 +9677,7 @@ function renderPoolsView(params) {
         : note === "当届主竞赛入围"
           ? `<span class="badge badge-gold">当届入围</span>`
           : `<span class="badge badge-subtle">${ps.id === "igf-entrants" ? (wid ? "参赛记录" : "历届报名记录") : ps.kind === "submission_pool" ? "参赛记录" : "收录记录"}</span>`;
-    let unlinkedStoreHtml = `<span style="color:#94a3b8;font-size:0.79rem">暂未收录商店页</span>`;
+    let unlinkedStoreHtml = `<span style="color:#94a3b8;font-size:0.79rem;white-space:nowrap">暂未收录商店页</span>`;
     if (!w && url) {
       const lowU = url.toLowerCase();
       if (lowU.includes("itch.io")) {
@@ -9657,7 +9705,7 @@ function renderPoolsView(params) {
         <div class="ver-row-cell">
           ${poolThumb ? `<img class="pool-row-thumb" src="${esc(poolThumb)}" data-fb="${esc(poolFb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
           <div>
-            ${wid ? `<a href="#work?id=${encodeURIComponent(wid)}"><strong>${esc(w?.title || title)}</strong></a>` : `<strong>${esc(title)}</strong>`}
+            ${w ? `<a href="#work?id=${encodeURIComponent(w.id)}"><strong>${esc(w.title || title)}</strong></a>` : `<strong>${esc(title)}</strong>`}
             ${showDiffTitle ? `<small style="color:#64748b;margin-left:4px">（参赛名：${esc(title)}）</small>` : ""}
             ${creator ? `<div style="font-size:0.76rem;color:#64748b">${esc(creator)}</div>` : ""}
           </div>
@@ -9673,7 +9721,7 @@ function renderPoolsView(params) {
           ${stLink || (!w ? unlinkedStoreHtml : "")}
         </div>
       </td>
-      <td>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">来源 ↗</a>` : "—"}</td>
+      <td style="white-space:nowrap">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">来源 ↗</a>` : "—"}</td>
     </tr>`;
   }).join("");
 
@@ -9960,7 +10008,7 @@ function initCollectionUI() {
     return `<button type="button" class="store-card" data-pick-store="${st}">
       <strong>${esc(COLLECTION.stores[st] || st)}</strong>
       <span>${fmtNum(gCnt)} 部作品</span>
-      <small>共 ${fmtNum(offerCnt)} 项版本与附加内容</small>
+      <small>共 ${fmtNum(offerCnt)} 项入库内容</small>
     </button>`;
   }).join("");
 
@@ -10329,7 +10377,7 @@ function renderCollectionView(params) {
   const borrowedCnt = matchedOffers.filter(o => o[7] === "borrowed_family").length;
   $("#coll-count").innerHTML = borrowedCnt > 0
     ? `已入库 <strong>${fmtNum(directOwnedCnt)}</strong> 项（另含家庭共享借入 <strong>${fmtNum(borrowedCnt)}</strong> 项）`
-    : `共 <strong>${fmtNum(pg.total)}</strong> 项已入库版本与附加内容`;
+    : `共 <strong>${fmtNum(pg.total)}</strong> 项入库内容`;
   const rowsHtml = pg.slice.map(o => {
     const [oStore, oKind, oName, oSec, oYear, oSys, oDeck, oStatus, oShare, oUrl, oCov, wid, oAcq, oOrd, oPrec, oEd, oRid] = o;
     const thumb = coverUrl(oCov, "card");
@@ -10864,7 +10912,7 @@ function resolveEditionPresentation(edTuple, detail, context = {}) {
       posLabel = "经典平台版";
       pillLabel = shortPlats ? `${shortPlats} 版` : "经典平台版";
     } else {
-      posLabel = "其他平台与渠道版";
+      posLabel = "其他平台版";
       pillLabel = chPillSummary || (shortPlats ? `${shortPlats} 版` : "其他平台版");
     }
   } else if (strictlyEarlier) {
@@ -10904,7 +10952,7 @@ function resolveEditionPresentation(edTuple, detail, context = {}) {
     : hasUrlCh
       ? `<span style="color:#334155;font-size:0.8rem">其他渠道版本</span>`
       : hasRetro && !hasModernCon
-        ? `<span style="color:#64748b;font-size:0.8rem">老主机与经典平台</span>`
+        ? `<span style="color:#64748b;font-size:0.8rem">历史老主机</span>`
         : `<span style="color:#64748b;font-size:0.8rem">${esc(medLabel)}</span>`;
 
   const firstLinkedCh = matchedChannels.find(c => Boolean(c[2]));
@@ -11752,6 +11800,112 @@ function setDetailContainerHtml(container, nextHtml, idKey, idVal) {
   return true;
 }
 
+// Normalized attribution keys. The browser test checks parity with the exporter.
+const companyPlaceholders = new Set([
+  "", "anonymous", "freelancer", "freeware", "i", "independent", "independentdeveloper",
+  "independentpublisher", "indie", "indiedev", "indiedeveloper", "indiepublisher", "individual", "justsomeguy",
+  "me", "myself", "na", "nil", "nobody", "nodeveloper", "none",
+  "noone", "nooneimportant", "nopublisher", "notapplicable", "notavailable", "notdisclosed",
+  "noway,we'reindiebabyofcoursewedon'thaveapublisher", "null",
+  "opensource", "other", "others", "owner", "ps4xboxonepc", "publicdomain", "self",
+  "selfdeveloped", "selfpublish", "selfpublished", "selfpublisher", "selfpublishing", "solo", "solodeveloper",
+  "someone", "steamgreenlight", "tba", "tbd", "test", "tobeannounced", "tobedetermined",
+  "uncredited", "unknown", "unspecified", "various", "variousartists", "variousdevelopers", "you",
+  "なし", "不公开", "不明", "不详", "不重要", "个人", "个人制作",
+  "个人发行", "个人开发", "其他", "其它", "匿名", "待定", "无",
+  "无发行商", "无开发商", "暂无", "未公开", "未定", "未知", "本人",
+  "没有", "测试", "测试版个人代理发行", "独立", "独立制作", "独立发行", "独立开发",
+  "独立游戏", "独资个人", "自制", "自己", "自行发行", "自行开发",
+  "非发行商", "非开发商",
+]);
+const attributionChars = { 獨: "独", 遊: "游", 戲: "戏", 個: "个", 無: "无", 開: "开", 發: "发", 製: "制", 暫: "暂", 資: "资", 測: "测", 試: "试", 詳: "详" };
+const validCompanyName = name => typeof name === "string"
+  && !companyPlaceholders.has(name.normalize("NFKC").toLowerCase()
+    .replace(/\p{Script=Han}/gu, c => attributionChars[c] || c)
+    .replace(/[\s\u200b-\u200d\ufeff./\\:_?()‐‑–—-]+/gu, ""));
+
+function workCompanyRow(label, names, companies, role) {
+  const links = (companies || []).filter(([cid, name, bits]) => cid && (bits & role) && validCompanyName(name));
+  const key = name => normSearch(name.replace(/[\s.,]+(?:inc|llc|ltd|corp|corporation|co)\.?$/i, ""));
+  const rendered = new Set();
+  const entries = [];
+  const anchor = (cid, name) => `<a href="#company?id=${encodeURIComponent(cid)}">${esc(name)}</a>`;
+  for (const name of (names || []).filter(validCompanyName)) {
+    const match = links.find(row => key(row[1]) === key(name));
+    if (!match) entries.push(esc(name));
+    else if (!rendered.has(match[0])) {
+      entries.push(anchor(match[0], name));
+      rendered.add(match[0]);
+    }
+  }
+  for (const [cid, name] of links) if (!rendered.has(cid)) entries.push(anchor(cid, name));
+  return entries.length ? `<div><dt>${label}</dt><dd>${entries.join("、")}</dd></div>` : "";
+}
+
+const voiceLabel = code => ({ ja: "日配", en: "英配", zh: "中配" }[code] || "");
+const languageNames = new Intl.DisplayNames(["zh-CN"], { type: "language", fallback: "none" });
+const languageLabels = {
+  "zh-hans": "简中", "zh-hant": "繁中", zh: "中文", ja: "日语", en: "英语",
+  "pt-br": "巴西葡萄牙语", "pt-pt": "欧洲葡萄牙语",
+  "es-419": "拉美西班牙语", "es-mx": "拉美西班牙语",
+  "en-us": "美式英语", "en-gb": "英式英语", "fr-ca": "加拿大法语",
+};
+
+function languageLabel(code) {
+  if (Object.hasOwn(languageLabels, code)) return languageLabels[code];
+  try {
+    return languageNames.of(code);
+  } catch (err) {
+    if (err instanceof RangeError) return "";
+    throw err;
+  }
+}
+
+function workLanguageTags(rows) {
+  const priority = ["zh-hans", "zh-hant", "zh", "ja", "en", "ko"];
+  const rank = ([code]) => {
+    const index = priority.indexOf(code.toLowerCase());
+    return index < 0 ? priority.length : index;
+  };
+  const tags = new Set();
+  const shown = new Map();
+  for (const [raw, ui, sub, voiced] of [...rows].sort((a, b) => rank(a) - rank(b))) {
+    const code = raw.toLowerCase();
+    const lang = languageLabel(code);
+    if (!lang) continue;
+    if (code === "zh" && !ui && !sub && !voiced && rows.some(r => r[0].startsWith("zh-"))) continue;
+    const modes = (ui ? 1 : 0) | (sub ? 2 : 0);
+    const previous = shown.get(lang) || 0;
+    const extra = modes & ~previous;
+    if (extra) {
+      shown.set(lang, previous | modes);
+      tags.add(lang + ["", "界面", "字幕", "界面·字幕"][extra]);
+    } else if (!modes && !voiced && !previous) {
+      tags.add(lang);
+    }
+    if (voiced) tags.add((code.startsWith("zh") ? "中文" : lang) + "配音");
+  }
+  return [...tags];
+}
+
+function renderWorkSupport(detail) {
+  const { e, d, o, drm_free_available } = detail.tech || {};
+  const tags = workLanguageTags(detail.lang || []);
+  const gog = detail.offers?.some(item => item.store === "gog" && ["live","cn_locked"].includes(item.sale)
+    && ["base_game","included_work"].includes(item.role));
+  const protection = { drm_free_available: gog ? "GOG 无 DRM" : "有无 DRM 版本",
+    denuvo: "Steam 含 Denuvo", third_party_launcher: "需第三方启动器" }[d];
+  const facts = [e && "引擎：" + e, drm_free_available && "GOG 无 DRM", protection,
+    (o || d === "always_online_drm") && "需全程联网"].filter(Boolean);
+  if (!tags.length && !facts.length) return "";
+  const chips = items => items.map(t => `<span>${esc(t)}</span>`).join("");
+  return `<section class="panel-box work-support"><h2>语言 / 技术</h2>
+    ${tags.length ? `<div class="language-list">${chips(tags.slice(0, 8))}</div>` : ""}
+    ${tags.length > 8 ? `<details><summary>更多语言</summary><div class="language-list">${chips(tags.slice(8))}</div></details>` : ""}
+    ${facts.length ? `<div class="tech-list">${chips(facts)}</div>` : ""}
+  </section>`;
+}
+
 async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   const container = $("#work-detail-container");
   if (container.dataset.renderedWorkId !== workId) {
@@ -11937,7 +12091,7 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
             : `<span class="badge ${chCls}" style="padding:5px 10px">${esc(tag)}</span>`;
         }).join(" ");
       if (chBadges) {
-        chHtml = `<div style="${verTableHtml ? "margin-top:12px" : ""}"><div style="font-size:0.81rem;color:#475569;margin-bottom:6px">${verTableHtml ? "其他商店、主机与在线游玩入口：" : "获取渠道与在线游玩入口："}</div><div style="display:flex;gap:7px;flex-wrap:wrap">${chBadges}</div></div>`;
+        chHtml = `<div style="${verTableHtml ? "margin-top:12px" : ""}"><div style="font-size:0.81rem;color:#475569;margin-bottom:6px">${verTableHtml ? "其他游玩渠道" : "游玩渠道"}</div><div style="display:flex;gap:7px;flex-wrap:wrap">${chBadges}</div></div>`;
       }
     } else if (!verTableHtml && !nsoSubsBanner && detail.state) {
       const stDesc = ACCESS_STATE_LABELS[detail.state] || detail.state;
@@ -11971,9 +12125,9 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     addonsHtml = `<section class="panel-box">
       <h2>附加内容 (${detail.addons.length} 项)</h2>
       <div class="award-summary-bar">
-        ${subList.length ? `<span class="badge badge-dlc">玩法扩展与剧情 DLC：已拥有 ${ownSub} / ${subList.length}</span>` : ""}
+        ${subList.length ? `<span class="badge badge-dlc">扩展 DLC：已拥有 ${ownSub} / ${subList.length}</span>` : ""}
         ${ostList.length ? `<span class="badge badge-music">游戏原声带：已拥有 ${ownOst} / ${ostList.length}</span>` : ""}
-        ${minList.length ? `<span class="badge badge-subtle">外观与附加道具：已拥有 ${ownMin} / ${minList.length}</span>` : ""}
+        ${minList.length ? `<span class="badge badge-subtle">外观道具：已拥有 ${ownMin} / ${minList.length}</span>` : ""}
       </div>
       ${coreList.length ? `<div class="data-table-wrap"><table class="data-table">
         <thead><tr><th>名称</th><th>类型</th><th>年份</th><th>价格</th><th>收藏状态</th><th>链接</th></tr></thead>
@@ -12053,9 +12207,9 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
   let resourcesHtml = "";
   if (detail.resources?.length && RES_SERIES_LIST.length) {
     const resSections = [
-      { key: "study", title: "开发者报告与深度视频拆解", groups: new Set(["dev_talk", "design_essay"]), rows: [] },
-      { key: "canon", title: "游戏专著、经典书单、博物馆展览与满分殿堂", groups: new Set(["monograph_canon"]), rows: [] },
-      { key: "pick", title: "播主推荐与官方直面会", groups: new Set(["connoisseur_pick", "showcase_direct"]), rows: [] },
+      { key: "study", title: "开发解析", groups: new Set(["dev_talk", "design_essay"]), rows: [] },
+      { key: "canon", title: "典藏书目", groups: new Set(["monograph_canon"]), rows: [] },
+      { key: "pick", title: "视频推荐", groups: new Set(["connoisseur_pick", "showcase_direct"]), rows: [] },
     ];
     for (const rRow of detail.resources) {
       const rs = RES_SERIES_LIST[rRow[0]];
@@ -12149,15 +12303,15 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
         ${workPt.stripHtml}
         <dl class="kv-grid">
           <div><dt>首发日期</dt><dd>${esc(String(detail.date || summary.year || "日期不详").replace(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?$/i, ""))}</dd></div>
-          <div><dt>开发团队</dt><dd>${esc(cleanDevs.join("、") || "未注明")}</dd></div>
-          <div><dt>发行方</dt><dd>${esc(cleanPubs.join("、") || "未注明")}</dd></div>
+          ${workCompanyRow("开发团队", cleanDevs, detail.companies, 1)}
+          ${workCompanyRow("发行方", cleanPubs, detail.companies, 2)}
           ${isPureSinglePlayer ? `<div><dt>游玩人数</dt><dd>单人</dd></div>` : ""}
           ${workPt.kvRowHtml}
           ${renderWorkReachKvHtml(detail, summary)}
           ${workLineageCtx.kvRowsHtml}
           ${detail.school ? `<div style="grid-column: 1 / -1"><dt>创作院校</dt><dd>${esc(detail.school)}</dd></div>` : ""}
           ${detail.origin ? `<div style="grid-column: 1 / -1"><dt>创作背景</dt><dd>${esc(detail.origin)}</dd></div>` : ""}
-          <div style="grid-column: 1 / -1"><dt>发行平台</dt><dd>${esc((detail.plats ?? []).join(" · ") || "暂无平台记录")}</dd></div>
+          ${detail.plats?.length ? `<div style="grid-column: 1 / -1"><dt>发行平台</dt><dd>${esc(detail.plats.join(" · "))}</dd></div>` : ""}
           <div style="grid-column: 1 / -1"><dt>个人收藏</dt><dd class="owned-kv-highlight">${esc(ownedSummaryLine)}</dd></div>
         </dl>
       </div>
@@ -12166,9 +12320,10 @@ async function renderWorkDetail(workId, seq = ROUTE_SEQ) {
     <div class="detail-panels">
       ${descHtml}
       ${seriesStripHtml}
+      ${offersHtml}
+      ${renderWorkSupport(detail)}
       ${renderWorkCreditsSectionHtml(workCredits)}
       ${relWorksHtml}
-      ${offersHtml}
       ${addonsHtml}
       ${awardsHtml}
       ${poolsHtml}
@@ -14787,7 +14942,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
       : detail.kind === "expansion"
         ? `<span class="badge badge-dlc">资料片</span>`
         : detail.kind === "hardware"
-          ? `<span class="badge badge-subtle">硬件与外设</span>`
+          ? `<span class="badge badge-subtle">硬件外设</span>`
           : `<span class="badge badge-steam-link">游戏本体</span>`;
 
     const cleanDevs = dedupCaseInsensitiveList(rawEdTuple?.[8] ?? detail.devs);
@@ -14817,7 +14972,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
           ${subtitleHtml}
           <div class="detail-badges">
             ${pres.availStatusHtml}
-            ${edRecs.length ? `<span class="badge badge-gold">本版本获奖与提名 ×${edRecs.length}</span>` : ""}
+            ${edRecs.length ? `<span class="badge badge-gold">本版本奖项记录 ×${edRecs.length}</span>` : ""}
             ${channelButtonsHtml}
             ${officialBtnHtml}
           </div>
@@ -15201,7 +15356,7 @@ async function renderReleaseDetail(rawReleaseId, seq = ROUTE_SEQ) {
     : 0;
   const relEdIdentity = [
     editionLabel || "",
-    swHexTidCount > 1 ? "多编号发行版本（各编号商店页与支持语言独立）" : "",
+    swHexTidCount > 1 ? "多编号发行版本（各编号单列商店页和支持语言）" : "",
   ].filter(Boolean).join(" · ");
   const relLineageCtx = primaryDetail || rel.addonHostIds?.length
     ? buildWorkLineageContextHtml(primaryDetail, primaryWork, primaryWork?.id || "", rel.kind, hostIds)
@@ -15404,14 +15559,14 @@ const TAXON_HIDDEN_SEARCH_TERMS = {
 
 const TAX_SRC_NAMES = [
   [256, "人工整理"],
-  [1, "Thinky 与 IFDB 数据库"],
+  [1, "Thinky / IFDB"],
   [2, "Wikidata 资料库"],
   [4, "VNDB 非剧透标签"],
   [8, "IGDB 游戏数据库"],
-  [16, "任天堂与 GOG 官方分类"],
-  [64, "历届奖项与选集记录"],
+  [16, "任天堂 / GOG 官方分类"],
+  [64, "历届入选记录"],
   [32, "Steam 开发者官方分类"],
-  [128, "版本与多人模式信息"],
+  [128, "版本 / 多人模式"],
 ];
 
 const RTAX_BIT_DEFS = [
@@ -15871,7 +16026,7 @@ async function renderTaxonomyAtlasView(params, seq = ROUTE_SEQ) {
     }
     return `
       ${playBlock ? `<div class="tax-group-banner"><h2>一、玩法相关分类</h2><span>按游戏类型、视角与结构分类, 可在作品库中组合筛选</span></div>${playBlock}` : ""}
-      ${natureBlock ? `<div class="tax-group-banner"><h2>二、题材、游玩方式与版本形态</h2></div>${natureBlock}` : ""}
+      ${natureBlock ? `<div class="tax-group-banner"><h2>二、题材 / 游玩方式 / 版本形态</h2></div>${natureBlock}` : ""}
     `;
   };
 
@@ -15898,7 +16053,7 @@ async function renderTaxonomyAtlasView(params, seq = ROUTE_SEQ) {
         <span class="tax-cov-item">已归类任一标签：<strong>${fmtNum(cov.any_intrinsic_tagged || 0)}</strong> 部（${anyPct}%）</span>
         <span class="tax-cov-item">尚无玩法分类：<strong>${fmtNum(noPlayCnt)}</strong> 部</span>
         <span class="tax-cov-item">暂无任何标签：<strong>${fmtNum(cov.unclassified_games || 0)}</strong> 部</span>
-        <span class="tax-cov-item">工具软件与硬件条目：<strong>${fmtNum(cov.non_game_entries || 0)}</strong> 项</span>
+        <span class="tax-cov-item">软件 / 硬件：<strong>${fmtNum(cov.non_game_entries || 0)}</strong> 项</span>
       </div>
     </div>
     <div id="tax-atlas-body" class="taxonomy-atlas">${renderSections(initQ)}</div>
@@ -16757,7 +16912,7 @@ async function route(keepScroll = false) {
   }
 
   let view = rawViewName;
-  if (!["works", "catalog", "releases", "taxonomy", "tag", "series", "people", "person", "awards", "collection", "work", "release"].includes(view)) {
+  if (!["works", "catalog", "releases", "taxonomy", "tag", "series", "people", "person", "companies", "company", "awards", "collection", "work", "release"].includes(view)) {
     view = "works";
   }
   if (view === "people" && params.get("id")) view = "person";
@@ -16766,7 +16921,7 @@ async function route(keepScroll = false) {
   const resolvedMode = isBrowserView ? parseFacetsFromParams(view, params).mode : null;
   const activeNavKey = isBrowserView
     ? resolvedMode
-    : (view === "release" ? "releases" : view === "work" ? "works" : view === "tag" ? "taxonomy" : view === "person" ? "people" : view);
+    : (view === "release" ? "releases" : view === "work" ? "works" : view === "tag" ? "taxonomy" : view === "person" ? "people" : view === "company" ? "companies" : view);
 
   $("#view-catalog").hidden = !isBrowserView;
   $("#view-awards").hidden = view !== "awards";
@@ -16776,6 +16931,8 @@ async function route(keepScroll = false) {
   if ($("#view-taxonomy")) $("#view-taxonomy").hidden = view !== "taxonomy";
   if ($("#view-tag")) $("#view-tag").hidden = view !== "tag";
   if ($("#view-series")) $("#view-series").hidden = view !== "series";
+  $("#view-companies").hidden = view !== "companies";
+  $("#view-company").hidden = view !== "company";
   if ($("#view-people")) $("#view-people").hidden = view !== "people";
   if ($("#view-person")) $("#view-person").hidden = view !== "person";
 
@@ -16793,6 +16950,10 @@ async function route(keepScroll = false) {
       await renderTagDetailView(params.get("id") || "", params, seq);
     } else if (view === "series") {
       await renderSeriesView(params, seq);
+    } else if (view === "companies") {
+      await renderCompanies(params, seq);
+    } else if (view === "company") {
+      await renderCompany(params, seq);
     } else if (view === "people") {
       await renderPeopleView(params, seq);
     } else if (view === "person") {
@@ -16849,6 +17010,8 @@ async function route(keepScroll = false) {
       : view === "release" ? $("#release-detail-container")
       : view === "tag" ? $("#tag-detail-container")
       : view === "series" ? $("#series-container")
+      : view === "companies" ? $("#companies-container")
+      : view === "company" ? $("#company-container")
       : view === "people" ? $("#people-container")
       : view === "person" ? $("#person-container")
       : view === "taxonomy" ? $("#taxonomy-container")
@@ -16867,6 +17030,7 @@ async function route(keepScroll = false) {
     } else if (errBox) {
       errBox.innerHTML = errHtml;
       errBox.querySelector("[data-retry-route]")?.addEventListener("click", () => void route(true));
+      if (view === "company" || view === "companies") window.scrollTo({ top: 0, behavior: "instant" });
     }
     return;
   }
@@ -17296,7 +17460,7 @@ function syncBootViewVisibilityForHash() {
   const raw = (location.hash || "#works").slice(1);
   const [viewRaw, qs = ""] = raw.split("?");
   const params = new URLSearchParams(qs);
-  let view = ["works", "catalog", "releases", "taxonomy", "tag", "series", "people", "person", "awards", "collection", "work", "release"].includes((viewRaw || "").toLowerCase())
+  let view = ["works", "catalog", "releases", "taxonomy", "tag", "series", "people", "person", "companies", "company", "awards", "collection", "work", "release"].includes((viewRaw || "").toLowerCase())
     ? viewRaw.toLowerCase()
     : "works";
   if (view === "people" && params.get("id")) view = "person";
@@ -17311,6 +17475,8 @@ function syncBootViewVisibilityForHash() {
     taxonomy: "view-taxonomy",
     tag: "view-tag",
     series: "view-series",
+    companies: "view-companies",
+    company: "view-company",
     people: "view-people",
     person: "view-person",
   };
@@ -17325,12 +17491,14 @@ function syncBootViewVisibilityForHash() {
     taxonomy: "taxonomy",
     tag: "taxonomy",
     series: "series",
+    companies: "companies",
+    company: "companies",
     people: "people",
     person: "people",
   };
   const targetId = viewToSec[view] || "view-catalog";
   const navKey = navMap[view] || "works";
-  for (const secId of ["view-catalog", "view-awards", "view-collection", "view-work", "view-release", "view-taxonomy", "view-tag", "view-series", "view-people", "view-person"]) {
+  for (const secId of ["view-catalog", "view-awards", "view-collection", "view-work", "view-release", "view-taxonomy", "view-tag", "view-series", "view-people", "view-person", "view-companies", "view-company"]) {
     const sec = document.getElementById(secId);
     if (sec) sec.hidden = secId !== targetId;
   }
@@ -17345,6 +17513,8 @@ function syncBootViewVisibilityForHash() {
     : view === "taxonomy" ? $("#taxonomy-container")
     : view === "tag" ? $("#tag-detail-container")
     : view === "series" ? $("#series-container")
+    : view === "companies" ? $("#companies-container")
+    : view === "company" ? $("#company-container")
     : view === "people" ? $("#people-container")
     : view === "person" ? $("#person-container")
     : view === "awards" ? ((params.get("mode") === "pools" || params.get("pool")) ? $("#pl-results") : ((params.get("mode") === "resources" || params.get("rseries")) ? $("#res-results") : $("#aw-results")))
@@ -17562,6 +17732,8 @@ function bindBootDomListenersOnce() {
       store: [ACTIVE_FACETS.stores, ACTIVE_FACETS.xstores],
       prod: [ACTIVE_FACETS.prods, ACTIVE_FACETS.xprods],
       avail: [ACTIVE_FACETS.avails, ACTIVE_FACETS.xavails],
+      lang: [ACTIVE_FACETS.langs, ACTIVE_FACETS.xlangs],
+      drm: [ACTIVE_FACETS.drms, ACTIVE_FACETS.xdrms],
       deal: [ACTIVE_FACETS.deals, ACTIVE_FACETS.xdeals],
       own: [ACTIVE_FACETS.owns, ACTIVE_FACETS.xowns],
       mp: [ACTIVE_FACETS.mps, ACTIVE_FACETS.xmps],
@@ -17733,6 +17905,7 @@ function bindBootDomListenersOnce() {
         : view === "taxonomy" ? "正在加载分类目录…"
         : view === "tag" ? "正在加载分类详情…"
         : view === "series" ? "正在加载游戏系列…"
+        : view === "companies" || view === "company" ? "正在加载厂商…"
         : view === "people" ? "正在加载创作者目录…"
         : view === "person" ? "正在加载创作者档案…"
         : "正在加载…";
@@ -17772,7 +17945,7 @@ async function boot() {
       const initRawHash = (location.hash || "#works").slice(1);
       const [initViewRaw, initQs = ""] = initRawHash.split("?");
       const initParams = new URLSearchParams(initQs);
-      let initView = ["works", "catalog", "releases", "taxonomy", "tag", "series", "people", "person", "awards", "collection", "work", "release"].includes(initViewRaw)
+      let initView = ["works", "catalog", "releases", "taxonomy", "tag", "series", "people", "person", "companies", "company", "awards", "collection", "work", "release"].includes(initViewRaw)
         ? initViewRaw
         : "works";
       if (initView === "people" && initParams.get("id")) initView = "person";
@@ -17832,7 +18005,7 @@ async function boot() {
         if (initView === "work") return !WORK_BY_ID.has(initParams.get("id") || "");
         if (initView === "taxonomy") return false;
         if (initView === "series" && !initParams.get("id")) return false;
-        if (initView === "people") return false;
+        if (initView === "people" || initView === "companies") return false;
         return true;
       })();
 
@@ -17932,13 +18105,13 @@ const DEFAULT_CREDIT_ROLES = [
 ];
 
 const DEFAULT_CREDIT_DEPTS = [
-  ["direction", "导演与制作"],
-  ["design", "设计与策划"],
-  ["writing", "剧本与叙事"],
-  ["art", "美术与视觉"],
-  ["engineering", "程序与技术"],
-  ["audio", "音乐与演出"],
-  ["support", "测试与其他"],
+  ["direction", "导演制作"],
+  ["design", "设计"],
+  ["writing", "剧本"],
+  ["art", "美术"],
+  ["engineering", "程序"],
+  ["audio", "音乐演出"],
+  ["support", "其他"],
 ];
 
 const PERSON_EXT_LABELS = {
@@ -18151,7 +18324,7 @@ function renderWorkCreditsSectionHtml(creditsObj) {
     }
     const renderVoiceChip = vr => {
       const [pid, disp, sub, charDisp, charAlt, impIdx, , edH] = vr;
-      const impLbl = charImpLabel(impIdx);
+      const impLbl = [charImpLabel(impIdx), voiceLabel(vr[8]?.vl)].filter(Boolean).join(" · ");
       const cAltS = charAlt ? ` (${charAlt})` : "";
       const edTag = edH ? `<span class="credit-ed-tag">${esc(edH)}</span>` : "";
       const subTag = sub ? `<span class="credit-person-sub">${esc(sub)}</span>` : "";
@@ -18175,7 +18348,7 @@ function renderWorkCreditsSectionHtml(creditsObj) {
     const secondaryVoice = [2, 3, 4].flatMap(i => byImp.get(i) || []);
     const secondaryHtml = secondaryVoice.length ? `
       <details class="credits-cast-fold"${!primaryGroups && !coreList.length ? " open" : ""}>
-        <summary>配角与客串角色配音（${secondaryVoice.length} 条记录）</summary>
+        <summary>配角及客串配音（${secondaryVoice.length} 条记录）</summary>
         <div class="credits-dept-chips" style="margin-top:10px">${secondaryVoice.map(renderVoiceChip).join("")}</div>
       </details>
     ` : "";
@@ -18187,7 +18360,7 @@ function renderWorkCreditsSectionHtml(creditsObj) {
     ` : "";
     voiceHtml = `
       <div class="credits-cast-fold">
-        <div class="credits-voice-group-hdr" style="font-size:0.86rem;color:var(--ink)">角色配音与演出阵容（${voiceRoles.length} 条角色记录）</div>
+        <div class="credits-voice-group-hdr" style="font-size:0.86rem;color:var(--ink)">角色配音（${voiceRoles.length} 条角色记录）</div>
         ${primaryGroups}
         ${secondaryHtml}
         ${spoilHtml}
@@ -18204,7 +18377,7 @@ function renderWorkCreditsSectionHtml(creditsObj) {
     }).join("");
     castHtml = `
       <details class="credits-cast-fold"${!coreList.length && !voiceRoles.length ? " open" : ""}>
-        <summary>${voiceRoles.length ? "其他演出与支持人员" : "配音、演出与支持人员"}（${remainingCast.length} 条记录）</summary>
+        <summary>${voiceRoles.length ? "其他演职人员" : "演职人员"}（${remainingCast.length} 条记录）</summary>
         <div class="credits-dept-chips" style="margin-top:10px">${castChips}</div>
       </details>
     `;
@@ -18213,13 +18386,220 @@ function renderWorkCreditsSectionHtml(creditsObj) {
   const totalUnique = new Set([...coreList.map(r => r[0]), ...castList.map(r => r[0]), ...voiceRoles.map(r => r[0])]).size;
   return `<section class="panel-box work-credits-panel">
     <div class="credits-panel-head">
-      <h2>主创与制作人员 <span class="badge badge-subtle">${totalUnique} 人</span></h2>
+      <h2>制作人员 <span class="badge badge-subtle">${totalUnique} 人</span></h2>
       <a class="credits-panel-link" href="#people">浏览全部创作者目录 →</a>
     </div>
     ${deptRowsHtml ? `<div class="credits-dept-grid">${deptRowsHtml}</div>` : ""}
     ${voiceHtml}
     ${castHtml}
   </section>`;
+}
+
+// Company profiles are addressed by canonical agent ID, independently of the directory.
+const companyCountries = new Intl.DisplayNames(["zh-CN"], { type: "region", fallback: "none" });
+let companyDirectory = null;
+const companyCache = new Map();
+
+function companyCountry(code) {
+  return /^[A-Z]{2}$/.test(code) ? companyCountries.of(code) || code : "";
+}
+
+function companyDates(start, end) {
+  return start ? start + "–" + (end || "") : end ? end + " 年停业" : "";
+}
+
+function companyTabs(key, choices, selected) {
+  return '<div class="people-role-tabs">' + choices.map(([value, label]) =>
+    `<button type="button" class="people-role-tab${selected === value ? " active" : ""}" aria-pressed="${selected === value}" data-${key}="${value}">${label}</button>`
+  ).join("") + "</div>";
+}
+
+function companyCard(row) {
+  const [id, name, zh, , cc, fy, cy, total, , , owned] = row;
+  const facts = [companyCountry(cc), companyDates(fy, cy)].filter(Boolean).join(" · ");
+  return `<a class="person-card company-card" href="#company?id=${encodeURIComponent(id)}">
+    <div class="person-card-head">
+      <div class="person-card-avatar">${esc(monogramText(zh || name))}</div>
+      <div class="person-card-titles"><div class="person-card-name">${esc(zh || name)}</div>
+        ${zh ? `<div class="person-card-sub">${esc(name)}</div>` : ""}</div>
+    </div>
+    ${facts ? `<div class="company-meta">${esc(facts)}</div>` : ""}
+    <div class="person-card-meta">${total} 部作品 <span>已收 ${owned} 部</span></div>
+  </a>`;
+}
+
+async function loadCompanies() {
+  if (!companyDirectory) {
+    companyDirectory = loadJson("./data/companies/index.json", 15000).then(data => {
+      for (const row of data.companies) {
+        if (data.id_encoding === "base64") {
+          const suffix = Array.from(atob(row[0]), ch => ch.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+          row[0] = "agent:" + (row[3] ? "publisher:" : "studio:") + suffix;
+        }
+      }
+      return data.companies.filter(row => validCompanyName(row[1]));
+    }).catch(err => { companyDirectory = null; throw err; });
+  }
+  return companyDirectory;
+}
+
+async function renderCompanies(params, seq) {
+  const rows = await loadCompanies();
+  if (seq !== ROUTE_SEQ) return;
+  const container = $("#companies-container");
+  document.title = "厂商 · 游戏数据库";
+  // A background price refresh must not replace a search field during IME input.
+  if (container.dataset.query === params.toString() && $("#companies-q")) return;
+  const q = params.get("q") || "";
+  const terms = normSearch(q).split(/\s+/).filter(Boolean);
+  const kind = params.get("type") || "all";
+  const cc = params.get("cc") || "";
+  const sort = params.get("sort") || "rep";
+  const countries = [...new Set(rows.map(r => r[4]).filter(Boolean))].sort((a, b) => cmpZh(companyCountry(a), companyCountry(b)));
+  const list = rows.filter(r => {
+    if (cc && cc !== r[4]) return false;
+    if ((kind === "dev" && !r[8]) || (kind === "pub" && !r[9]) || (kind === "owned" && !r[10])) return false;
+    if (!terms.length) return true;
+    const text = normSearch(r[1] + " " + (r[2] || ""));
+    return terms.every(term => text.includes(term));
+  });
+  if (sort === "count") list.sort((a, b) => b[7] - a[7]);
+  if (sort === "owned") list.sort((a, b) => b[10] - a[10]);
+  if (sort === "year") list.sort((a, b) => (a[5] || Infinity) - (b[5] || Infinity));
+  const pg = paginateList(list, params.get("page"));
+  const prev = $("#companies-q");
+  const selection = prev && document.activeElement === prev ? [prev.selectionStart, prev.selectionEnd] : null;
+  container.dataset.query = params.toString();
+  container.innerHTML = `
+    <div class="gseries-dir-header">
+      <h1>厂商 <small class="company-meta">${fmtNum(pg.total)} 家</small></h1>
+      ${companyTabs("company-type", [["all","全部"], ["dev","开发商"], ["pub","发行商"], ["owned","已藏作品厂商"]], kind)}
+      <div class="gseries-dir-controls">
+        <input type="search" id="companies-q" value="${esc(q)}" placeholder="搜索厂商" aria-label="搜索厂商" autocomplete="off">
+        <select id="companies-country" aria-label="国家或地区"><option value="">全部国家和地区</option>
+          ${countries.map(code => `<option value="${esc(code)}">${esc(companyCountry(code))}</option>`).join("")}</select>
+        <select id="companies-sort" aria-label="厂商排序">
+          <option value="rep">按代表性</option><option value="count">按作品数</option>
+          <option value="owned">按已收藏数</option><option value="year">按成立年份</option>
+        </select>
+      </div>
+    </div>
+    ${pg.total ? `<div class="people-grid">${pg.slice.map(companyCard).join("")}</div>` : '<div class="empty-state">没有匹配的厂商</div>'}
+    <div class="pagination" id="companies-pagination"></div>`;
+  const input = $("#companies-q"), country = $("#companies-country"), order = $("#companies-sort");
+  country.value = cc;
+  order.value = sort;
+  if (selection) {
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(...selection);
+  }
+  const update = (type = kind, page = 1) => {
+    if (!input.isConnected || parseHash().view !== "companies") return;
+    const next = new URLSearchParams();
+    if (input.value.trim()) next.set("q", input.value.trim());
+    if (country.value) next.set("cc", country.value);
+    if (order.value !== "rep") next.set("sort", order.value);
+    if (type !== "all") next.set("type", type);
+    if (page > 1) next.set("page", page);
+    navigate("companies", next, true);
+  };
+  let timer;
+  input.oninput = e => {
+    clearTimeout(timer);
+    if (!e.isComposing) timer = setTimeout(() => update(), 180);
+  };
+  country.onchange = order.onchange = () => update();
+  for (const b of $$("[data-company-type]", container)) b.onclick = () => update(b.dataset.companyType);
+  renderPagination($("#companies-pagination"), pg.page, pg.totalPages, page => update(kind, page));
+}
+
+function companyChips(label, links, target = "company") {
+  if (target === "company") links = links?.filter(([, name]) => validCompanyName(name));
+  if (!links?.length) return "";
+  return `<div class="company-links"><h3>${label}</h3><div class="credits-dept-chips">${links.map(([id, name, count]) =>
+    `<a class="company-link" href="#${target}?id=${encodeURIComponent(id)}">${esc(name)}${count ? ` <span>${count} 部</span>` : ""}</a>`
+  ).join("")}</div></div>`;
+}
+
+async function fetchCompany(id) {
+  const shard = fnv1aShard(id, 64);
+  if (!companyCache.has(shard)) {
+    companyCache.set(shard, loadJson(`./data/companies/${shard}.json`, 15000)
+      .catch(err => { companyCache.delete(shard); throw err; }));
+  }
+  const data = await companyCache.get(shard);
+  return Object.hasOwn(data, id) ? data[id] : null;
+}
+
+function companyWorkRow({ work, bits, hit }) {
+  const duties = ["", "开发", "发行", "开发发行"][bits];
+  const steam = hit?.steamOff, other = hit?.msOff;
+  const price = steam ? getSteamRegionInfo(steam[0], activeRegion, steam[1])
+    : other ? getMultiStoreOfferInfo(other[0], other[1], activeRegion, other[2]) : null;
+  const sale = price?.discPct > 0 ? (steam ? "Steam" : CATALOG.stores[other[0]]) + " −" + price.discPct + "%" : "";
+  const status = [work.ownVers.length && "已拥有", sale].filter(Boolean).join(" · ");
+  return `<a class="company-work" href="#work?id=${encodeURIComponent(work.id)}" data-wid="${esc(work.id)}">
+    <strong>${esc(work.title)}</strong><span>${esc([work.year, duties].filter(Boolean).join(" · "))}</span>
+    ${status ? `<span>${esc(status)}</span>` : ""}
+  </a>`;
+}
+
+async function renderCompany(params, seq) {
+  const id = params.get("id") || "";
+  const mode = params.get("filter") || "all";
+  const [company] = await Promise.all([fetchCompany(id), CATALOG_PARTIAL && ensureFullCatalogLoaded(),
+    mode === "sale" && ensureStaticLiveLoaded(), mode === "sale" && ensureMultistorePricesLoaded()]);
+  if (seq !== ROUTE_SEQ) return;
+  const box = $("#company-container");
+  if (!company || !validCompanyName(company.n)) {
+    document.title = "厂商 · 游戏数据库";
+    box.innerHTML = '<a href="#companies">返回厂商目录</a>';
+    return;
+  }
+  if (!VN_LOADED && company.w.some(([wid]) => !WORK_BY_ID.has(wid))) await ensureVnLoaded();
+  if (seq !== ROUTE_SEQ) return;
+  const { n, zh, cc, fy, cy, qid, rel = {}, ppl, w } = company;
+  const role = w.length ? [w.some(r => r[1] & 1) && "开发商", w.some(r => r[1] & 2) && "发行商"]
+    : [company.k === "studio" ? "开发商" : "发行商"];
+  const facts = [...role, companyCountry(cc), companyDates(fy, cy)].filter(Boolean).join(" · ");
+  const owned = w.filter(([wid]) => WORK_BY_ID.get(wid)?.ownVers.length).length;
+  const sale = mode === "sale" && parseFacetsFromParams("works", new URLSearchParams("deal=sale")).f;
+  const cards = [];
+  for (const [wid, bits] of w) {
+    const work = WORK_BY_ID.get(wid);
+    if (!work) continue;
+    if ((mode === "dev" && !(bits & 1)) || (mode === "pub" && !(bits & 2))) continue;
+    if ((mode === "owned" && !work.ownVers.length) || (mode === "unowned" && work.ownVers.length)) continue;
+    const hit = sale && matchWorkReleases(work, sale, activeRegion);
+    if (sale && !hit.ok) continue;
+    cards.push({ work, bits, hit });
+  }
+  const pg = paginateList(cards, params.get("page"));
+  document.title = `${n} · 游戏数据库`;
+  box.innerHTML = `
+    <div class="detail-back-bar"><a href="#companies">← 厂商目录</a></div>
+    <section class="gseries-detail-hero company-profile">
+      <h1>${esc(n)}${zh ? ` <span>${esc(zh)}</span>` : ""}</h1>
+      <div class="company-meta">${esc(facts)}
+        ${qid ? `<a href="https://www.wikidata.org/wiki/${encodeURIComponent(qid)}" target="_blank" rel="noopener noreferrer">Wikidata ↗</a>` : ""}
+        ${w.length ? `<strong>已收 ${owned} / ${w.length} 部</strong>` : ""}
+      </div>
+      ${companyChips("隶属于", rel.parent)}${companyChips("旗下子公司", rel.child)}
+      ${companyChips("合并自", rel.from)}${companyChips("并入", rel.into)}
+      ${companyChips("常合作创作者", ppl, "person")}
+    </section>
+    ${w.length ? companyTabs("company-filter", [["all","全部"],["dev","仅开发"],["pub","仅发行"],["owned","已拥有"],["unowned","未拥有"],["sale","特卖中"]], mode) : ""}
+    ${!w.length ? "" : pg.total ? `<div class="company-works">${pg.slice.map(companyWorkRow).join("")}</div>`
+      : '<div class="empty-state">没有匹配的作品</div>'}
+    <div class="pagination" id="company-pagination"></div>`;
+  const update = (filter, page) => {
+    const next = new URLSearchParams({ id });
+    if (filter !== "all") next.set("filter", filter);
+    if (page > 1) next.set("page", page);
+    navigate("company", next, true);
+  };
+  for (const btn of $$("[data-company-filter]", box)) btn.onclick = () => update(btn.dataset.companyFilter, 1);
+  renderPagination($("#company-pagination"), pg.page, pg.totalPages, page => update(mode, page));
 }
 
 async function renderPeopleView(params, seq = ROUTE_SEQ) {
@@ -18328,7 +18708,7 @@ function renderPeopleDirectoryView(params) {
       <div class="people-role-tabs" role="tablist" aria-label="创作者大类">
         <button type="button" class="people-role-tab${cls === "all" ? " active" : ""}" data-people-cls="all">全部创作者</button>
         <button type="button" class="people-role-tab${cls === "core" ? " active" : ""}" data-people-cls="core">核心主创</button>
-        <button type="button" class="people-role-tab${cls === "va" ? " active" : ""}" data-people-cls="va">配音与演出</button>
+        <button type="button" class="people-role-tab${cls === "va" ? " active" : ""}" data-people-cls="va">配音演出</button>
       </div>
       <div class="gseries-dir-controls">
         <input id="people-q" type="search" value="${esc(q)}" placeholder="搜索创作者姓名、日文原名或代表作，如宫崎英高、小岛秀夫、下村阳子、麻枝准、Toby Fox…" autocomplete="off">
@@ -18473,7 +18853,7 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
 
   const pawardsHtml = (detail.aw || []).length
     ? `<section class="panel-box">
-        <h2>个人奖项与荣誉 <span class="badge badge-gold">${detail.aw.length} 项</span></h2>
+        <h2>个人奖项 <span class="badge badge-gold">${detail.aw.length} 项</span></h2>
         <ul class="nominee-list">
           ${detail.aw.map(([ser, yr, cat, res, wid, wTitle, note]) => {
             const isWin = res === "winner" || res === "inductee";
@@ -18488,11 +18868,14 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
       </section>`
     : "";
 
-  const collabHtml = (detail.co || []).length
+  // Earlier shards used co for person collaborators. Avoid routing old IDs to company pages.
+  const peers = detail.peers || (detail.co || []).filter(r => r[0].startsWith("agent:person:"));
+  const studios = (detail.co || []).filter(r => !r[0].startsWith("agent:person:"));
+  const collabHtml = peers.length
     ? `<section class="panel-box">
-        <h2>常合作创作者 <span class="badge badge-subtle">${detail.co.length} 位</span></h2>
+        <h2>常合作创作者 <span class="badge badge-subtle">${peers.length} 位</span></h2>
         <div class="person-collab-grid">
-          ${detail.co.map(([cpid, cDisp, cSub, sharedCnt, sampleT]) => `
+          ${peers.map(([cpid, cDisp, cSub, sharedCnt, sampleT]) => `
             <a class="person-collab-chip" href="#person?id=${encodeURIComponent(cpid)}">
               <div class="person-collab-name">${esc(cDisp)}${cSub ? ` <span style="color:#64748b;font-weight:400">${esc(cSub)}</span>` : ""}</div>
               <div class="person-collab-meta">合作 ${sharedCnt} 部${sampleT ? ` · 如《${esc(sampleT)}》` : ""}</div>
@@ -18570,7 +18953,7 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
       const spoilChars = charList.filter(c => c[3]);
       const renderCharPill = c => {
         const [cDisp, cAlt, impIdx] = c;
-        const impLbl = charImpLabel(impIdx ?? 4);
+        const impLbl = [charImpLabel(impIdx ?? 4), voiceLabel(c[4]?.vl)].filter(Boolean).join(" · ");
         return `<span class="char-role-pill imp-${Number(impIdx ?? 4)}" title="${esc(cAlt || cDisp)}"><span class="char-imp-tag">${esc(impLbl)}</span>${esc(cDisp)}</span>`;
       };
       const spHtml = spoilChars.length
@@ -18625,6 +19008,7 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
       ${extLinksHtml ? `<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:12px">${extLinksHtml}</div>` : ""}
     </div>
     ${pawardsHtml}
+    ${studios.length ? `<section class="panel-box company-collab">${companyChips("合作厂商", studios)}</section>` : ""}
     ${collabHtml}
     <section class="panel-box">
       <div class="person-gameography-head">
@@ -18636,11 +19020,11 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
             <option value="unowned"${filtOwn === "unowned" ? " selected" : ""}>未拥有</option>
             <option value="owned"${filtOwn === "owned" ? " selected" : ""}>已拥有</option>
           </select>
-          <select id="person-tier-filter" aria-label="重要度与职责筛选">
-            <option value="all"${filtTier === "all" ? " selected" : ""}>全部职责与角色</option>
-            <option value="major"${filtTier === "major" ? " selected" : ""}>核心主创与主要角色</option>
+          <select id="person-tier-filter" aria-label="按职责筛选">
+            <option value="all"${filtTier === "all" ? " selected" : ""}>全部职责</option>
+            <option value="major"${filtTier === "major" ? " selected" : ""}>主创 / 主要角色</option>
             <option value="core"${filtTier === "core" ? " selected" : ""}>仅核心制作岗位</option>
-            <option value="voice_lead"${filtTier === "voice_lead" ? " selected" : ""}>仅配音主角与主要角色</option>
+            <option value="voice_lead"${filtTier === "voice_lead" ? " selected" : ""}>仅主要角色配音</option>
           </select>
           <select id="person-sort-select" aria-label="作品排序">
             <option value="year_desc"${sortW === "year_desc" ? " selected" : ""}>按年份由新到旧</option>
@@ -18656,14 +19040,14 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
               <tr>
                 <th style="width:64px">年份</th>
                 <th>作品</th>
-                <th>担任职务与配音角色</th>
-                <th style="width:150px">收藏与荣誉</th>
+                <th>职务 / 配音角色</th>
+                <th style="width:150px">收藏 / 荣誉</th>
               </tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
           </table>
         </div>
-      ` : `<div class="empty-state">当前筛选条件下暂无作品。</div>`}
+      ` : `<div class="empty-state">没有匹配的作品</div>`}
       <div id="person-pagination" class="pagination"></div>
     </section>
   `;
