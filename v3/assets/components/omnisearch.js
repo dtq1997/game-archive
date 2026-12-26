@@ -1,86 +1,161 @@
-import { bootstrap, entity, companies, json, mainWorks, novels, ALL_WORKS, TAXON_BY_ID, GAME_SERIES_LIST, CATALOG } from "../core/data.js";
+import { bootstrap, entity, matchesWorkSearch, companies, json, mainWorks, novels, ALL_WORKS, TAXON_BY_ID, GAME_SERIES_LIST, CATALOG } from "../core/data.js";
 import { getWorkRankScore } from "../core/scoring.js";
-import { esc, normSearch, line } from "../core/format.js";
+import { esc, normSearch, line, companyCountry } from "../core/format.js";
 import { path, to, current } from "../core/router.js";
+import { coreScore } from "./profile.js";
 import { icon, tokens } from "./ui.js";
 
-let index;
-function entry(name, alt, url, terms="", weight=0) {
-  return {name,alt,url,key:normSearch(name),hay:normSearch([name,alt,terms].join(" ")),weight};
+const directories = {创作者:"people",厂商:"companies",系列:"series",奖项:"awards",分类:"taxonomy",作品:"works"};
+function entry(name,url,weight,hint,original="",aliases=[],terms="") {
+  const alt = original && original!==name ? original : "";
+  return {name,url,weight,hint,alt,aliases,key:normSearch(name),
+    hay:normSearch([name,alt,...aliases,terms].filter(Boolean).join(" "))};
 }
-let creators;
+
+let creators, firms, series, index;
 async function peopleEntries() {
   if (!creators) {
-    const {people} = await json("people/index");
-    creators = people.map(r=>entry(r[2]||r[1],r[2]?r[1]:r[3],to("person",r[0]),[r[3],...(r[12]||[])].join(" ")));
+    const [{people,roles},aliases] = await Promise.all([json("people/index"),json("people/aliases")]);
+    creators = people.map((r,i)=>entry(r[2]||r[1],to("person",r[0]),coreScore(r)/10+r[10]*(r[14] ? 6 : 1),
+      line(roles[r[5][0]]?.[1],r[7]+" 部",r[12]?.[0]),r[1],[r[3],...aliases[i]||[]].filter(Boolean),r[12]?.join(" ")));
   }
   return creators;
 }
-export async function creatorLinks(query) {
-  if (!query.trim()) return "";
-  const names = await peopleEntries().catch(()=>[]);
-  const links = results(names,query,5).map(r=>`<a href="${esc(r.url)}">${esc(r.name)}</a>`);
-  return links.length ? `<div class="tag-links creators">匹配创作者 ${links.join("")}</div>` : "";
+async function companyEntries() {
+  if (!firms) {
+    const {rows} = await companies();
+    firms = rows.map(r=>entry(r[2]||r[1],to("company",r[0]),r[12]+r[7],
+      line(companyCountry(r[4]),r[5]&&r[5]+" 年成立",r[7]+" 部"),r[1]));
+  }
+  return firms;
+}
+function seriesEntries() {
+  return series ??= GAME_SERIES_LIST.filter(s=>s.allWorkSet.size).map(s=>entry(s.disp,to("series",s.id),
+    s.allWorkSet.size,line(s.yr0,s.allWorkSet.size+" 部"),s.orig,[s.en,s.ja].filter(Boolean)));
 }
 function workEntries(list) {
-  return list.filter(w=>!w.isNonGame).map(w=>entry(w.title,line(w.year,w.subtitle),to("work",w.id),w.dev,getWorkRankScore(w)));
+  return list.filter(w=>!w.isNonGame).map(w=>({
+    work:w,key:normSearch(w.title),name:w.title,alt:w.subtitle,aliases:[],hint:line(w.year,w.dev)
+  }));
 }
 async function build() {
-  const [,rows,co] = await Promise.all([bootstrap(),peopleEntries(),companies()]);
-  const works = workEntries(mainWorks);
-  const firms = co.rows.map(([id,n,zh])=>entry(zh||n,zh?n:"",to("company",id)));
-  const series = GAME_SERIES_LIST.map(s=>entry(s.disp,line(s.orig!==s.disp && s.orig,s.yr0),to("series",s.id),s._search));
-  const awards = CATALOG.award_series_list.map(s=>entry(s.name,s.short,path("awards",{series:s.id})));
-  const tags = [...TAXON_BY_ID.values()].map(t=>entry(t.nameZh,t.nameEn,to("tag",t.id),[t.shortZh,...t.aliases].join(" ")));
-  return {作品:works,创作者:rows,厂商:firms,系列:series,奖项:awards,分类:tags};
+  const [,people,companies] = await Promise.all([bootstrap(),peopleEntries(),companyEntries()]);
+  const tags = [...TAXON_BY_ID.values()].map(t=>entry(t.nameZh,to("tag",t.id),t.totalCnt,
+    t.totalCnt+" 部",t.nameEn,[t.shortZh,...t.aliases].filter(Boolean),line(t.id,t.summaryZh)));
+  const coverage = new Map();
+  for (const w of mainWorks) for (const id of w.seriesIds) coverage.set(id,(coverage.get(id)||0)+1);
+  const awards = CATALOG.award_series_list.map(s=>entry(s.name,path("awards",{series:s.id}),
+    coverage.get(s.id)||0,s.short,"",[s.short]));
+  return {创作者:people,厂商:companies,系列:seriesEntries(),奖项:awards,分类:tags,作品:workEntries(mainWorks)};
 }
-function results(bucket,query,limit=4) {
-  const terms = tokens(query);
-  const q = normSearch(query);
-  const score = r=>r.key===q || normSearch(r.alt)===q ? 4 : r.key.startsWith(q) ? 3 : r.key.includes(q) ? 2 : 1;
-  return bucket.filter(r=>terms.every(t=>r.hay.includes(t))).sort((a,b)=>score(b)-score(a)||b.weight-a.weight).slice(0,limit);
+
+// Defer the full ballot until an award actually matches.
+let ceremonies;
+function rankAwards(update) {
+  ceremonies = json("awards").then(data=>{
+    const editions = new Map(), works = new Map();
+    for (const [,id] of data.editions) {
+      editions.set(id,(editions.get(id)||0)+1);
+      works.set(id,new Set());
+    }
+    for (const r of data.records) if (r[5]) works.get(data.editions[r[0]][1]).add(r[5]);
+    CATALOG.award_series_list.forEach(({id,short},i)=>{
+      const count = editions.get(id)||0, total = works.get(id)?.size||0;
+      const row = index.奖项[i];
+      row.weight = count + total;
+      row.hint = line(short,count+" 届",total+" 部");
+    });
+    update();
+  }).catch(()=>{ ceremonies=null; });
 }
+
+function matches(bucket,query) {
+  const terms = tokens(query), q = normSearch(query);
+  const rows = [];
+  for (const item of bucket) {
+    if (item.work ? !matchesWorkSearch(item.work,terms) : !terms.every(t=>item.hay.includes(t))) continue;
+    const nameHit = terms.every(t=>item.key.includes(t));
+    const original = !nameHit && terms.every(t=>normSearch(item.alt).includes(t));
+    const alias = !nameHit && !original && item.aliases.find(a=>terms.every(t=>normSearch(a).includes(t)));
+    const key = nameHit ? item.key : normSearch(original ? item.alt : alias);
+    const rank = key===q ? 5 : key.startsWith(q) && nameHit ? 4 : nameHit ? 3 : original || alias ? 2 : 1;
+    const why = original ? "原名 "+item.alt : alias ? "别名 "+alias : "";
+    const result = item.work ? {name:item.name,url:to("work",item.work.id),weight:getWorkRankScore(item.work)} : item;
+    rows.push({...result,rank,hint:line(why,item.hint)});
+  }
+  return rows.sort((a,b)=>b.rank-a.rank || b.weight-a.weight);
+}
+
+export async function directoryLinks(query) {
+  if (!query.trim()) return "";
+  const lists = await Promise.all([peopleEntries().catch(()=>[]),companyEntries().catch(()=>[]),seriesEntries()]);
+  const links = lists.map((list,i)=>{
+    const names = matches(list,query).filter(r=>r.rank>1).slice(0,3);
+    return names.length ? `<span>匹配${["创作者","厂商","系列"][i]} ${names.map(r=>`<a href="${esc(r.url)}">${esc(r.name)}</a>`).join(" ")}</span>` : "";
+  }).join("");
+  return links ? `<div class="tag-links creators">${links}</div>` : "";
+}
+
+function group(key,rows,q,expanded) {
+  if (!rows.length) return "";
+  const extra = key==="作品" && expanded ? {vn:1} : key==="系列" ? {scope:"all"} : key==="奖项" ? {mode:"sources"} : {};
+  const url = path(directories[key],{q,...extra});
+  const footer = rows.length>4 ? `<a role="option" class="all-hits" href="${esc(url)}">查看全部 ${rows.length} 条 →</a>` : "";
+  const items = rows.slice(0,4).map(r=>`<a role="option" href="${esc(r.url)}"><b>${esc(r.name)}</b><small>${esc(r.hint)}</small>${icon("arrow")}</a>`).join("");
+  return `<div role="group" aria-label="${key}"><h3>${key}</h3>${items}${footer}</div>`;
+}
+
 export function initSearch() {
   const dialog = document.querySelector("#search");
   dialog.innerHTML = `<div class="dialog-search">${icon("search")}<input type="search" placeholder="搜索游戏档案" aria-label="搜索游戏档案" autocomplete="off" autofocus><button aria-label="关闭搜索">Esc</button></div><div role="listbox" id="hits"></div><div class="keys">↑ ↓　选择　　 ↵　打开</div>`;
   const input = dialog.querySelector("input"), hits = dialog.querySelector("#hits");
-  let selected = 0, options = [];
+  let selected = 0, options = [], linked, lastQuery, expanded=false, allEntries, loading=false, failed=false;
   function mark(scroll=false) {
     options.forEach((a,i)=>a.setAttribute("aria-selected",i===selected));
     if (scroll) options[selected]?.scrollIntoView({block:"nearest"});
     if (options.length) input.setAttribute("aria-activedescendant",options[selected].id);
     else input.removeAttribute("aria-activedescendant");
   }
-  let linked, lastQuery, expanded=false, allEntries;
+  async function includeNovels() {
+    if (loading) return;
+    loading = true;
+    failed = false;
+    try {
+      await novels();
+      allEntries ??= index.作品.concat(workEntries(ALL_WORKS.slice(mainWorks.length)));
+      expanded = true;
+    } catch { failed=true; }
+    finally { loading=false; update(); }
+  }
+  function related(person,q) {
+    linked = {key:q};
+    const id = new URLSearchParams(person.url.split("?")[1]).get("id");
+    entity("people",id).then(data=>{
+      if (!data || input.value.trim()!==q) return;
+      linked = {key:q,作品:data.w.slice(0,4).map(([wid,name,year])=>({name,hint:line(person.name,year),url:to("work",wid)})),
+        厂商:(data.co||[]).filter(r=>!r[0].startsWith("agent:person:")).slice(0,3).map(([cid,name])=>({name,hint:"合作厂商",url:to("company",cid)}))};
+      update();
+    }).catch(()=>{ if (linked?.key===q) linked=null; });
+  }
+  function results(q) {
+    const groups = Object.entries(index).map(([key,rows])=>[key,matches(key==="作品" && expanded ? allEntries : rows,q)]);
+    const person = groups.find(([key])=>key==="创作者")[1][0];
+    if (person?.rank===5 && linked?.key!==q) related(person,q);
+    if (!ceremonies && groups.find(([k])=>k==="奖项")[1].length) rankAwards(update);
+    const best = rows=>rows[0]?.rank||0;
+    groups.sort((a,b)=>best(b[1])-best(a[1]));
+    const html = groups.map(([key,items])=>group(key,!items.length && linked?.key===q && linked[key] || items,q,expanded)).join("");
+    if (expanded) return html || '<p class="notice">全库未找到结果</p>';
+    if (!html && !failed && !loading) includeNovels();
+    const hint = failed ? "视觉小说专库读取失败, 点击重试" : loading ? "正在检索视觉小说专库…" : "包含视觉小说专库";
+    return html+`<button class="vn-search" ${loading?"disabled":""}>${hint}</button>`;
+  }
   function update() {
     const q = input.value.trim();
     const active = lastQuery===q && options[selected]?.getAttribute("href");
     lastQuery = q;
-    let html = "";
-    if (!q) html = '<p class="notice">作品 · 创作者 · 厂商 · 系列 · 奖项 · 分类</p>';
-    else if (!index) html = '<p class="notice">正在读取索引…</p>';
-    else {
-      const groups = Object.entries(index).map(([key,rows])=>[key,results(key==="作品" && expanded ? allEntries : rows,q)]);
-      const exact = r=>r.key===normSearch(q) || normSearch(r.alt)===normSearch(q);
-      groups.sort((a,b)=>Number(b[1].some(exact))-Number(a[1].some(exact)));
-      const person = groups.find(g=>g[0]==="创作者")[1].find(exact);
-      if (person && linked?.key!==q) {
-        linked = {key:q};
-        const id = new URLSearchParams(person.url.split("?")[1]).get("id");
-        entity("people",id).then(data=>{
-          if (!data || input.value.trim()!==q) return;
-          linked = {key:q,作品:data.w.slice(0,4).map(([wid,title,year])=>entry(title,line(person.name,year),to("work",wid))),
-            厂商:(data.co||[]).filter(r=>!r[0].startsWith("agent:person:")).slice(0,3).map(([cid,name])=>entry(name,"合作厂商",to("company",cid)))};
-          update();
-        }).catch(()=>{ if (linked?.key===q) linked=null; });
-      }
-      for (const [key,items] of groups) {
-        const matches = !items.length && linked?.key===q && linked[key] || items;
-        if (matches.length) html += `<div role="group" aria-label="${key}"><h3>${key}</h3>${matches.map(r=>
-        `<a role="option" href="${esc(r.url)}"><b>${esc(r.name)}</b><small>${esc(r.alt)}</small>${icon("arrow")}</a>`).join("")}</div>`;
-      }
-    }
-    hits.innerHTML = html || '<p class="notice">未找到结果</p>';
+    hits.innerHTML = !q ? '<p class="notice">作品 · 创作者 · 厂商 · 系列 · 奖项 · 分类</p>' :
+      !index ? '<p class="notice">正在读取索引…</p>' : results(q);
     if (!active) hits.scrollTop = 0;
     options = [...hits.querySelectorAll("a")];
     options.forEach((a,i)=>a.id="hit-"+i);
@@ -91,22 +166,21 @@ export function initSearch() {
     if (!dialog.open) dialog.showModal();
     input.value = "";
     input.focus();
+    expanded = failed = false;
     update();
     try {
       index ??= await build();
       const {p} = current();
-      const includeVN = p.get("vn")==="1" || p.get("scope")==="all" || p.get("kind")==="all_vn";
-      if (includeVN && !allEntries) {
-        await novels();
-        allEntries = index.作品.concat(workEntries(ALL_WORKS.slice(mainWorks.length)));
-      }
-      expanded = includeVN;
+      if (p.get("vn")==="1" || (current().view==="works" && p.get("scope")==="all") || p.get("kind")==="all_vn") await includeNovels();
       update();
     }
     catch (error) { hits.innerHTML = `<p class="notice">${esc(error.message)}. 请重新打开搜索.</p>`; }
   }
   input.oninput = update;
-  dialog.onclick = e => { if (e.target===dialog || e.target.closest("button,a")) dialog.close(); };
+  dialog.onclick = e => {
+    if (e.target.closest(".vn-search")) includeNovels();
+    else if (e.target===dialog || e.target.closest("button,a")) dialog.close();
+  };
   document.addEventListener("click",e=>{if (e.target.closest("#open-search")) open();});
   document.addEventListener("keydown",e=>{
     if (e.isComposing) return;

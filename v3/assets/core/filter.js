@@ -337,7 +337,7 @@ export function releaseFilter(f) {
   };
   return matchesReleaseAgainstFacets;
 }
-import { workSearchText, WORK_SERIES_MAP } from "./data.js";
+import { matchesWorkSearch } from "./data.js";
 import { matchWorkReleases, matchingVersions, ownedOffers } from "./offers.js";
 import { sortWorks, workPriceLookup, rebuildSwitchOrdAnchors } from "./sort.js";
 
@@ -392,10 +392,10 @@ export async function workResults(ctx,pool,options) {
   const filtered = priceFilter(f);
   ctx.priceFiltered = !!filtered;
   const byPrice = /^(price|disc)/.test(f.sort);
-  const cards = !scope.collection && !["awards","pools","resources"].includes(ctx.view);
+  const cards = (!scope.collection || f.stores.size) && !["awards","pools","resources"].includes(ctx.view);
   if (cards || filtered || byPrice) await commercialPrices(ctx,f);
   let loose;
-  if (filtered || byPrice || ctx.view==="works") await cataloguePrices(ctx,f,function*(){
+  if (filtered || byPrice || ctx.view==="works" || f.stores.size) await cataloguePrices(ctx,f,function*(){
     loose = filterWorks(pool,filtered || byPrice ? withoutPrices(p) : p,{...scope,batch:f.batch});
     for (const w of loose.items) {
       const offers = loose.hit(w)?.offers || (scope.collection ? ownedOffers(w,loose.versions(w)) : w);
@@ -429,7 +429,7 @@ export function filterWorks(pool, p, {collection=false, defaultSort="prestige", 
   let unknown = 0;
   const list = pool.filter(w => {
     if (catalog && w.isNonGame) return false;
-    if (search.length && !search.every(t=>workSearchText(w).includes(t) || WORK_SERIES_MAP.get(w.id)?.some(s=>s._search.includes(t)))) return false;
+    if (search.length && !matchesWorkSearch(w,search)) return false;
     if (!matchesSingleWorkPreds(w,f)) return false;
     if (!useOwned && !checkOffers) return true;
     const vers = useOwned && matchingVersions(w,ownScope);
@@ -447,5 +447,9 @@ export function filterWorks(pool, p, {collection=false, defaultSort="prestige", 
   const versions = w => hit(w)?.vers ?? w.ownVers;
   const price = workPriceLookup(f.sort, w => hit(w)?.offers ?? (useOwned ? ownedOffers(w,versions(w)) : w),batch);
   const items = f.sort==="source" ? list : sortWorks(list,f.sort,versions,price);
-  return {items,hit,versions,price,sort:f.sort,unknown,hasDeal:f.deals.size>0};
+  const selection = {};
+  if (f.stores.size) selection.store = [...f.stores].join(",");
+  if (f.deals.size) selection.deal = [...f.deals].join(",");
+  if (f.owns.size===1 && ["owned","unowned"].includes(f.own)) selection.own = f.own;
+  return {items,hit,versions,price,sort:f.sort,unknown,hasDeal:f.deals.size>0,selection};
 }

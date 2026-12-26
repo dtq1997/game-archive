@@ -4,7 +4,7 @@ import { sortReleases, setSortFilters, rebuildSwitchOrdAnchors } from "../core/s
 import { layoutOf } from "../core/router.js";
 import { supplement } from "../core/supplement.js";
 import { tabs, page, searchInput } from "../components/ui.js";
-import { creatorLinks } from "../components/omnisearch.js";
+import { directoryLinks } from "../components/omnisearch.js";
 import { filterBar } from "../components/filter_bar.js";
 import { workList, releaseCard } from "../components/work_card.js";
 
@@ -18,7 +18,7 @@ export async function render(ctx) {
     const expanded = f.incVn || f.quals.has("has_desc") || [...f.genres].some(t=>t==="visual_novel" || t.startsWith("vn."));
     if (expanded) await novels();
     const pool = expanded ? ALL_WORKS : mainWorks;
-    const [suggestions,list] = await Promise.all([creatorLinks(f.q),workList(ctx,pool,{catalog:true})]);
+    const [suggestions,list] = await Promise.all([directoryLinks(f.q),workList(ctx,pool,{catalog:true})]);
     return title + suggestions + list;
   }
   const bundles = !f.xstores.has("steam") && (!f.stores.size || f.stores.has("steam"))

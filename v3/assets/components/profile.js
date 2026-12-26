@@ -11,9 +11,14 @@ export function connections(title,rows,view="company",showCount=true) {
     .map(([id,name,n])=>`<a href="${to(view,id)}">${esc(name)}${showCount && Number.isInteger(n) ? ` <small>${n}</small>` : ""}</a>`);
   return links.length ? `<div class="connections"><b>${title}</b><div>${links.join("")}</div></div>` : "";
 }
-export function directoryEntry(url,title,sub,meta,description="") {
+export function coreScore(r) {
+  const ratio = r[14]/(r[7]||1);
+  return (r[13]?40:0)+Math.min(r[14],50)*8+Math.min(r[10],60)*6+Math.min(r[8],40)*(ratio>=.4?4:1)+(r[11]?15:0)-(r[15]&&ratio<.25?250:0);
+}
+
+export function directoryEntry(url,title,sub,meta,description="",total="") {
   return `<a class="entry" href="${esc(url)}"><div><strong>${esc(title)}</strong>
-    ${sub?`<small>${esc(sub)}</small>`:""}</div><div>${esc(meta)}${description?`<small>${esc(description)}</small>`:""}</div>${icon("arrow")}</a>`;
+    ${sub?`<small>${esc(sub)}</small>`:""}</div><div>${esc(meta)}${total?` <small class="global-count">${esc(total)}</small>`:""}${description?`<small>${esc(description)}</small>`:""}</div>${icon("arrow")}</a>`;
 }
 
 const databases = {official_site:"官方网站",wikipedia:"Wikipedia",steam_app:"Steam",wikidata:"Wikidata",igdb:"IGDB",mobygames:"MobyGames",vndb:"VNDB",bangumi:"Bangumi",pcgamingwiki:"PCGamingWiki",

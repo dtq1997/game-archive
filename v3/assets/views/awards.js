@@ -1,7 +1,7 @@
 import { bootstrap, priceLows, CATALOG, json, WORK_BY_ID } from "../core/data.js";
 import { FACET_CHIP_LABELS, SPEC_TAG_INDEX, RES_GROUP_LABELS, RES_ROLE_LABELS, ACQ_STORE_BITS } from "../core/fields.js";
 import { esc, external, normSearch, line, RESULT_LABELS, fmtNum, cmpZh, unique } from "../core/format.js";
-import { path, to } from "../core/router.js";
+import { path, to, change } from "../core/router.js";
 import { parseFacetsFromParams, priceFilter, workResults } from "../core/filter.js";
 import { page, tabs, tokens, section, select, searchInput, heading } from "../components/ui.js";
 import { directoryEntry } from "../components/profile.js";
@@ -33,7 +33,7 @@ function sourceOf(view,d,row) {
   if (view!=="awards") return d.series[row[0]];
   return d.byId.get(d.editions[row[0]][1]);
 }
-function record(view,d,r,compact=false,releaseId="") {
+function record(view,d,r,compact=false,releaseId="",ctx=null) {
   const source = sourceOf(view,d,r);
   const ed = view==="awards" && d.editions[r[0]];
   const [wid,title,year,info,remark,url] = ed ?
@@ -43,7 +43,8 @@ function record(view,d,r,compact=false,releaseId="") {
   // Project and soundtrack records have no standalone work page.
   const linked = wid && !/^work:(proj|ost)-/.test(wid);
   const link = linked?`<a href="${to("work",wid)}">${esc(title)}</a>`:esc(title);
-  const target = path(view,{[seriesKeys[view]]:source.id,...(ed?{edition:ed[0]}:{})});
+  const target = ctx ? change(ctx,{series:source.id,edition:ed[0],year:null}) :
+    path(view,{[seriesKeys[view]]:source.id,...(ed?{edition:ed[0]}:{})});
   return `<article class="record"><div><a href="${esc(target)}">${esc(line(source.short||source.name,year))}</a></div>
     <div>${compact?"":`<strong>${link}</strong>`}${esc(info)}${ed && r[14] && !releaseId?` <a href="${to("release",r[14])}">参评版本</a>`:""}${remark?`<small>${esc(remark)}</small>`:""}</div>${external(url,"来源")}</article>`;
 }
@@ -137,7 +138,7 @@ async function filteredRows(ctx,d,rows,ed) {
     const w = WORK_BY_ID.get(r[wid]);
     if (view==="awards") {
       if (category && r[1]!==category) return false;
-      if (result && !accepted.includes(r[8])) return false;
+      if (result && (!accepted.includes(r[8]) || r[15])) return false;
     } else if (view==="pools" && !poolMatch(r,r[wid],p)) return false;
     else if (view==="resources" && ((group && source.group!==group) || (role && +role!==r[1]))) return false;
     if (!search.length) return true;
@@ -244,15 +245,28 @@ function ballot(d,ed,rows,shared) {
   if (compact) return `<section class="block">${grid(entries.flatMap(([,cats])=>cats).map(card).join(""))}</section>`;
   return entries.map(([key,cats])=>`<section class="block domain-section"><h3>${esc(labels[key])}</h3>${grid(cats.map(card).join(""))}</section>`).join("");
 }
-function directory(view,d,rows) {
-  const group = groupBy(d.series,s=>d.sectors?.find(g=>g.id===s.sector)?.name || RES_GROUP_LABELS[s.group] || names[view]);
+function directory(view,d,rows,series=d.series) {
+  const group = groupBy(series,s=>d.sectors?.find(g=>g.id===s.sector)?.name || RES_GROUP_LABELS[s.group] || names[view]);
   const counts = new Map();
   for (const r of rows) {
     const s = sourceOf(view,d,r);
     counts.set(s,(counts.get(s)||0)+1);
   }
-  return `<p class="muted">${d.series.length} 个来源 · ${fmtNum(rows.length)} 条记录</p>`+
+  return `<p class="muted">${series.length} 个来源 · ${fmtNum(rows.length)} 条记录</p>`+
     [...group].map(([name,list])=>section(esc(name),`<div class="directory">${list.map(s=>directoryEntry(path(view,{[seriesKeys[view]]:s.id}),s.name,s.organizer||s.creator||"",fmtNum(counts.get(s))+" 条")).join("")}</div>`)).join("");
+}
+
+function awardWorks(ctx,d,matches) {
+  // Unlinked entries have no shared identity. Keep them separate.
+  const groups = groupBy(matches,r=>r[5] || r);
+  const work = rows=>{
+    const [, , , , ,id,title] = rows[0];
+    const label = id && !/^work:(proj|ost)-/.test(id) ? `<a href="${to("work",id)}">${esc(title)}</a>` : esc(title);
+    const item = r=>record("awards",d,r,true,"",ctx);
+    const rest = rows.length>3 ? `<details><summary>其余 ${rows.length-3} 条记录</summary>${rows.slice(3).map(item).join("")}</details>` : "";
+    return `<section class="award-work"><strong>${label}</strong> <small>匹配 ${rows.length} 条</small>${rows.slice(0,3).map(item).join("")}${rest}</section>`;
+  };
+  return page(ctx,[...groups.values()],work,"records");
 }
 
 export async function render(ctx) {
@@ -271,6 +285,12 @@ export async function render(ctx) {
   if (!Array.from(p.keys()).some(k=>!["mode","reg","page"].includes(k)) && p.get("mode")!=="explorer") {
     return head+directory(view,d,rows);
   }
+  if (view==="awards" && p.get("mode")==="sources" && !p.get("series")) {
+    const q = tokens(p.get("q"));
+    const series = d.series.filter(s=>q.every(t=>normSearch(line(s.name,s.short)).includes(t)));
+    const ids = new Set(series.map(s=>s.id));
+    return head+directory(view,d,rows.filter(r=>ids.has(d.editions[r[0]][1])),series);
+  }
   const matches = await filteredRows(ctx,d,rows,ed);
   const count = ctx.partial && !matches.length ? "" :
     `<span>${ctx.partial?"已确认 ":""}<b data-total="${matches.length}">${fmtNum(matches.length)}</b> 条记录</span>`;
@@ -278,6 +298,7 @@ export async function render(ctx) {
   if (ed) return head+(ctx.coverage ? totals : "")+ceremony(d,ed,matches,ctx);
   const s = d.byId.get(p.get(seriesKeys[view]));
   const banner = s?`<h2>${esc(s.name)}</h2><p class="prose">${esc(s.desc)}</p>`:"";
+  if (view==="awards" && (p.get("domain") || p.get("result"))) return head+banner+totals+awardWorks(ctx,d,matches);
   return head+banner+totals+
     page(ctx,matches,r=>record(view,d,r),"records",view==="awards"?45:50);
 }

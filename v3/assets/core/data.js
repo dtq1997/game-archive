@@ -27,6 +27,10 @@ export function workSearchText(w) {
   return w._search;
 }
 
+export function matchesWorkSearch(w,terms) {
+  return terms.every(t=>workSearchText(w).includes(t) || WORK_SERIES_MAP.get(w.id)?.some(s=>s._search.includes(t)));
+}
+
 export function releaseSearchText(rel) {
   if (!rel) return "";
   if (rel._search != null) return rel._search;
@@ -787,12 +791,12 @@ export async function confirmedOffers(detail) {
 
 export const companies = () => cached("studios", async () => {
   const raw = await json("companies/index");
-  const rows = raw.companies.filter(r => validCompanyName(r[1])).map(r => {
+  const rows = raw.companies.map((r,i) => {
     const hex = raw.id_encoding === "base64" ? Array.from(atob(r[0]), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("") : "";
     const id = hex ? "agent:" + (r[3] ? "publisher:" : "studio:") + hex : r[0];
-    return [id, ...r.slice(1)];
-  });
-  return {rows, byId:new Map(rows.map(r => [r[0],r])), byName:new Map(rows.flatMap(r => [r[1], r[2]].filter(Boolean).map(n => [normSearch(n),r])))};
+    return [id, ...r.slice(1),i];
+  }).filter(r => validCompanyName(r[1]));
+  return {rows, titles:raw.titles, top:{dev:raw.top_dev,pub:raw.top_pub,owned:raw.top_owned}, byId:new Map(rows.map(r => [r[0],r])), byName:new Map(rows.flatMap(r => [r[1], r[2]].filter(Boolean).map(n => [normSearch(n),r])))};
 });
 
 export async function entity(type, id, index) {

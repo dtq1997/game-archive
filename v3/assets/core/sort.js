@@ -108,7 +108,7 @@ export function versionAcqSortTuple(vers, direction = "desc", useHardwareFloor =
 // including when choosing the highest offer, and prefer local prices on ties.
 function representativePrice(offers, mode, batch) {
   let best, amount;
-  const consider = info => {
+  const consider = (info,id) => {
     if (regComparableVal(info) == null) return;
     const price = approxCnyComparable(info);
     if (best) {
@@ -118,11 +118,11 @@ function representativePrice(offers, mode, batch) {
       const better = mode === "price_desc" || mode === "price_asc" ? delta || local : discount || local || delta;
       if (better <= 0) return;
     }
-    best = info;
+    best = {...info,offerId:String(id)};
     amount = price;
   };
-  for (const [id,status] of offers.stAll) consider(getSteamRegionInfo(id,activeRegion,status,batch));
-  for (const [store,id,status] of offers.msAll) consider(getMultiStoreOfferInfo(store,id,activeRegion,status,batch));
+  for (const [id,status] of offers.stAll) consider(getSteamRegionInfo(id,activeRegion,status,batch),id);
+  for (const [store,id,status] of offers.msAll) consider(getMultiStoreOfferInfo(store,id,activeRegion,status,batch),id);
   return best;
 }
 

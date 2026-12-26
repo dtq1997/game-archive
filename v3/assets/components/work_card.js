@@ -6,7 +6,7 @@ import { releasePriceInfo } from "../core/prices.js";
 import { getWorkRatingScore } from "../core/scoring.js";
 import { versionAcqSortTuple } from "../core/sort.js";
 import { workResults } from "../core/filter.js";
-import { to, layoutOf } from "../core/router.js";
+import { path, to, layoutOf } from "../core/router.js";
 import { page, icon } from "./ui.js";
 import { filterBar } from "./filter_bar.js";
 
@@ -53,7 +53,8 @@ export function workCard(w, result, options={}) {
   const own = w.ownVers.length > 0;
   const mark = ownedMark(own ? "owned" : w.borrowedVers.length ? "borrowed_family" : "");
   const acquired = options.collection || result.sort.startsWith("acq");
-  const requested = options.prices || /^(price|disc)/.test(result.sort);
+  const scoped = result.selection.store || result.selection.deal;
+  const requested = scoped || options.prices || /^(price|disc)/.test(result.sort);
   const price = !acquired || requested ? result.price(w) : null;
   const showPrice = requested || !own || price?.discPct;
   const versions = result.versions(w);
@@ -61,12 +62,15 @@ export function workCard(w, result, options={}) {
   const status = selected ? esc(line(CATALOG.stores[selected[0]],acquisition(selected[4],selected[5]))) : mark;
   const meta = line(w.year, w.genres[0] || shortPlatforms(w.plats.slice(0,3)));
   const extra = options.note?.(w);
-  return `<a class="card" href="${to("work",w.id)}" data-wid="${esc(w.id)}">
+  const selection = {...result.selection};
+  if (scoped && price) Object.assign(selection,{store:price.store,offer:price.offerId,reg:price.reg});
+  const amount = price && line(scoped && CATALOG.stores[price.store],displayPrice(price));
+  return `<a class="card" href="${esc(path("work",{id:w.id,...selection}))}" data-wid="${esc(w.id)}">
     ${cover(w.cov,w.title)}
     <span class="caption"><span class="card-name"><strong>${esc(w.title)}</strong></span>
     <span class="card-meta">${esc(meta)}${rating>0 ? `<b title="综合口碑">${rating.toFixed(1)}</b>` : ""}</span>
     ${extra?`<span class="credit-note">${esc(extra)}</span>`:""}</span>
-    <span class="card-foot">${status}${showPrice && price ? `<span class="price" title="${esc(CATALOG.stores[price.store])}">${esc(displayPrice(price))}</span>` : ""}</span></a>`;
+    <span class="card-foot">${status}${showPrice && price ? `<span class="price" title="${esc(CATALOG.stores[price.store])}">${esc(amount)}</span>` : ""}</span></a>`;
 }
 export function releaseCard(r,batch) {
   const meta = line(CATALOG.stores[r.store],r.year,OFFER_KIND_LABELS[r.kind]);

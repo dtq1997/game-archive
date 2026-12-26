@@ -1,11 +1,11 @@
 import { CATALOG, confirmedOffers, resolveWorks, WORK_BY_ID, entity, companies, json, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId } from "../core/data.js";
 import { detailPrices } from "../core/regional.js";
-import { to } from "../core/router.js";
+import { to, change } from "../core/router.js";
 import { esc, line, shortPlatforms, REL_LABELS, unique } from "../core/format.js";
 import { cover, ownedMark } from "../components/work_card.js";
 import { section, missing, detailBack } from "../components/ui.js";
 import { creditsPanel } from "../components/credits_panel.js";
-import { editionMatrix, lowest } from "../components/edition_matrix.js";
+import { editionMatrix, lowest, priceCell } from "../components/edition_matrix.js";
 import { infobox, needsCompanyIndex } from "../components/infobox.js";
 import { timeline } from "./series.js";
 import { honors } from "./awards.js";
@@ -23,7 +23,7 @@ function firstPlatforms(w,d) {
   }
   return unique(systems);
 }
-function workHeader(w,d) {
+function workHeader(w,d,offer) {
   const original = [d.orig,d.en,w.subtitle].find(n=>n && n!==w.title);
   const platforms = firstPlatforms(w,d);
   const allTags = (d.tax||[]).map(([num])=>TAXON_BY_NUM.get(num)).filter(n=>n && !["device","form"].includes(n.facet));
@@ -34,11 +34,13 @@ function workHeader(w,d) {
   const prizes = line(w.wins&&w.wins+" 次获奖",w.noms&&w.noms+" 条荣誉记录");
   const stores = unique(w.ownVers.map(v=>CATALOG.stores[v[0]]));
   const ownership = stores.length ? ownedMark("owned")+" "+esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭借入" : "未拥有";
+  const price = offer ? `<span>${esc(CATALOG.stores[offer.store])} · ${priceCell(offer)}</span>` :
+    `<span data-best="${esc(w.id)}">${lowest(w)}</span>`;
   return `<header class="hero">${cover(w.cov,w.title,true)}<div class="hero-body">
     <h1>${esc(w.title)}</h1><p class="original">${esc(line(original,w.year,shortPlatforms(platforms)))}</p>
     <div class="hero-tags">${links.join("")}</div>
     <div class="reputation">${[media,players,prizes].filter(Boolean).map(v=>`<span>${esc(v)}</span>`).join("")}</div>
-    <div class="status"><span>${ownership}</span><span data-best="${esc(w.id)}">${lowest(w)}</span></div>
+    <div class="status"><span>${ownership}</span>${price}</div>
     </div></header>`;
 }
 export function related(d) {
@@ -104,7 +106,15 @@ export async function render(ctx) {
   const intro = section("作品介绍",(d.desc || d.origin || "").split(/\n+/).filter(Boolean).map(t=>`<p>${esc(t)}</p>`).join(""),"prose");
   const terms = unique((d.tax||[]).map(([n])=>TAXON_BY_NUM.get(n))).map(n=>`<a href="${to("tag",n.id)}">${esc(n.nameZh)}</a>`);
   const tax = terms.length?section("分类",`<div class="tag-links">${terms.join("")}</div>`):"";
-  return detailBack()+workHeader(w,d)+`<div class="columns"><div class="reading">
-    ${intro}${editionMatrix(d)}${addons(d)}${staff}${related(d)}${awards}${tax}
+  const {p} = ctx;
+  const stores = p.get("store")?.split(","), own = p.get("own"), offer = p.get("offer");
+  const selected = d.offers.filter(o=>(!stores || stores.includes(o.store)) &&
+    (!offer || String(o.ext)===offer || "b:"+o.ext===offer) &&
+    (!own || (o.status==="owned")===(own==="owned")));
+  const scoped = (stores || own) && selected.length;
+  const matrix = scoped ? `<a class="back" href="${esc(change(ctx,{store:null,deal:null,own:null,offer:null}))}">查看全部版本</a>`+
+    editionMatrix({...d,offers:selected,editions:d.editions?.filter(e=>selected.some(o=>o.ed_id===e[0]))}) : editionMatrix(d);
+  return detailBack()+workHeader(w,d,scoped && offer && selected[0])+`<div class="columns"><div class="reading">
+    ${intro}${matrix}${addons(d)}${staff}${related(d)}${awards}${tax}
     </div>${info}</div>`;
 }

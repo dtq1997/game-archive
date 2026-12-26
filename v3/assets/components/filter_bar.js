@@ -84,11 +84,32 @@ function seriesField(p) {
   return `<div class="series-filter">${field(p,"gseries",labels)}
     <input name="gseries" aria-label="游戏系列" type="search" placeholder="输入系列名" autocomplete="off"><div class="series-options"></div></div>`;
 }
-function drawer(ctx,labs,p) {
+function activeChips(ctx,labs,p) {
+  const chips = [], clear = {};
+  for (const [key,raw] of p) {
+    const field = key.replace(/^x/,"");
+    if (!Object.hasOwn(labs,field) && field!=="gseries") continue;
+    const exclude = key!==field;
+    const values = [...splitCsvSet(raw)];
+    for (const value of values) {
+      const label = field==="gseries" ? GAME_SERIES_BY_ID.get(value)?.disp :
+        Object.hasOwn(labs[field],value) && labs[field][value];
+      if (!label) continue;
+      const text = (exclude?"排除: ":"")+label;
+      const update = {[key]:values.filter(v=>v!==value).join(",")};
+      clear[key] = null;
+      chips.push(`<a href="${esc(change(ctx,applyAliases(ctx,update)))}" aria-label="移除 ${esc(text)}">${esc(text)} <span aria-hidden="true">×</span></a>`);
+    }
+  }
+  const url = change(ctx,applyAliases(ctx,clear));
+  return {count:chips.length,html:chips.length ? `<nav class="active-chips" aria-label="生效筛选">${chips.join("")}<a href="${esc(url)}">清空</a></nav>` : ""};
+}
+function drawer(ctx,labs,p,active) {
   const {view,id} = ctx;
-  const keep = Object.fromEntries([...p].filter(([k])=>["reg","mode","layout","id","tier","duty"].includes(k)));
+  const context = ["reg","mode","layout","id","tier","duty"];
+  if (view==="person") context.push("dept","role","scope");
+  const keep = Object.fromEntries([...p].filter(([k])=>context.includes(k)));
   const reset = path(view,keep);
-  const active = [...p].filter(([k])=>Object.hasOwn(labs,k.replace(/^x/,"")) || k==="gseries" || k==="xgseries").length;
   return `<details class="drawer"><summary>${icon("filter")}筛选${active?" ("+active+")":""}</summary>
     <div class="drawer-body"><div class="drawer-head">${searchInput(p,"在结果中搜索")}<a href="${esc(reset)}">重置</a></div>
     <div class="mobile-region">商店地区 ${select("reg","商店地区",optionMap(GLOBAL_REGIONS_LIST,r=>[r.code,r.name]),activeRegion,false)}</div>
@@ -100,7 +121,8 @@ function drawer(ctx,labs,p) {
 export function filterBar(ctx,total,options={}) {
   const {p} = ctx;
   const layout = layoutOf(ctx,options.layout);
-  const selected = selections(ctx);
+  const selected = selections(ctx), labs = groups(ctx);
+  const chips = activeChips(ctx,labs,selected);
   const pills = quick.map(([key,value,name])=>{
     const on = selected.get(key)===value;
     const update = {[key]:on ? null : value,["x"+key]:null};
@@ -115,17 +137,18 @@ export function filterBar(ctx,total,options={}) {
   const order = options.source ? {source:options.source,...sorts} : sorts;
   const sort = select("sort","排序",order,p.get("sort")||options.sort||"prestige",false);
   const partial = ctx.partial;
-  const count = partial && !total ? "" : `<span>${partial?"已确认":"共"} <b data-total="${total}">${fmtNum(total)}</b> ${options.unit || "部作品"}</span>`;
+  const matched = options.seriesTotal!=null && (chips.count || p.get("q") || total!==options.seriesTotal);
+  const count = partial && !total ? "" : matched ? `<span>${partial?"已确认":"当前匹配"} <b data-total="${total}">${total} / ${options.seriesTotal}</b> 部</span>` : `<span>${partial?"已确认":"共"} <b data-total="${total}">${fmtNum(total)}</b> ${options.unit || "部作品"}</span>`;
   return `<div class="filters">
     <div class="quick">${pills.join("")}</div>
-    <div class="controls">${drawer(ctx,groups(ctx),selected)}<label class="order">${icon("sort")}${sort}</label>
+    <div class="controls">${drawer(ctx,labs,selected,chips.count)}<label class="order">${icon("sort")}${sort}</label>
     <div class="layout">${["grid","list"].map(k=>`<a href="${esc(change(ctx,{layout:k}))}" aria-pressed="${layout===k}" aria-label="${k==="grid"?"网格":"列表"}">${icon(k)}</a>`).join("")}</div>
-    </div></div><div class="result-count">${count}${options.extra || ""}</div>`;
+    </div></div>${chips.html}<div class="result-count">${count}${options.extra || ""}</div>`;
 }
 
 function applyAliases(ctx,update) {
   const {view,p} = ctx;
-  const aliases = {year:["decade"],tag:["genre","xgenre"],system:["mac","deck","platform"],
+  const aliases = {year:["decade"],tag:["genre"],xtag:["xgenre"],system:["mac","deck","platform"],
     own:["owned","ownership"],vn:["scope"],rkind:["kind"]};
   for (const key of Object.keys(update)) {
     for (const old of aliases[key] || []) update[old] = null;

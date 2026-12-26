@@ -1,6 +1,6 @@
 import { GAME_SERIES_BY_ID, GAME_SERIES_LIST, resolveWorks } from "../core/data.js";
 import { line, esc, cmpZh } from "../core/format.js";
-import { to, layoutOf } from "../core/router.js";
+import { to, path, layoutOf } from "../core/router.js";
 import { workCard } from "../components/work_card.js";
 import { workResults } from "../core/filter.js";
 import { filterBar } from "../components/filter_bar.js";
@@ -27,7 +27,7 @@ async function members(ctx,s,works) {
   const prices = result.hasDeal || /^(price|disc)/.test(result.sort);
   const groups = rows.map((list,i)=>list.length ? section(["正传作品","重制复刻","衍生作品"][i]+` <small>${list.length} 部</small>`,
     `<div class="${esc(layout)}">${list.map(w=>workCard(w,result,{prices})).join("")}</div>`):"");
-  return filterBar(ctx,result.items.length,{sort:"oldest"}) + (groups.join("") || page(ctx,[]));
+  return filterBar(ctx,result.items.length,{sort:"oldest",seriesTotal:works.length}) + (groups.join("") || page(ctx,[]));
 }
 
 export async function render(ctx) {
@@ -48,5 +48,5 @@ export async function render(ctx) {
   return graphTabs("series")+heading("游戏系列",list.length,searchInput(p,"搜索系列"))+
     `<div class="tools">${select("scope","范围",{game:"游戏系列",owned:"已收藏",all:"全部系列"},scope,false)}
     ${select("sort","排序",{prestige:"综合排序",count:"作品数量",owned:"已拥有数量",oldest:"首发年代",title:"名称"},p.get("sort"),false)}</div>`+
-    page(ctx,list,s=>directoryEntry(to("series",s.id),s.disp,s.disp!==s.orig&&s.orig,line(span(s),s.allWorkSet.size+" 部作品"),s.own?"已收 "+s.own+" 部":""),"directory");
+    page(ctx,list,s=>directoryEntry(path("series",{id:s.id,...scope==="owned"?{own:"owned"}:{}}),s.disp,s.disp!==s.orig&&s.orig,line(span(s),s.allWorkSet.size+" 部作品"),s.own?"已收 "+s.own+" 部":""),"directory");
 }

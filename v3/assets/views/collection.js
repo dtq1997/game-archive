@@ -34,7 +34,7 @@ async function content(ctx,offers) {
   const {f} = parseFacetsFromParams("releases",params);
   f.sort = p.get("sort")||"acq_desc";
   const candidates = offers.filter(o=>matchesCollection(o,p));
-  await Promise.all([commercialPrices(ctx,f),(priceFilter(f) || /^(price|disc)/.test(f.sort)) && releases(false)]);
+  await Promise.all([commercialPrices(ctx,f),(priceFilter(f) || f.stores.size || /^(price|disc)/.test(f.sort)) && releases(false)]);
   const list = await releaseResults(ctx,f,params,candidates,offerRow);
   const borrowed = list.filter(o=>o[7]==="borrowed_family").length;
   const extra = borrowed ? `<span>自有 ${fmtNum(list.length-borrowed)} 项 · 家庭借入 ${fmtNum(borrowed)} 项</span>` : "";

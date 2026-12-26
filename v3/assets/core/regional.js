@@ -137,12 +137,14 @@ export function priceNote(main,ctx) {
   const count = main.querySelector(".result-count");
   const target = count || main.querySelector(".hero .status");
   if (!target) return;
-  const store = main.querySelector(".infobox [data-quote]")?.dataset.quote.split(":")[0];
+  const selected = ctx.p.get("store");
+  const store = ["steam","gog","nintendo_eshop"].includes(selected) ? selected :
+    main.querySelector(".infobox [data-quote]")?.dataset.quote.split(":")[0];
   const catalogue = count && (ctx.priceFiltered || main.querySelector(".card .price:not(:empty)"));
   const snapshots = [];
-  if ((catalogue && (!ctx.coverage || REGION_KEYS.includes(activeRegion))) || (store==="steam" && !ctx.coverage))
+  if ((catalogue && (!store || store==="steam") && (!ctx.coverage || REGION_KEYS.includes(activeRegion))) || (!count && store==="steam" && !ctx.coverage))
     snapshots.push("Steam "+LIVE.updated_at.slice(0,10));
-  if (MULTISTORE_PRICES?.updated && !ctx.coverage && (catalogue || ["gog","nintendo_eshop"].includes(store)))
+  if (MULTISTORE_PRICES?.updated && !ctx.coverage && (catalogue && !store || (!count || catalogue) && ["gog","nintendo_eshop"].includes(store)))
     snapshots.push((store ? (store==="gog"?"GOG ":"Switch ") : "GOG / Switch ")+MULTISTORE_PRICES.updated);
   const dates = snapshots.length ? "价格快照　"+snapshots.join(" · ") : "";
   const text = [ctx.coverage,ctx.priceWarning,ctx.historyError,dates].filter(Boolean).join(" ");
