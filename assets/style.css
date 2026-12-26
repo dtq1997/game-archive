@@ -3088,15 +3088,11 @@ a:hover { text-decoration: underline; }
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: var(--surface-alt);
+  background: #fff;
   color: var(--ink);
   text-decoration: none;
   transition: border-color 0.14s, background 0.14s;
   max-width: 100%;
-}
-.credit-person-chip.is-lead {
-  background: #fff;
-  border-color: #cbd5e1;
 }
 .credit-person-chip:hover {
   border-color: #93c5fd;

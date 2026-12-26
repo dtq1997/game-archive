@@ -17900,7 +17900,7 @@ const PEOPLE_SHARDS = 128;
 const CREDITS_SHARDS = 128;
 
 const DEFAULT_CREDIT_ROLES = [
-  ["director", "导演 / 总监", "Director"],
+  ["director", "导演", "Director"],
   ["creative_director", "创意总监", "Creative Director"],
   ["producer", "制作人", "Producer"],
   ["executive_producer", "执行制作人", "Executive Producer"],
@@ -17909,13 +17909,13 @@ const DEFAULT_CREDIT_ROLES = [
   ["level_designer", "关卡设计", "Level Designer"],
   ["narrative_designer", "叙事设计", "Narrative Designer"],
   ["systems_designer", "系统设计", "Systems Designer"],
-  ["writer", "编剧 / 剧本", "Writer"],
+  ["writer", "编剧", "Writer"],
   ["scenario", "剧本", "Scenario"],
   ["editor", "文本编辑", "Editor"],
-  ["translator", "本地化 / 翻译", "Translator"],
+  ["translator", "翻译", "Translator"],
   ["author", "作者", "Author"],
   ["art_director", "美术总监", "Art Director"],
-  ["artist", "美术 / 原画", "Artist"],
+  ["artist", "美术", "Artist"],
   ["character_designer", "角色设计", "Character Designer"],
   ["animator", "动画", "Animator"],
   ["programmer", "程序", "Programmer"],
@@ -17923,11 +17923,11 @@ const DEFAULT_CREDIT_ROLES = [
   ["technical_director", "技术总监", "Technical Director"],
   ["composer", "作曲", "Composer"],
   ["sound_designer", "音效设计", "Sound Designer"],
-  ["songs", "主题曲 / 演唱", "Theme Songs"],
-  ["performer", "演出 / 动捕", "Performer"],
+  ["songs", "歌曲", "Theme Songs"],
+  ["performer", "演出", "Performer"],
   ["voice_actor", "配音", "Voice Actor"],
-  ["qa", "测试 / QA", "QA"],
-  ["staff", "其他制作人员", "Staff"],
+  ["qa", "测试", "QA"],
+  ["staff", "其他", "Staff"],
 ];
 
 const DEFAULT_CREDIT_DEPTS = [
@@ -17936,7 +17936,7 @@ const DEFAULT_CREDIT_DEPTS = [
   ["writing", "剧本与叙事"],
   ["art", "美术与视觉"],
   ["engineering", "程序与技术"],
-  ["audio", "音乐、音效与演出"],
+  ["audio", "音乐与演出"],
   ["support", "测试与其他"],
 ];
 
@@ -18123,7 +18123,7 @@ function renderWorkCreditsSectionHtml(creditsObj) {
     }
     const edTag = item.edH ? `<span class="credit-ed-tag">${esc(item.edH)}</span>` : "";
     const subTag = item.sub ? `<span class="credit-person-sub">${esc(item.sub)}</span>` : "";
-    return `<a class="credit-person-chip${item.tIdx === 0 ? " is-lead" : ""}" href="#person?id=${encodeURIComponent(item.pid)}">
+    return `<a class="credit-person-chip" href="#person?id=${encodeURIComponent(item.pid)}">
       <span class="credit-person-name">${esc(item.disp)}${subTag}</span>
       <span class="credit-person-role">${esc(metaParts.join(" · "))}${edTag}</span>
     </a>`;
@@ -18154,7 +18154,7 @@ function renderWorkCreditsSectionHtml(creditsObj) {
       const cAltS = charAlt ? ` (${charAlt})` : "";
       const edTag = edH ? `<span class="credit-ed-tag">${esc(edH)}</span>` : "";
       const subTag = sub ? `<span class="credit-person-sub">${esc(sub)}</span>` : "";
-      return `<a class="credit-person-chip${impIdx === 0 ? " is-lead" : ""}" href="#person?id=${encodeURIComponent(pid)}">
+      return `<a class="credit-person-chip" href="#person?id=${encodeURIComponent(pid)}">
         <span class="credit-person-name">${esc(charDisp)}${cAltS ? `<span class="credit-person-sub">${esc(cAltS)}</span>` : ""}</span>
         <span class="credit-person-role"><span class="char-imp-tag">${esc(impLbl)}</span> · ${esc(disp)}${subTag}${edTag}</span>
       </a>`;
@@ -18180,7 +18180,7 @@ function renderWorkCreditsSectionHtml(creditsObj) {
     ` : "";
     const spoilHtml = spoilVoice.length ? `
       <details class="credits-cast-fold">
-        <summary>含剧情剧透的配音角色（${spoilVoice.length} 条，点击展开）</summary>
+        <summary>可能涉及剧透的角色（${spoilVoice.length}）</summary>
         <div class="credits-dept-chips" style="margin-top:10px">${spoilVoice.map(renderVoiceChip).join("")}</div>
       </details>
     ` : "";
@@ -18326,7 +18326,7 @@ function renderPeopleDirectoryView(params) {
       <p style="margin:0;color:#475569;font-size:0.88rem">按真实制作人员身份串联导演、设计、剧本、美术、程序与作曲，全库已关联 <strong>${fmtNum(stats.total_people || PEOPLE_LIST.length)}</strong> 位创作者与 <strong>${fmtNum(stats.works_with_credits || 0)}</strong> 部作品（目录索引 <strong>${fmtNum(PEOPLE_LIST.length)}</strong> 位主要创作者，当前匹配 <strong>${fmtNum(pg.total)}</strong> 位）。</p>
       <div class="people-role-tabs" role="tablist" aria-label="创作者大类">
         <button type="button" class="people-role-tab${cls === "all" ? " active" : ""}" data-people-cls="all">全部创作者</button>
-        <button type="button" class="people-role-tab${cls === "core" ? " active" : ""}" data-people-cls="core">核心主创（导·设·编·美·程·乐）</button>
+        <button type="button" class="people-role-tab${cls === "core" ? " active" : ""}" data-people-cls="core">核心主创</button>
         <button type="button" class="people-role-tab${cls === "va" ? " active" : ""}" data-people-cls="va">配音与演出</button>
       </div>
       <div class="gseries-dir-controls">
@@ -18338,8 +18338,8 @@ function renderPeopleDirectoryView(params) {
         <select id="people-scope" aria-label="筛选范围">
           <option value="all"${scope === "all" ? " selected" : ""}>全部主要创作者</option>
           <option value="mainstream"${scope === "mainstream" ? " selected" : ""}>主流游戏创作者</option>
-          <option value="owned"${scope === "owned" ? " selected" : ""}>仅看我库中已拥有作品的创作者</option>
-          <option value="awarded"${scope === "awarded" ? " selected" : ""}>有获奖作品 / 个人奖项</option>
+          <option value="owned"${scope === "owned" ? " selected" : ""}>已藏作品创作者</option>
+          <option value="awarded"${scope === "awarded" ? " selected" : ""}>获奖创作者</option>
         </select>
         <select id="people-sort" aria-label="排序方式">
           <option value="prestige"${sort === "prestige" ? " selected" : ""}>综合代表性优先</option>
@@ -18632,19 +18632,19 @@ async function renderPersonDetailView(personId, params, seq = ROUTE_SEQ) {
           <select id="person-own-filter" aria-label="作品范围筛选">
             <option value="all"${filtOwn === "all" ? " selected" : ""}>全部作品</option>
             <option value="mainstream"${filtOwn === "mainstream" ? " selected" : ""}>仅主流游戏</option>
-            <option value="unowned"${filtOwn === "unowned" ? " selected" : ""}>只看我尚未拥有（探索补课）</option>
-            <option value="owned"${filtOwn === "owned" ? " selected" : ""}>只看我已拥有</option>
+            <option value="unowned"${filtOwn === "unowned" ? " selected" : ""}>未拥有</option>
+            <option value="owned"${filtOwn === "owned" ? " selected" : ""}>已拥有</option>
           </select>
           <select id="person-tier-filter" aria-label="重要度与职责筛选">
             <option value="all"${filtTier === "all" ? " selected" : ""}>全部职责与角色</option>
-            <option value="major"${filtTier === "major" ? " selected" : ""}>仅核心主创与主角·主要角色</option>
+            <option value="major"${filtTier === "major" ? " selected" : ""}>核心主创与主要角色</option>
             <option value="core"${filtTier === "core" ? " selected" : ""}>仅核心制作岗位</option>
             <option value="voice_lead"${filtTier === "voice_lead" ? " selected" : ""}>仅配音主角与主要角色</option>
           </select>
           <select id="person-sort-select" aria-label="作品排序">
             <option value="year_desc"${sortW === "year_desc" ? " selected" : ""}>按年份由新到旧</option>
             <option value="year_asc"${sortW === "year_asc" ? " selected" : ""}>按年份由旧到新</option>
-            <option value="prestige"${sortW === "prestige" ? " selected" : ""}>按重要度与获奖优先</option>
+            <option value="prestige"${sortW === "prestige" ? " selected" : ""}>按代表性</option>
           </select>
         </div>
       </div>
