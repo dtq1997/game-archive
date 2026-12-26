@@ -242,6 +242,7 @@ jobs:
           mkdir -p _site
           cp index.html _site/
           cp -R assets data _site/
+          if [ -d v3 ]; then cp -R v3 _site/; fi
           touch _site/.nojekyll
           python3 -c '
           import json, os, pathlib, re, sys
