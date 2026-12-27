@@ -1,5 +1,5 @@
 import { loadHeaders } from "./components/work_card.js";
-import { topbar } from "./components/topbar.js";
+import { topbar, bindRegionPicker } from "./components/topbar.js";
 import { initSearch } from "./components/omnisearch.js";
 import { bindFilters } from "./components/filter_bar.js";
 import { current, routes, change, rememberList } from "./core/router.js";
@@ -40,8 +40,10 @@ async function render(priceAction) {
     if (seq !== sequence) return;
     if (!["work","release"].includes(next.view)) rememberList(location.hash || "#works");
     main.innerHTML = html;
+    bar.innerHTML = topbar(next);
     priceNote(main,next);
     void loadHeaders(main);
+    if (next.view==="work" && module.loadWorkCcu) void module.loadWorkCcu(main);
     main.dataset.view = next.view;
     main.dataset.hash = location.hash;
     document.title = (main.querySelector("h1")?.firstChild?.textContent || "目录") + " · 游戏档案";
@@ -88,6 +90,7 @@ document.addEventListener("search", e => {
   if (!e.target.value && e.target.closest("[data-search]")) location.hash = change(context,{q:null});
 },true);
 window.addEventListener("hashchange",()=>render());
+bindRegionPicker(code => { if (context) location.hash = change(context, { reg: code === "cn" ? null : code }); });
 initSearch();
 bindFilters();
 render();

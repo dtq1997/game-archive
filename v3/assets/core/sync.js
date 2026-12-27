@@ -8,10 +8,12 @@ const NON_BASE_KINDS = new Set(["demo", "soundtrack", "dlc", "dlc_minor", "dlc_s
 
 let syncing = false;
 let syncStamp = "";
+let syncSeq = 0;
 let resetTimer = null;
 let latestDelta = null;
 
 export const getSyncStamp = () => syncStamp;
+export const getSyncSeq = () => syncSeq;
 
 function updateButtons(mode, text = "") {
   for (const btn of document.querySelectorAll("[data-live-sync]")) {
@@ -74,13 +76,19 @@ function applyWorksDelta(delta) {
   for (const aid of delta.steamRevoked) {
     for (const w of findWorksBySteamAid(aid)) {
       const hadAny = w.ownVers.length > 0;
+      const hadSteam = w.ownVers.some(v => v[0] === "steam");
       const before = w.vers.length;
       w.vers = w.vers.filter(v => !(v[0] === "steam" && v[8] === "owned" && (!v[10] || String(v[10]) === String(aid))));
       if (w.vers.length !== before) {
         w.ownVers = w.vers.filter(v => v[8] === "owned");
         w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
         for (const s of w.stAll) if (Number(s[0]) === aid) s[6] = 0;
-        if (CATALOG?.stats && hadAny && !w.ownVers.length) CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
+        if (CATALOG?.stats) {
+          if (hadAny && !w.ownVers.length) CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
+          if (w.noms > 0 && hadSteam && !w.ownVers.some(v => v[0] === "steam")) {
+            CATALOG.stats.awarded_steam_owned = Math.max(0, (CATALOG.stats.awarded_steam_owned || 0) - 1);
+          }
+        }
         changed = true;
       }
     }
@@ -93,6 +101,7 @@ function applyWorksDelta(delta) {
       const stEntry = w.stAll.find(s => Number(s[0]) === aid);
       if (stEntry && (stEntry[5] === 1 || stEntry[5] === 2)) continue;
       const hadAny = w.ownVers.length > 0;
+      const hadSteam = w.ownVers.some(v => v[0] === "steam");
       const existing = w.ownVers.find(v => v[0] === "steam" && (String(v[10] || "") === String(aid) || (!v[10] && w.stAll.length <= 1)));
       if (existing) {
         if (existing[2] !== shareMode && existing._edgeAdded) {
@@ -106,7 +115,10 @@ function applyWorksDelta(delta) {
         w.ownVers = w.vers.filter(v => v[8] === "owned");
         w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
         if (stEntry) stEntry[6] = 1;
-        if (CATALOG?.stats && !hadAny) CATALOG.stats.owned_works += 1;
+        if (CATALOG?.stats) {
+          if (!hadAny) CATALOG.stats.owned_works += 1;
+          if (w.noms > 0 && !hadSteam) CATALOG.stats.awarded_steam_owned = (CATALOG.stats.awarded_steam_owned || 0) + 1;
+        }
         changed = true;
       }
     }
@@ -293,6 +305,7 @@ export async function triggerSync(onRefresh) {
     applyWorksDelta(latestDelta);
     reconcileReleases(latestDelta);
     reconcileCollection(latestDelta);
+    syncSeq += 1;
     const addedCnt = (data.newly_added || []).length;
     if (typeof onRefresh === "function") await onRefresh();
     const msg = data?.ok === false

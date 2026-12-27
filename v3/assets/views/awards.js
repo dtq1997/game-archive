@@ -371,6 +371,39 @@ function awardWorks(ctx, d, matches) {
   return page(ctx, [...groups.values()], work, "records");
 }
 
+function editionYearStrip(ctx, d) {
+  const { view, p } = ctx;
+  if (view === "awards") {
+    const sid = p.get("series");
+    if (!sid) return "";
+    const eds = (d.editions || []).filter(e => e[1] === sid).sort((a, b) => (b[2] || 0) - (a[2] || 0));
+    if (eds.length <= 1) return "";
+    const activeEd = p.get("edition") || "";
+    const allHref = change(ctx, { edition: null, year: null, category: null });
+    const pills = eds.map(e => {
+      const lbl = sid === "ludum-dare" ? e[3] : String(e[2]);
+      const tip = line(e[4], e[5]);
+      const href = change(ctx, { edition: e[0], year: null, category: null });
+      return `<a class="edition-pill" href="${esc(href)}"${e[0] === activeEd ? ' aria-current="page"' : ""}${tip ? ` title="${esc(tip)}"` : ""}>${esc(lbl)}</a>`;
+    }).join("");
+    return `<nav class="edition-strip" aria-label="历届快捷切换"><span class="edition-strip-label">届次</span><a class="edition-pill" href="${esc(allHref)}"${!activeEd ? ' aria-current="page"' : ""}>全部</a>${pills}</nav>`;
+  }
+  if (view === "pools") {
+    const pid = p.get("pool");
+    if (!pid) return "";
+    const years = unique(d.items.filter(r => d.series[r[0]]?.id === pid && r[1]).map(r => r[1])).sort((a, b) => b - a);
+    if (years.length <= 1) return "";
+    const activeYr = p.get("year") || "";
+    const allHref = change(ctx, { year: null });
+    const pills = years.map(y => {
+      const href = change(ctx, { year: String(y) });
+      return `<a class="edition-pill" href="${esc(href)}"${String(y) === activeYr ? ' aria-current="page"' : ""}>${y}</a>`;
+    }).join("");
+    return `<nav class="edition-strip" aria-label="年份快捷切换"><span class="edition-strip-label">年份</span><a class="edition-pill" href="${esc(allHref)}"${!activeYr ? ' aria-current="page"' : ""}>全部</a>${pills}</nav>`;
+  }
+  return "";
+}
+
 export async function render(ctx) {
   const { view, p } = ctx;
   const d = await load(view);
@@ -383,7 +416,7 @@ export async function render(ctx) {
   const categories = view === "awards" ? unique(rows.map(r => r[1])).sort(cmpZh) : [];
   if (p.has("category") && !categories.includes(p.get("category"))) p.delete("category");
   const head = tabs(Object.entries(names), view, "group") + heading(names[view], "", searchInput(p, "搜索收录记录")) +
-    `<div class="tools">${fields(view, d, p, categories)}<a href="#${view}">重置</a></div>`;
+    `<div class="tools">${fields(view, d, p, categories)}<a href="#${view}">重置</a></div>` + editionYearStrip(ctx, d);
   if (!Array.from(p.keys()).some(k => !["mode", "reg", "page"].includes(k)) && p.get("mode") !== "explorer") {
     return head + await directory(view, d, rows);
   }

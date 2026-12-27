@@ -1,5 +1,5 @@
 import { CATALOG, LIVE, WORK_BY_ID, MULTISTORE_PRICES, PRICE_LOWS, STORE_MIN_LAUNCH_YEAR, fetchJson } from "../core/data.js";
-import { activeRegion, GLOBAL_REGIONS_LIST, REGION_META, AMERICAS_SWITCH_CC, PAL_SWITCH_MKTS, switchNsuidForMarket, STEAM_NATIVE_REGS, SWITCH_NATIVE_REGS } from "../core/regions.js";
+import { activeRegion, GLOBAL_REGIONS_LIST, REGION_META, REGION_KEYS, AMERICAS_SWITCH_CC, PAL_SWITCH_MKTS, switchNsuidForMarket, STEAM_NATIVE_REGS, SWITCH_NATIVE_REGS } from "../core/regions.js";
 import { getSteamRegionInfo, getMultiStoreOfferInfo, low, bestPrice, rememberMarkets, recentMarkets } from "../core/prices.js";
 import { esc, line, shortPlatforms, languages, unique, fmtRegPrice, external, displayPrice, acquisition, SHARE_LABELS } from "../core/format.js";
 import { EDGE } from "../core/regional.js";
@@ -27,9 +27,16 @@ export function lowest(w) {
   return p ? `最低价　<b>${esc(line(CATALOG.stores[p.store], displayPrice(p)))}</b>` : "";
 }
 function updatePrices(o) {
-  const selected = o.store + ":" + o.ext;
+  const selected = o.store + ":" + ext(o);
   for (const el of document.querySelectorAll("[data-quote]")) {
     if (el.dataset.quote === selected) el.textContent = amount(quote(o));
+  }
+  for (const el of document.querySelectorAll("[data-q4]")) {
+    if (el.dataset.q4.startsWith(selected + ":")) {
+      const reg = el.dataset.q4.slice(selected.length + 1);
+      const val = amount(quote(o, reg));
+      if (val) el.textContent = val;
+    }
   }
   const header = document.querySelector("[data-best]");
   const w = header && WORK_BY_ID.get(header.dataset.best);
@@ -143,6 +150,34 @@ function markets(offers) {
     `<option data-offer="${esc(JSON.stringify([o.store, ext(o), statusCode[o.sale] || o.saleCode, o.nsuids]))}">${esc(o.edition || CATALOG.stores[o.store])} · ${esc(ext(o))}</option>`).join("")}</select>
     <p class="market-info muted" role="status"></p><div class="market-table"></div></details>`;
 }
+const QUICK_FOUR_LABELS = { cn: "国区", hk: "港区", jp: "日区", us: "美区" };
+
+function quickFourRegions(offers) {
+  const picks = [];
+  for (const st of ["steam", "nintendo_eshop", "gog"]) {
+    const cands = offers.filter(o => o.store === st && ext(o) && o.sale !== "retail_only");
+    const hit = cands.find(o => o.sale !== "delisted") || cands[0];
+    if (hit) picks.push(hit);
+    if (picks.length >= 2) break;
+  }
+  if (!picks.length) return "";
+  const rows = picks.map(o => {
+    const regs = o.store === "steam" ? REGION_KEYS : o.store === "nintendo_eshop" ? ["hk", "jp", "us"] : ["cn", "us"];
+    const cells = regs.map(reg => {
+      const p = quote(o, reg);
+      const val = amount(p);
+      if (!val) return "";
+      const hist = p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
+      const isLow = Boolean(hist && p.finalVal <= hist[0]);
+      const isCur = reg === activeRegion;
+      return `<span class="q4-cell${isCur ? " is-active" : ""}"><em>${QUICK_FOUR_LABELS[reg]}</em><b data-q4="${esc(o.store + ":" + ext(o) + ":" + reg)}">${esc(val)}</b>${isLow ? `<i class="badge-low">史低</i>` : ""}</span>`;
+    }).filter(Boolean).join("");
+    if (!cells) return "";
+    return `<div class="q4-row"><span class="q4-store">${esc(CATALOG.stores[o.store] || o.store)}</span><div class="q4-cells">${cells}</div></div>`;
+  }).filter(Boolean).join("");
+  return rows ? `<div class="quick-4reg" aria-label="四区快捷比价"><span class="q4-title">四区快价</span><div class="q4-rows">${rows}</div></div>` : "";
+}
+
 export function editionMatrix(d, currentId = "") {
   const eds = d.editions || [], offers = d.offers || [];
   const map = new Map(eds.map(ed => [ed[0], ed]));
@@ -161,7 +196,7 @@ export function editionMatrix(d, currentId = "") {
   const note = snapshots ? `${REGION_META[activeRegion].name} · ${esc(snapshots)}. ${history}` : "";
   const heading = columns.map(c => `<th scope="col">${c}</th>`).join("");
   return section("各平台版本", `<table class="matrix"><thead><tr>${heading}</tr></thead><tbody>${body}</tbody></table>
-    <p class="muted">${note} 空白表示版本未注明.</p>${currentId ? "" : markets(offers)}`);
+    <p class="muted">${note} 空白表示版本未注明.</p>${currentId ? "" : quickFourRegions(offers) + markets(offers)}`);
 }
 export const releaseMarkets = (r, offer) => markets([{ store: r.store, ext: r.extId, rid: r.id, saleCode: r.saleCode, edition: r.name, nsuids: offer?.nsuids }]);
 

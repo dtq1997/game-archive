@@ -1,7 +1,7 @@
-import { CATALOG, confirmedOffers, resolveWorks, WORK_BY_ID, entity, companies, json, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId } from "../core/data.js";
-import { detailPrices } from "../core/regional.js";
+import { CATALOG, confirmedOffers, resolveWorks, WORK_BY_ID, entity, companies, json, fetchJson, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId } from "../core/data.js";
+import { detailPrices, EDGE } from "../core/regional.js";
 import { to, change } from "../core/router.js";
-import { esc, line, shortPlatforms, REL_LABELS, OFFER_KIND_LABELS, unique, external } from "../core/format.js";
+import { esc, line, shortPlatforms, REL_LABELS, OFFER_KIND_LABELS, unique, external, fmtNum } from "../core/format.js";
 import { cover, ownedMark } from "../components/work_card.js";
 import { section, missing, detailBack } from "../components/ui.js";
 import { creditsPanel } from "../components/credits_panel.js";
@@ -124,6 +124,42 @@ async function facts(d, w) {
   return infobox(d, w, index);
 }
 
+const ccuCache = new Map();
+
+export async function loadWorkCcu(main) {
+  const slot = main.querySelector("[data-ccu-aid]");
+  if (!slot) return;
+  const aid = slot.dataset.ccuAid;
+  if (!aid) return;
+  const cached = ccuCache.get(aid);
+  let ccu = cached && cached.until > Date.now() ? cached.val : undefined;
+  if (ccu === undefined) {
+    try {
+      const data = await fetchJson(`${EDGE}items?ids=${aid}&players=1`, 5500);
+      const val = Number(data?.items?.[aid]?.ccu || 0);
+      ccu = Number.isFinite(val) ? val : 0;
+      ccuCache.set(aid, { val: ccu, until: Date.now() + 300000 });
+    } catch {
+      return;
+    }
+  }
+  if (ccu > 0 && slot.isConnected) {
+    slot.innerHTML = `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>当前在线 ${fmtNum(ccu)} 人</span>`;
+  }
+}
+
+function nsoBanner(d, w) {
+  const subs = Array.isArray(d.subs) && d.subs.length ? d.subs : null;
+  if (!subs) return "";
+  const items = subs.map(([kind, consoleName, area, url]) => {
+    const tier = ["", "Nintendo Switch Online", "Nintendo Switch Online 扩充包", "Nintendo Switch 2 扩充包"][kind] || "Switch 会员库";
+    const reg = ["", "欧美服", "日服"][area] || "";
+    const txt = line(tier, consoleName, reg);
+    return `<span class="nso-item">${esc(txt)}${url ? ` ${external(url, "官方页面")}` : ""}</span>`;
+  }).join("");
+  return `<div class="nso-banner" aria-label="Switch 会员经典库收录"><strong>Switch 会员经典库</strong><div class="nso-items">${items}</div></div>`;
+}
+
 export async function render(ctx) {
   const { id } = ctx;
   const wid = CATALOG.work_redirects[id] || CATALOG.ed_wids[id] || id;
@@ -149,7 +185,9 @@ export async function render(ctx) {
   const scoped = (stores || own) && selected.length;
   const matrix = scoped ? `<a class="back" href="${esc(change(ctx, { store: null, deal: null, own: null, offer: null }))}">查看全部版本</a>` +
     editionMatrix({ ...d, offers: selected, editions: d.editions?.filter(e => selected.some(o => o.ed_id === e[0])) }) : editionMatrix(d);
-  return detailBack() + workHeader(w, d, scoped && offer && selected[0]) + `<div class="columns"><div class="reading">
+  const liveSteam = w.stAll.find(s => /^\d+$/.test(String(s[0])) && s[1] !== 2 && s[1] !== 3 && s[5] !== 2 && s[5] !== 4);
+  const topBar = `<div class="detail-top-bar">${detailBack()}${liveSteam ? `<span class="live-ccu-slot" data-ccu-aid="${esc(liveSteam[0])}"></span>` : ""}</div>`;
+  return topBar + workHeader(w, d, scoped && offer && selected[0]) + nsoBanner(d, w) + `<div class="columns"><div class="reading">
     ${intro}${taxPanel}${matrix}${addons(d)}${staff}${related(d)}${awards}
     </div>${info}</div>`;
 }
