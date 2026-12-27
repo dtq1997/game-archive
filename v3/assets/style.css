@@ -288,6 +288,8 @@ main>.block {margin-top:34px}
 .columns {display:grid;grid-template-columns:minmax(0,68fr) minmax(0,32fr);gap:4.3%;align-items:start}
 .reading {min-width:0}
 .prose p,.prose:not(.block) {font-size:16px;line-height:1.98;letter-spacing:.012em;text-wrap:pretty;margin-bottom:1em}
+.prose.entity-bio {max-width:74ch;padding:18px 0 4px;margin-bottom:0;border-bottom:1px solid var(--line)}
+.prose.entity-bio p:last-child {margin-bottom:14px}
 .infobox {position:sticky;top:20px;max-height:calc(100dvh - 40px);overflow:auto;overscroll-behavior:auto;padding:0 0 0 28px;border-left:1px solid var(--line);scrollbar-width:thin}
 .infobox section+section {border-top:1px solid var(--line);padding-top:20px;margin-top:20px}
 .infobox h3 {font:700 19px var(--serif);margin:1px 0 14px}

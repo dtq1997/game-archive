@@ -1,7 +1,7 @@
 import { json, entity, resolveWorks, WORK_BY_ID } from "../core/data.js";
 import { esc, departments, RESULT_LABELS, normSearch, unique, line, companyCountry, languageLabel } from "../core/format.js";
 import { to, change, path } from "../core/router.js";
-import { coreScore, connections, directoryEntry, profile, references } from "../components/profile.js";
+import { coreScore, connections, directoryEntry, entityBio, profile, references } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, tabs, section, back } from "../components/ui.js";
 import { workList } from "../components/work_card.js";
 
@@ -148,7 +148,7 @@ export async function render(ctx) {
   const more = aliases.length ? `<details class="personal"><summary>其他署名</summary><p>${esc(aliases.join(", "))}</p></details>` : "";
   const owned = d.w.filter(r => WORK_BY_ID.get(r[0])?.ownVers.length || r[5]).length;
   const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", d.w.length + " 部作品", owned && "已收 " + owned + " 部"],
-    connections("合作厂商", studios) + more + awards(d.aw));
+    entityBio(d.bio) + connections("合作厂商", studios) + more + awards(d.aw));
   const { pills, rows } = timeline(ctx, index, d.w);
   const pool = await resolveWorks([...rows.keys()]);
   const params = new URLSearchParams(p);

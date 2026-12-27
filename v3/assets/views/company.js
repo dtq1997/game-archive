@@ -1,7 +1,7 @@
 import { companies, json, entity, resolveWorks } from "../core/data.js";
 import { validCompanyName, esc, companyCountry, companyDates, normSearch, cmpZh, line, external, unique } from "../core/format.js";
 import { path, change } from "../core/router.js";
-import { connections, directoryEntry, profile } from "../components/profile.js";
+import { connections, directoryEntry, entityBio, profile } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, back } from "../components/ui.js";
 import { workList } from "../components/work_card.js";
 
@@ -73,7 +73,7 @@ export async function render(ctx) {
   const family = connections("母公司", parent) + connections("旗下子公司", active) + connections("合并自", from) + connections("并入", into);
   const facts = [companyCountry(c.cc), c.fy && c.fy + " 年成立", c.cy && c.cy + " 年停业", all.length && `已收 <b>${owned} / ${all.length}</b> 部`,
     c.qid && external("https://www.wikidata.org/wiki/" + c.qid, "Wikidata")];
-  const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, family) + connections("合作创作者", c.ppl, "person");
+  const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, entityBio(c.bio) + family) + connections("合作创作者", c.ppl, "person");
   const reset = mask || p.has("own") ? `<a href="${esc(change(ctx, { duty: null, own: null }))}">全部作品</a>` : "";
   const links = `<div class="section-heading"><h2>历代作品</h2>${reset}<a href="${esc(change(ctx, { own: "unowned", deal: "sale" }))}">未收打折作品 ↗</a>
     ${select("duty", "全部职责", duties, p.get("duty"))}</div>`;

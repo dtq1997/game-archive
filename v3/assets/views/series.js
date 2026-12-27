@@ -5,7 +5,7 @@ import { to, path, layoutOf } from "../core/router.js";
 import { workCard } from "../components/work_card.js";
 import { workResults } from "../core/filter.js";
 import { filterBar } from "../components/filter_bar.js";
-import { profile, connections } from "../components/profile.js";
+import { profile, connections, entityBio } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, back, section } from "../components/ui.js";
 
 const span = s => [s.yr0, s.yr1 !== s.yr0 && s.yr1].filter(Boolean).join("–");
@@ -54,7 +54,7 @@ function seriesCard(s, scope) {
   const sub = line(s.orig !== s.disp && s.orig, s.ja !== s.disp && s.ja !== s.orig && s.ja, parObj && `隶属《${parObj.disp}》`);
   const spanTxt = span(s);
   const url = path("series", { id: s.id, ...(scope === "owned" ? { own: "owned" } : {}) });
-  const desc = s.sum || seriesSamples(s);
+  const desc = (s.sum ? s.sum.split(/\n+/).map(t => t.trim()).filter(Boolean)[0] : "") || seriesSamples(s);
   return `<a class="entry series-card" href="${esc(url)}">
     <span class="series-covers" aria-hidden="true">${thumbs}</span>
     <span class="series-body">
@@ -79,8 +79,8 @@ export async function render(ctx) {
     const works = await resolveWorks([...s.allWorkSet]);
     const rel = ids => ids.map(k => GAME_SERIES_BY_ID.get(k)).filter(Boolean).map(s => [s.id, s.disp]);
     const family = connections("所属系列", rel([s.parent]), "series") + connections("子系列", rel(s.children), "series");
-    return back("series", "系列目录") + profile(s.disp, s.orig !== s.disp && s.orig, [span(s), works.length + " 部作品", "已收 " + s.own + " / " + works.length + " 部"], family) +
-      (s.sum ? `<p class="prose">${esc(s.sum)}</p>` : "") + section("发行时间线", timeline(s)) + await members(ctx, s, works);
+    return back("series", "系列目录") + profile(s.disp, s.orig !== s.disp && s.orig, [span(s), works.length + " 部作品", "已收 " + s.own + " / " + works.length + " 部"], entityBio(s.sum) + family) +
+      section("发行时间线", timeline(s)) + await members(ctx, s, works);
   }
   const q = tokens(p.get("q")), scope = p.get("scope") || "game";
   const list = GAME_SERIES_LIST.filter(s => s.allWorkSet.size && !(scope === "game" && s.kind === "ip_umbrella") && !(scope === "owned" && !s.own) && q.every(t => s._search.includes(t)));

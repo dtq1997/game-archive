@@ -6,6 +6,10 @@ export function profile(name,alt,facts,relations="") {
   return `<div class="profile"><div><h1>${esc(name)}</h1>${alt ? `<p class="original">${esc(alt)}</p>` : ""}</div>
     <div class="facts">${facts.filter(Boolean).map(s=>`<span>${s}</span>`).join("")}</div></div>${relations}`;
 }
+export function entityBio(text) {
+  const paras = String(text || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
+  return paras.length ? `<div class="prose entity-bio">${paras.map(p => `<p>${esc(p)}</p>`).join("")}</div>` : "";
+}
 export function connections(title,rows,view="company",showCount=true) {
   const links = (rows||[]).filter(([id,n])=>id && (view!=="company" || validCompanyName(n)))
     .map(([id,name,n])=>`<a href="${to(view,id)}">${esc(name)}${showCount && Number.isInteger(n) ? ` <small>${n}</small>` : ""}</a>`);
