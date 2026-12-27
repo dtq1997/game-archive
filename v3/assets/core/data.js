@@ -3,6 +3,8 @@ import { MP_BITS, MS_STORE_BY_CODE, RES_GROUP_BITS } from "./fields.js";
 import { getSteamRegionInfo } from "./prices.js";
 
 export let CATALOG, LIVE, PRICE_LOWS, COLLECTION, RELEASES;
+let ownershipHook = null;
+export function setOwnershipHook(hook) { ownershipHook = hook; }
 export let MULTISTORE_PRICES = {gog:{},switch:{}};
 export const ALL_WORKS = [], WORK_BY_ID = new Map(), WORK_BY_STEAM_AID = new Map(), BUNDLE_PRICE_MAP = new Map();
 export const DESC_WID_SET = new Set(), NON_GAME_WID_SET = new Set();
@@ -735,6 +737,7 @@ export async function resolveWorks(ids) {
 
 export const collection = () => cached("owned", async () => {
   COLLECTION = await json("collection");
+  ownershipHook?.reconcileCollection?.();
   return COLLECTION.offers;
 });
 
@@ -742,6 +745,7 @@ const coreReleases = () => cached("versions", async () => {
   const [raw] = await Promise.all([json("releases"), bootstrap()]);
   RELEASES = raw.items.map(row => hydrateRelease(row, raw));
   RELEASES.forEach(r => releaseById.set(r.id, r));
+  ownershipHook?.reconcileReleases?.();
   return RELEASES;
 });
 
@@ -779,14 +783,17 @@ export async function release(id) {
 
 export async function confirmedOffers(detail) {
   const rows = detail.offers || [];
-  if (!rows.some(o=>o.rid?.startsWith("steam:bundle:"))) return rows;
-  await releases();
-  return rows.map(o=>{
-    const bid = /^steam:bundle:([0-9]+)$/.exec(o.rid)?.[1];
-    if (!bid || releaseById.has(o.rid)) return o;
-    const app = releaseById.get("steam:app:"+bid);
-    return app?.workIds.includes(detail.id) ? {...o,rid:app.id,url:app.url,ext:app.extId} : o;
-  });
+  let resolved = rows;
+  if (rows.some(o=>o.rid?.startsWith("steam:bundle:"))) {
+    await releases();
+    resolved = rows.map(o=>{
+      const bid = /^steam:bundle:([0-9]+)$/.exec(o.rid)?.[1];
+      if (!bid || releaseById.has(o.rid)) return o;
+      const app = releaseById.get("steam:app:"+bid);
+      return app?.workIds.includes(detail.id) ? {...o,rid:app.id,url:app.url,ext:app.extId} : o;
+    });
+  }
+  return ownershipHook?.reconcileWorkOffers?.(resolved) ?? resolved;
 }
 
 export const companies = () => cached("studios", async () => {

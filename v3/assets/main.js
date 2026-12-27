@@ -6,6 +6,7 @@ import { current, routes, change, rememberList } from "./core/router.js";
 import { esc } from "./core/format.js";
 import { priceNote } from "./core/regional.js";
 import { prepare } from "./core/data.js";
+import { triggerSync } from "./core/sync.js";
 
 const main = document.querySelector("#main");
 const bar = document.querySelector("#topbar");
@@ -61,6 +62,7 @@ async function render(priceAction) {
 document.addEventListener("click", e => {
   if (e.target.closest("#retry")) render("retry");
   else if (e.target.closest("[data-prices]")) render(e.target.closest("[data-prices]").dataset.prices);
+  else if (e.target.closest("[data-live-sync]")) void triggerSync(() => render());
 });
 document.addEventListener("change", e => {
   if (!e.target.matches("[data-select]")) return;
@@ -70,6 +72,10 @@ document.addEventListener("change", e => {
     if (name==="sector") update.series = null;
     if (name!=="edition") update.edition = null;
     update.category = update.year = null;
+  }
+  if (context.view==="taxonomy" && name==="facet") {
+    const liveQ = main.querySelector("#tax-atlas-q")?.value.trim() || "";
+    update.q = liveQ || null;
   }
   location.hash = change(context,update);
 });

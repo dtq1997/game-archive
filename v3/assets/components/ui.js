@@ -11,7 +11,8 @@ const icons = {
   grid:'<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>',
   list:'<path d="M4 5h16M4 12h16M4 19h16"/>', close:'<path d="m6 6 12 12M18 6 6 18"/>',
   down:'<path d="m6 9 6 6 6-6"/>',
-  book:'<path d="M6 3h12v18l-6-4-6 4z"/>'
+  book:'<path d="M6 3h12v18l-6-4-6 4z"/>',
+  sync:'<path d="M20 11a8 8 0 0 0-14.5-4.5L3 9m0-5v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15m0 5v-5h-5"/>'
 };
 export const icon = name => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 export const tokens = q => normSearch(q).split(/\s+/).filter(Boolean);
@@ -20,7 +21,6 @@ export function tabs(links, active, cls = "") {
     `<a href="${esc(url || path(v))}" ${v === active ? 'aria-current="page"' : ""}>${esc(label)}</a>`).join("")}</nav>`;
 }
 
-export const graphTabs = active => tabs([["people","创作者"],["companies","厂商"],["series","系列"],["taxonomy","分类"]],active,"group");
 export const back = (view,label) => `<a class="back" href="${path(view)}">${icon("left")} ${esc(label)}</a>`;
 export const detailBack = () => `<a class="back" href="${esc(listOrigin())}">${icon("left")} 返回列表</a>`;
 export const heading = (name,total="",end="") => `<div class="heading"><h1>${esc(name)}${total !== "" ? `<small>${fmtNum(total)}</small>` : ""}</h1>${end}</div>`;
