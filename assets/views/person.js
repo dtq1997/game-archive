@@ -5,7 +5,7 @@ import { coreScore, connections, directoryEntry, entityBio, entityMediaSlot, pro
 import { searchInput, select, page, heading, tokens, missing, tabs, section, back } from "../components/ui.js";
 import { workList } from "../components/work_card.js";
 import { countOwnedForIds } from "../core/overlay.js";
-import { getActiveOwnedWorkIds, isGuest, isOwner } from "../core/session.js";
+import { getActiveOwnedWorkIds, isGuest } from "../core/session.js";
 
 const roleIds = { director: 0, designer: 5, writer: 9, composer: 21, artist: 15, programmer: 18, voice_actor: 25 };
 const roleDept = { director: 0, designer: 1, writer: 2, composer: 5, artist: 3, programmer: 4, voice_actor: 5 };
@@ -51,25 +51,24 @@ function project(r, i, { dept, role, scope }, data) {
 }
 
 async function directory(ctx, index) {
-  const ownerMode = isOwner();
   const { p } = ctx, cls = p.get("cls") || "all", q = tokens(p.get("q"));
   const rawFilter = filters(p);
-  const filter = !ownerMode && rawFilter.scope === "owned" ? { ...rawFilter, scope: "" } : rawFilter;
+  const filter = rawFilter.scope === "owned" ? { ...rawFilter, scope: "" } : rawFilter;
   const { dept, role, scope } = filter;
   const params = Object.fromEntries(Object.entries(filter).filter(([, v]) => v));
   const scoped = !!(dept || role || scope);
   const rawSort = p.get("sort");
-  const effSort = !ownerMode && rawSort === "owned" ? "prestige" : rawSort;
+  const effSort = rawSort === "owned" ? "prestige" : rawSort;
   const [data, aliases] = await Promise.all([scoped || ["award", "awards"].includes(effSort) ? json(index.by_role) : null, q.length ? json("people/aliases") : null]);
-  const sort = { main: 1, mainstream: 1, count: 0, owned: 2, awards: 3, award: 3 }[effSort];
+  const sort = { main: 1, mainstream: 1, count: 0, awards: 3, award: 3 }[effSort];
   const list = [];
   index.people.forEach((r, i) => {
     if ((cls === "core" && !r[14]) || (cls === "va" && !r[15])) return;
     if (q.length && !q.every(t => normSearch([r[1], r[2], r[3], ...aliases[i] || [], ...r[12] || []].join(" ")).includes(t))) return;
     const stats = project(r, i, filter, data);
     if (!stats) return;
-    const [n, main, owned, wins, , core] = stats;
-    const score = scoped ? core * 4 + main * 6 + (ownerMode ? owned * 4 : 0) + wins * 5 + n : cls === "core" ? coreScore(r) : -i;
+    const [n, main, , wins, , core] = stats;
+    const score = scoped ? core * 4 + main * 6 + wins * 5 + n : cls === "core" ? coreScore(r) : -i;
     list.push({ r, stats, score });
   });
   list.sort((a, b) => (Number.isInteger(sort) && b.stats[sort] - a.stats[sort]) || b.score - a.score);
@@ -77,20 +76,17 @@ async function directory(ctx, index) {
   const roles = Object.fromEntries(Object.entries(roleIds).map(([v, i]) => [v, index.roles[i][1]]));
   const duty = roles[role] || departments[dept];
   function card({ r, stats }) {
-    const [n, , owned, wins, title, , primary] = stats;
-    const count = role ? duty + " " + n + " 部" : n + " 部" + (duty || (scope === "owned" ? "已拥有作品" : scopes[scope]) || "作品");
+    const [n, , , wins, title, , primary] = stats;
+    const count = role ? duty + " " + n + " 部" : n + " 部" + (duty || scopes[scope] || "作品");
     const lead = duty ? scopes[scope] : line(...(primary != null ? [primary] : r[5].slice(0, 2)).map(i => index.roles[i][1]));
-    const ownedTxt = ownerMode && owned > 0 && scope !== "owned" ? "已拥有 " + owned + " 部" : "";
     const winsUnit = scoped || ["award", "awards"].includes(effSort) ? "部" : "次";
     const winsTxt = wins > 0 && scope !== "award" ? "获奖 " + wins + " " + winsUnit : "";
     const repTitles = scoped ? title : unique((r[12] || []).slice(0, 3)).join(" · ");
     const sub = line(r[2] && r[1], companyCountry(r[4]));
-    return directoryEntry(path("person", { id: r[0], ...params }), r[2] || r[1], sub, line(lead, count, ownedTxt, winsTxt), repTitles, n !== r[7] ? "共 " + r[7] + " 部" : "");
+    return directoryEntry(path("person", { id: r[0], ...params }), r[2] || r[1], sub, line(lead, count, winsTxt), repTitles, n !== r[7] ? "共 " + r[7] + " 部" : "");
   }
-  const scopeOpts = ownerMode ? scopes : { mainstream: "主目录作品", award: "获奖作品" };
-  const sortOpts = ownerMode
-    ? { prestige: "综合排序", main: "主目录作品数", count: "作品数量", awards: "获奖作品数", owned: "已拥有数量" }
-    : { prestige: "综合排序", main: "主目录作品数", count: "作品数量", awards: "获奖作品数" };
+  const scopeOpts = { mainstream: "主目录作品", award: "获奖作品" };
+  const sortOpts = { prestige: "综合排序", main: "主目录作品数", count: "作品数量", awards: "获奖作品数" };
   return heading("创作者", list.length, searchInput(p, "搜索姓名或代表作")) +
     `<div class="tools people-filters">${tabs(cat.map(([v, t]) => [v, t, change(ctx, { cls: v })]), cls, "switch")}
     ${select("dept", "全部部门", departments, dept)}

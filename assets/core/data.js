@@ -699,7 +699,7 @@ export const bootstrap = () => cached("init", async () => {
 });
 
 export function syncLoadedOwnership() {
-  reconcileReleasesWithWorks(RELEASES, WORK_BY_ID, isOwner());
+  reconcileReleasesWithWorks(RELEASES, WORK_BY_ID);
   reconcileTaxonCounts(TAXON_BY_ID, WORK_BY_ID, defaultSession.getActiveOwnedWorkIds());
 }
 
@@ -755,18 +755,14 @@ export async function collection() {
     ownershipHook?.reconcileCollection?.();
     return COLLECTION.offers;
   }
-  return cached("owned", async () => {
-    COLLECTION = await json("collection");
-    ownershipHook?.reconcileCollection?.();
-    return COLLECTION.offers;
-  });
+  return [];
 }
 
 const coreReleases = () => cached("versions", async () => {
   const [raw] = await Promise.all([json("releases"), bootstrap()]);
   RELEASES = raw.items.map(row => hydrateRelease(row, raw));
   RELEASES.forEach(r => releaseById.set(r.id, r));
-  reconcileReleasesWithWorks(RELEASES, WORK_BY_ID, isOwner());
+  reconcileReleasesWithWorks(RELEASES, WORK_BY_ID);
   ownershipHook?.reconcileReleases?.();
   return RELEASES;
 });

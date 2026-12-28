@@ -770,11 +770,11 @@ export function reconcileWorkOffersWithWork(offers, work) {
 }
 
 /**
- * Reconcile hydrated `RELEASES` rows against the active session so guests and
- * other users never see baked curator `ownSt` / `acqAt` / `acqOrd`.
+ * Reconcile hydrated `RELEASES` rows against the active in-memory `WORK_BY_ID`
+ * ownership state (covers guests, regular users, and authenticated owner).
  */
-export function reconcileReleasesWithWorks(releasesList, workById, isOwner = false) {
-  if (!Array.isArray(releasesList) || !releasesList.length || isOwner) return;
+export function reconcileReleasesWithWorks(releasesList, workById) {
+  if (!Array.isArray(releasesList) || !releasesList.length) return;
   for (let i = 0; i < releasesList.length; i += 1) {
     const r = releasesList[i];
     const w = r.primaryWork || (r.workIds?.[0] ? workById?.get(r.workIds[0]) : null);

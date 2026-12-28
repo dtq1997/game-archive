@@ -288,9 +288,13 @@ export async function triggerSync(onRefresh) {
   }
   updateButtons("busy", "正在同步…");
   try {
+    let authToken = "";
+    try { authToken = localStorage.getItem("ga_v3_auth_token") || ""; } catch {}
+    const headers = { "Content-Type": "application/json" };
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
     const resp = await fetch(`${EDGE}sync-owned`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: "{}",
       signal: AbortSignal.timeout(15000),
     });
