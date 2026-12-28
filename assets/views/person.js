@@ -7,7 +7,7 @@ import { workList } from "../components/work_card.js";
 
 const roleIds = { director: 0, designer: 5, writer: 9, composer: 21, artist: 15, programmer: 18, voice_actor: 25 };
 const roleDept = { director: 0, designer: 1, writer: 2, composer: 5, artist: 3, programmer: 4, voice_actor: 5 };
-const scopes = { mainstream: "主流作品", owned: "已收藏", award: "获奖作品" };
+const scopes = { mainstream: "主目录作品", owned: "已拥有", award: "获奖作品" };
 const scopeColumn = { mainstream: 1, owned: 2, award: 3 };
 function filters(p) {
   const role = p.get("role"), dept = p.get("dept");
@@ -71,7 +71,7 @@ async function directory(ctx, index) {
   const duty = roles[role] || departments[dept];
   function card({ r, stats }) {
     const [n, , owned, wins, title, , primary] = stats;
-    const count = role ? duty + " " + n + " 部" : n + " 部" + (duty || (scope === "owned" ? "已收藏作品" : scopes[scope]) || "作品");
+    const count = role ? duty + " " + n + " 部" : n + " 部" + (duty || (scope === "owned" ? "已拥有作品" : scopes[scope]) || "作品");
     const lead = duty ? scopes[scope] : line(...(primary != null ? [primary] : r[5].slice(0, 2)).map(i => index.roles[i][1]));
     const ownedTxt = owned > 0 && scope !== "owned" ? "已拥有 " + owned + " 部" : "";
     const winsUnit = scoped || ["award", "awards"].includes(p.get("sort")) ? "部" : "次";
@@ -85,7 +85,7 @@ async function directory(ctx, index) {
     ${select("dept", "全部部门", departments, dept)}
     ${select("role", "全部职能", roles, role)}
     ${select("scope", "全部范围", scopes, scope)}
-    ${select("sort", "排序", { prestige: "综合排序", main: "主流作品数", count: "作品数量", awards: "获奖作品数", owned: "已拥有数量" }, p.get("sort"), false)}</div>` +
+    ${select("sort", "排序", { prestige: "综合排序", main: "主目录作品数", count: "作品数量", awards: "获奖作品数", owned: "已拥有数量" }, p.get("sort"), false)}</div>` +
     page(ctx, list, card, "directory");
 }
 

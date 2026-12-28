@@ -704,7 +704,7 @@ export async function commercialPrices(ctx,f) {
   try {
     MULTISTORE_PRICES = await json("multistore_prices");
   } catch (error) {
-    ctx.priceWarning = "GOG 和 Switch 价格快照读取失败 ("+error.message+").";
+    ctx.priceWarning = "GOG 和 Switch 价格记录读取失败 ("+error.message+").";
   }
 }
 

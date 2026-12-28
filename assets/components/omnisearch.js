@@ -133,7 +133,7 @@ export function initSearch() {
     entity("people",id).then(data=>{
       if (!data || input.value.trim()!==q) return;
       linked = {key:q,作品:data.w.slice(0,4).map(([wid,name,year])=>({name,hint:line(person.name,year),url:to("work",wid)})),
-        厂商:(data.co||[]).filter(r=>!r[0].startsWith("agent:person:")).slice(0,3).map(([cid,name])=>({name,hint:"合作厂商",url:to("company",cid)}))};
+        厂商:(data.co||[]).filter(r=>!r[0].startsWith("agent:person:")).slice(0,3).map(([cid,name])=>({name,hint:person.name,url:to("company",cid)}))};
       update();
     }).catch(()=>{ if (linked?.key===q) linked=null; });
   }

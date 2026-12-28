@@ -12,7 +12,10 @@ import {
   MAX_TOPBAR_PINS,
   resolveCollectionScopeLabel,
 } from "../core/saved_views.js";
-import { esc, fmtNum } from "../core/format.js";
+import { CATALOG, TAXON_BY_ID, GAME_SERIES_BY_ID } from "../core/data.js";
+import { FACET_CHIP_LABELS } from "../core/fields.js";
+import { esc, fmtNum, OFFER_KIND_LABELS, SHARE_LABELS } from "../core/format.js";
+import { splitCsvSet } from "../core/filter.js";
 
 function buildWorksHref(query, extra = {}) {
   const p = new URLSearchParams(String(query || ""));
@@ -28,9 +31,65 @@ export function renderTopbarCustomizeTrigger() {
   return `<button type="button" class="topbar-cust-btn" data-cust-open="customize" aria-haspopup="dialog" title="定制收藏统计范围或顶栏追踪指标">定制</button>`;
 }
 
+const EXTRA_STORE_LABELS = {
+  nintendo_nso: "Nintendo Switch Online",
+  web_free: "网页版或免费下载",
+  mobile: "iOS / Android",
+  vn_store: "DLsite / DMM 等商店",
+  steam_lineage: "重制版或续作已在 Steam 上架",
+  retro_archival: "早期老主机",
+};
+const AVAIL_LABELS = {
+  live: "本区在售", any_live: "任一区在售", only_here: "仅本区在售",
+  locked: "本区锁区", upcoming: "即将发行", delisted: "已下架",
+  retail_only: "仅实体版", steam_unavail_alt: "无 Steam 版时有替代版本",
+};
+
+function labelForFilterValue(fieldKey, value) {
+  if (fieldKey === "q") return `搜索「${value}」`;
+  if (fieldKey === "vn") return value === "1" ? "含视觉小说库" : "";
+  if (fieldKey === "store") return CATALOG?.stores?.[value] || EXTRA_STORE_LABELS[value] || value;
+  if (fieldKey === "system") return value === "__deck" ? "Steam Deck" : value;
+  if (fieldKey === "tag") return TAXON_BY_ID.get(value)?.nameZh || value;
+  if (fieldKey === "gseries") return GAME_SERIES_BY_ID.get(value)?.disp || value;
+  if (fieldKey === "series") return CATALOG?.award_series_list?.find(s => s.id === value)?.name || value;
+  if (fieldKey === "res") return FACET_CHIP_LABELS.res?.[value] || CATALOG?.res_series?.find(s => s.id === value)?.short || value;
+  if (fieldKey === "avail") return AVAIL_LABELS[value] || value;
+  if (fieldKey === "year") {
+    if (value === "decade:classic") return "1990 年前";
+    const m = /^decade:(\d{4})s$/.exec(value);
+    if (m) return `${m[1]} 年代`;
+    return /^\d{4}$/.test(value) ? `${value} 年` : value;
+  }
+  if (fieldKey === "kind") return value === "dlc_any" ? "全部 DLC" : (OFFER_KIND_LABELS[value] || value);
+  if (fieldKey === "share") return value === "any" ? "可共享" : value === "none" ? "不可共享" : (SHARE_LABELS[value] || value);
+  if (Object.hasOwn(FACET_CHIP_LABELS, fieldKey) && Object.hasOwn(FACET_CHIP_LABELS[fieldKey], value)) {
+    return FACET_CHIP_LABELS[fieldKey][value];
+  }
+  return value;
+}
+
+export function formatFilterSummary(query) {
+  const raw = String(query || "").trim();
+  if (!raw) return "全部作品";
+  const params = new URLSearchParams(raw);
+  const parts = [];
+  for (const [key, val] of params) {
+    if (!val || ["page", "layout", "reg", "sort"].includes(key)) continue;
+    const isExcl = key.startsWith("x") && key.length > 1;
+    const fieldKey = isExcl ? key.slice(1) : key;
+    const vals = fieldKey === "q" ? [val] : [...splitCsvSet(val)];
+    for (const v of vals) {
+      const lbl = labelForFilterValue(fieldKey, v);
+      if (lbl) parts.push(isExcl ? `排除：${lbl}` : lbl);
+    }
+  }
+  return parts.length ? parts.join(" · ") : "自定义筛选";
+}
+
 function describeViewScope(view) {
   if (view?.query === "award=any_award&store=steam") return "有正式奖项或提名记录的 Steam 作品";
-  return view?.query ? `筛选条件 ${view.query}` : "当前统计范围";
+  return view?.query ? formatFilterSummary(view.query) : "当前统计范围";
 }
 
 export function renderTopbarStatsWithViews({
@@ -46,7 +105,7 @@ export function renderTopbarStatsWithViews({
   const collHref = `#collection${regParam ? `?reg=${encodeURIComponent(regParam)}` : ""}`;
   const pinnedHtml = pinnedProgress.slice(0, MAX_TOPBAR_PINS).map(v => {
     const href = buildWorksHref(v.query, { own: "owned", ...regExtra });
-    const tip = `${v.name} (当前范围: ${describeViewScope(v)})`;
+    const tip = `${v.name} (当前范围：${describeViewScope(v)})`;
     return `<a href="${esc(href)}" title="${esc(tip)}">${esc(v.name)} <b>${fmtNum(v.ownedCount)} / ${fmtNum(v.totalCount)}</b></a>`;
   }).join("");
 
@@ -57,8 +116,8 @@ export function renderTopbarStatsWithViews({
     : buildWorksHref("award=any_award&store=steam", { deal: "sale", own: "unowned", sort: "disc_desc", ...regExtra });
   const scopeNames = watchedViews.map(v => v.name).filter(Boolean).join(" / ") || "重点收藏";
   const saleTitle = regionName
-    ? `${regionName}当前打折、尚未拥有的作品 (范围: ${scopeNames})`
-    : `当前打折、尚未拥有的作品 (范围: ${scopeNames})`;
+    ? `${regionName}当前打折、尚未拥有的作品 (范围：${scopeNames})`
+    : `当前打折、尚未拥有的作品 (范围：${scopeNames})`;
   const saleHtml = watchedViews.length
     ? `<a class="stat-sale" href="${esc(saleHref)}" title="${esc(saleTitle)}">${esc(saleLabel)}${watchedSalesCount != null ? ` <b>${fmtNum(watchedSalesCount)}</b>` : ""}</a>`
     : "";
@@ -114,12 +173,12 @@ export function renderSaveFilterDialog(currentQuery = "", errorMsg = "") {
         <input type="hidden" name="query" value="${esc(currentQuery)}">
         <label class="cust-field">
           <span>名称</span>
-          <input type="text" name="name" id="cust-save-name" maxlength="28" placeholder="例如 日式解谜精选、Switch 独立佳作" required autocomplete="off">
-          <small>筛选条件: <code>${esc(currentQuery)}</code></small>
+          <input type="text" name="name" id="cust-save-name" maxlength="28" placeholder="例如：日式解谜精选、Switch 独立佳作" required autocomplete="off">
+          <small>筛选条件：${esc(formatFilterSummary(currentQuery))}</small>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" name="track_progress" checked>
-          <span><strong>追踪收集进度</strong><small>统计该筛选条件下已拥有作品的完成比例.</small></span>
+          <span><strong>追踪收集进度</strong><small>统计该筛选条件下的收集进度.</small></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" name="watch_sales" checked>
@@ -150,7 +209,7 @@ export function renderCustomizeModal(prefs, options = {}) {
             <input type="text" class="cust-view-name" data-cust-rename="${esc(v.id)}" value="${esc(v.name)}" maxlength="28" aria-label="名称">
             <button type="button" class="cust-view-del" data-cust-delete="${esc(v.id)}" title="删除此筛选">删除</button>
           </div>
-          <code class="cust-view-query">${esc(v.query)}</code>
+          <p class="cust-view-query">${esc(formatFilterSummary(v.query))}</p>
           <div class="cust-view-flags">
             <label><input type="checkbox" data-cust-flag="pin_topbar" data-cust-id="${esc(v.id)}" ${v.pin_topbar ? "checked" : ""}${pinDisabled ? " disabled" : ""}> 显示在顶栏</label>
             <label><input type="checkbox" data-cust-flag="track_progress" data-cust-id="${esc(v.id)}" ${v.track_progress ? "checked" : ""}> 追踪进度</label>
@@ -172,15 +231,15 @@ export function renderCustomizeModal(prefs, options = {}) {
         <p>控制顶栏第一项数字「<strong>${esc(resolvedLabel)}</strong>」的统计范围, 不影响实际拥有记录.</p>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="exclude_free_games" ${scope.exclude_free_games ? "checked" : ""}>
-          <span><strong>排除免费游戏</strong><small>基于公开商店价格排除仅拥有免费版的作品, 切换为「付费收藏」.</small></span>
+          <span><strong>排除免费游戏</strong><small>按公开商店价格排除仅拥有免费版的作品, 切换为「付费收藏」.</small></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="exclude_free_acquisition" ${scope.exclude_free_acquisition ? "checked" : ""}${supportsAcq ? "" : " disabled"}>
-          <span><strong>排除免费领取途径${supportsAcq ? "" : " (登录后可用)"}</strong><small>按获取途径排除限时免费领取或赠品记录.</small></span>
+          <span><strong>排除免费领取${supportsAcq ? "" : " (登录后可用)"}</strong><small>按获取途径排除限时免费领取或赠品记录.</small></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="mainstream_only" ${scope.mainstream_only ? "checked" : ""}>
-          <span><strong>仅统计主流作品</strong><small>排除视觉小说库条目, 仅统计主目录作品.</small></span>
+          <span><strong>仅统计主目录作品</strong><small>排除视觉小说库条目, 仅统计主目录作品.</small></span>
         </label>
       </section>
 

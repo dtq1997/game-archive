@@ -45,10 +45,10 @@ const WATERMARK_SVG = `<svg class="front-watermark" viewBox="-11.9 -11.9 23.8 23
 
 const CURATED_SHORTCUTS = [
   ["历届年度大奖", "#awards"],
-  ["高口碑殿堂", "#works?qual=mc_90&sort=rating"],
+  ["高口碑佳作", "#works?qual=mc_90&sort=rating"],
   ["经典系列", "#series"],
-  ["核心创作者", "#people?cls=core"],
-  ["当前史低折扣", "#works?deal=low&sort=disc_desc"],
+  ["核心主创", "#people?cls=core"],
+  ["当前史低", "#works?deal=low&sort=disc_desc"],
 ];
 
 let featuredPoolCache = null;
@@ -164,7 +164,7 @@ function frontispiece() {
     `<b>${fmtNum(s.total_works)}</b> 部作品`,
     `<b>${fmtNum(s.game_series)}</b> 个系列`,
     `<b>${fmtNum(s.total_people)}</b> 位创作者`,
-    `<b>${fmtNum(s.award_series)}</b> 项国际奖项`,
+    `<b>${fmtNum(s.award_series)}</b> 项游戏奖项`,
   ];
   const linksHtml = CURATED_SHORTCUTS.map(([lbl, href]) =>
     `<a class="front-chip" href="${esc(href)}">${esc(lbl)}</a>`

@@ -51,7 +51,7 @@ function storeSummaryCards(ctx, owned, offers) {
     return `<a class="store-card${isActive ? " is-active" : ""}" href="${esc(href)}"${isActive ? ' aria-current="true"' : ""}>
       <strong>${esc(label)}</strong>
       <span>${fmtNum(gCnt)} 部作品</span>
-      <small>共 ${fmtNum(offerCnt)} 项入库</small>
+      <small>共 ${fmtNum(offerCnt)} 条入库记录</small>
     </a>`;
   }).join("");
   return `<div id="coll-store-cards" class="store-cards" aria-label="分平台收藏统计">${cards}</div>`;
@@ -68,9 +68,9 @@ async function content(ctx, offers) {
   await Promise.all([commercialPrices(ctx, f), (priceFilter(f) || f.stores.size || /^(price|disc)/.test(f.sort)) && releases(false)]);
   const list = await releaseResults(ctx, f, params, candidates, offerRow);
   const borrowed = list.filter(o => o[7] === "borrowed_family").length;
-  const extra = borrowed ? `<span>自有 ${fmtNum(list.length - borrowed)} 项 · 家庭借入 ${fmtNum(borrowed)} 项</span>` : "";
+  const extra = borrowed ? `<span>自有 ${fmtNum(list.length - borrowed)} 条 · 家庭共享借入 ${fmtNum(borrowed)} 条</span>` : "";
   rebuildSwitchOrdAnchors();
-  return filterBar(ctx, list.length, { sort: "acq_desc", layout: "list", unit: "条入库内容", extra }) +
+  return filterBar(ctx, list.length, { sort: "acq_desc", layout: "list", unit: "条入库记录", extra }) +
     page(ctx, sortCollection(list, f.sort, f.durs, o => releasePriceInfo(offerRow(o), f.batch)), o => releaseCard(offerRow(o), f.batch), layoutOf(ctx, "list"), 50);
 }
 
@@ -82,10 +82,10 @@ export async function render(ctx) {
   const syncBtn = `<button type="button" class="sync-btn" data-live-sync="full">${icon("sync")}<span>同步收藏</span></button>`;
   const storeGrid = mode !== "low" ? storeSummaryCards(ctx, owned, offers) : "";
   const header = `<div class="heading"><h1>个人收藏</h1>${searchInput(ctx.p, "搜索收藏")}</div>
-    <div class="stats"><strong>${fmtNum(owned.length)}</strong> 部已拥有作品 <i></i><strong>${fmtNum(offers.length)}</strong> 条入库内容
-    <span class="stats-end"><small>快照 ${esc(stamp)}</small>${syncBtn}</span></div>
+    <div class="stats"><strong>${fmtNum(owned.length)}</strong> 部已拥有作品 <i></i><strong>${fmtNum(offers.length)}</strong> 条入库记录
+    <span class="stats-end"><small>更新于 ${esc(stamp)}</small>${syncBtn}</span></div>
     ${storeGrid}
-    ${tabs([["works", "按作品", "#collection"], ["offers", "按入库内容", "#collection?mode=offers"], ["low", "未拥有史低", "#collection?mode=low"]], mode, "group")}`;
+    ${tabs([["works", "按作品", "#collection"], ["offers", "按入库记录", "#collection?mode=offers"], ["low", "未拥有史低", "#collection?mode=low"]], mode, "group")}`;
   if (mode === "offers") return header + await content(ctx, offers);
   if (mode === "low") {
     const p = new URLSearchParams(ctx.p);

@@ -14,7 +14,7 @@ const quick = [
 ];
 const sorts = {
   prestige: "综合排序", rating: "口碑优先", reach: "知名度", awards: "获奖数", consensus: "多项认可",
-  newest: "发行从晚到早", oldest: "发行从早到晚", disc_desc: "折扣优先", price_asc: "价格从低到高", price_desc: "价格从高到低",
+  newest: "发售从晚到早", oldest: "发售从早到晚", disc_desc: "折扣优先", price_asc: "价格从低到高", price_desc: "价格从高到低",
   acq_desc: "最近入库", acq_asc: "最早入库", dur_asc: "时长从短到长", dur_desc: "时长从长到短", title: "名称"
 };
 const names = {
@@ -34,10 +34,10 @@ function groups(ctx) {
     drm: labs.drm, lang: labs.lang, deal: labs.deal, own: labs.own,
     store: {
       ...CATALOG.stores, nintendo_nso: "Nintendo Switch Online", web_free: "网页版或免费下载",
-      mobile: "iOS / Android", vn_store: "DLsite 等商店", steam_lineage: "重制或续作在 Steam", retro_archival: "历史老主机"
+      mobile: "iOS / Android", vn_store: "DLsite / DMM 等商店", steam_lineage: "重制版或续作已在 Steam 上架", retro_archival: "早期老主机"
     },
     system: { __deck: "Steam Deck", ...optionMap(CATALOG.plat_counts, ([v]) => [v, v]) },
-    avail: { live: "本区在售", any_live: "任一区在售", only_here: "仅当前地区在售", locked: "本区锁区", upcoming: "即将发行", delisted: "已下架", retail_only: "仅实体版", steam_unavail_alt: "Steam 不可用时有替代版本" },
+    avail: { live: "本区在售", any_live: "任一区在售", only_here: "仅本区在售", locked: "本区锁区", upcoming: "即将发行", delisted: "已下架", retail_only: "仅实体版", steam_unavail_alt: "无 Steam 版时有替代版本" },
     ...(view === "releases" && { rkind: labs.rkind }),
     ...(offers && { kind: { ...OFFER_KIND_LABELS, dlc_any: "全部 DLC" } }),
     ...(coll && p.get("mode") !== "low" && {
@@ -113,7 +113,7 @@ function tagField(p) {
   return `<fieldset class="tag-facet-box" data-key="tag">
     <div class="tag-facet-head"><legend>分类</legend><input class="tag-filter-q" type="search" placeholder="搜索 140 个分类标签…" aria-label="搜索分类标签" autocomplete="off"></div>
     <div class="tag-facet-body">
-      <div class="tag-facet-group" data-tag-group><span class="tag-sub-title">游戏类型 (选大类自动含细分)</span><div class="tag-l1-list">${gpRows}</div></div>
+      <div class="tag-facet-group" data-tag-group><span class="tag-sub-title">游戏类型 (选大类自动包含细分)</span><div class="tag-l1-list">${gpRows}</div></div>
       ${flatFacets}
     </div>
   </fieldset>`;
@@ -137,7 +137,7 @@ function activeChips(ctx, labs, p) {
       const label = fieldKey === "gseries" ? GAME_SERIES_BY_ID.get(value)?.disp :
         Object.hasOwn(labs[fieldKey], value) && labs[fieldKey][value];
       if (!label) continue;
-      const text = (exclude ? "排除: " : "") + label;
+      const text = (exclude ? "排除：" : "") + label;
       const update = { [key]: values.filter(v => v !== value).join(",") };
       clear[key] = null;
       chips.push(`<a href="${esc(change(ctx, applyAliases(ctx, update)))}" aria-label="移除 ${esc(text)}">${esc(text)} <span aria-hidden="true">×</span></a>`);
@@ -157,7 +157,7 @@ function drawer(ctx, labs, p, active) {
   return `<details class="drawer"><summary>${icon("filter")}筛选${active ? " (" + active + ")" : ""}</summary>
     <div class="drawer-body"><div class="drawer-head">${searchInput(p, "在结果中搜索")}<a href="${esc(reset)}">重置</a></div>
     <div class="mobile-region">商店地区 ${select("reg", "商店地区", optionMap(GLOBAL_REGIONS_LIST, r => [r.code, r.name]), activeRegion, false)}</div>
-    <p class="muted">多选项点一次选中, 再点排除, 第三次清除. DRM, 分类, 游玩方式和口碑须同时满足所选条件.</p>
+    <p class="muted">多选项点一次选中, 再点排除, 第三次清除. DRM、分类、游玩方式和口碑须同时满足所选条件.</p>
     <form data-facets><div class="facet-scroll">${fieldsHtml}
     ${!id && !["releases", "collection"].includes(view) ? seriesField(p) : ""}
     </div><div class="drawer-end"><button class="action">确认筛选</button></div></form></div></details>`;

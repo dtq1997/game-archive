@@ -64,7 +64,7 @@ function playFacts(d) {
       bits & MP_BITS.LOCAL_COOP && "本地合作", bits & MP_BITS.LOCAL_VS && "本地对抗",
       extra & 2 && "主线可合作", extra & 1 && "随时加入",systems.join("、")));
   });
-  return factGroup("游玩信息",[...hours,["时长",rules],["模式",playModes(mp.m)],["分平台",unique(players).join("<br>")]]);
+  return factGroup("游玩信息",[...hours,["时长",rules],["模式",playModes(mp.m)],["各平台人数",unique(players).join("<br>")]]);
 }
 function techFacts(d,w) {
   const tech = d.tech || {};
@@ -76,7 +76,7 @@ function techFacts(d,w) {
     return external(url,name)||esc(name);
   });
   return factGroup("技术信息",[["引擎",esc(tech.e)],["DRM",drm],["联网",(tech.o || tech.d==="always_online_drm") && "需全程联网"],
-    ["Steam Deck",({verified:"已验证",playable:"可玩",unsupported:"不支持"})[w.deck || d.offers?.find(o=>o.store==="steam")?.deck]],["macOS",w.plats.includes("macOS") && "原生支持"],["订阅库",subs.join("<br>")]]);
+    ["Steam Deck",({verified:"已验证",playable:"可玩",unsupported:"不支持"})[w.deck || d.offers?.find(o=>o.store==="steam")?.deck]],["macOS",w.plats.includes("macOS") && "原生支持"],["会员库",subs.join("<br>")]]);
 }
 export function infobox(d,w,index) {
   const steam = w.stAll.find(s=>/^\d+$/.test(s[0]));
@@ -85,7 +85,7 @@ export function infobox(d,w,index) {
   const reach = d.rch||{};
   const aliases = unique([d.ja,d.en,d.zh,...d.aliases||[]]).filter(n=>![d.orig,w.title,w.subtitle].includes(n));
   const misc = factGroup("档案信息",[["发售日期",esc(d.date)],["支持平台",esc(d.plats?.join("、"))],["创作背景",d.desc && esc(d.origin)],["别名",esc(aliases.join("、"))],
-    ["精选",(d.thinky || w.thinky) && "Thinky Games"],["Steam 评测",w.scnt&&fmtNum(w.scnt)+" 篇"],["IGDB 评分",reach.ig&&fmtNum(reach.ig)+" 人"],["VNDB 投票",d.vndb_v&&fmtNum(d.vndb_v)+" 人"]]);
+    ["精选",(d.thinky || w.thinky) && "Thinky Games"],["Steam 评测",w.scnt&&fmtNum(w.scnt)+" 篇"],["IGDB 评分",reach.ig&&fmtNum(reach.ig)+" 人"],["VNDB 评分",d.vndb_v&&fmtNum(d.vndb_v)+" 人"]]);
   return `<aside class="infobox">${companyFacts(d,index)}${langFacts(d)}${playFacts(d)}${techFacts(d,w)}${misc}
     ${factGroup("外部档案",[["资料库",refs],["商店",links.join("、")]])}</aside>`;
 }

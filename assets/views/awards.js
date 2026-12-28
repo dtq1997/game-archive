@@ -205,7 +205,7 @@ function fields(view, d, p, categories) {
   const stores = {
     steam: "Steam", nintendo_eshop: "Nintendo", playstation_store: "PlayStation", gog: "GOG", epic: "Epic Games Store",
     ea_app: "EA app", xbox_store: "Xbox", itch: "itch.io", ubisoft_store: "Ubisoft Connect", no_steam: "无 Steam 版", web_free: "网页版或免费下载", mobile: "iOS / Android",
-    nintendo_nso: "Switch 会员库", vn_store: "DLsite / DMM 等商店", steam_lineage: "重制版或续作已在 Steam 上架", retro_archival: "历史老主机"
+    nintendo_nso: "Switch 会员库", vn_store: "DLsite / DMM 等商店", steam_lineage: "重制版或续作已在 Steam 上架", retro_archival: "早期老主机"
   };
   const legacy = p.get("store");
   if (legacy?.startsWith("steam_") && Object.hasOwn(FACET_CHIP_LABELS.deal, legacy.slice(6))) {

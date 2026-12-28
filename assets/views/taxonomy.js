@@ -26,7 +26,7 @@ const TAX_SRC_NAMES = [
   [16, "任天堂 / GOG 官方分类"],
   [64, "历届入选记录"],
   [32, "Steam 开发者官方分类"],
-  [128, "版本 / 多人模式"],
+  [128, "版本及多人模式信息"],
 ];
 
 const REDUNDANT_MP_DEVS = new Set([
@@ -207,7 +207,7 @@ function renderAtlasBody(qRaw, facetFilter = "") {
     matchedL2 += shownChildren.length;
     const pillsHtml = shownChildren.length
       ? `<div class="tax-children-pills">${shownChildren.map(c => {
-          const tip = [c.summaryZh, c.ownCnt ? `已收藏 ${fmtNum(c.ownCnt)} 部` : ""].filter(Boolean).join("\n");
+          const tip = [c.summaryZh, c.ownCnt ? `已拥有 ${fmtNum(c.ownCnt)} 部` : ""].filter(Boolean).join("\n");
           return `<a class="tax-sub-pill" href="${to("tag", c.id)}" title="${esc(tip)}">${esc(c.nameZh)} <small>${fmtNum(c.totalCnt)}</small></a>`;
         }).join("")}</div>`
       : "";
@@ -220,7 +220,7 @@ function renderAtlasBody(qRaw, facetFilter = "") {
         </div>
         <span class="tax-card-counts">
           <span class="tax-l1-cnt">${fmtNum(p.totalCnt)} 部</span>
-          ${p.ownCnt > 0 ? `<span class="tax-own-cnt">已拥有 ${fmtNum(p.ownCnt)}</span>` : ""}
+          ${p.ownCnt > 0 ? `<span class="tax-own-cnt">已拥有 ${fmtNum(p.ownCnt)} 部</span>` : ""}
         </span>
       </div>
       <p class="tax-l1-summary">${esc(p.summaryZh)}</p>
@@ -266,8 +266,8 @@ function renderAtlasBody(qRaw, facetFilter = "") {
     return `<p class="notice">没有找到匹配「${esc(qRaw)}」的分类标签或别称.</p>`;
   }
   return `
-    ${playBlock ? `<div class="tax-group-banner"><h2>一、玩法相关分类</h2><span>按游戏类型、视角、结构划分, 可在作品库中组合筛选</span></div>${playBlock}` : ""}
-    ${natureBlock ? `<div class="tax-group-banner"><h2>二、题材 / 游玩方式 / 版本形态</h2><span>按时代背景、游玩人数外设及衍生版本形态划分</span></div>${natureBlock}` : ""}
+    ${playBlock ? `<div class="tax-group-banner"><h2>一、玩法相关分类</h2><span>按游戏类型、视角、结构划分, 可在作品目录中组合筛选</span></div>${playBlock}` : ""}
+    ${natureBlock ? `<div class="tax-group-banner"><h2>二、题材 / 游玩方式 / 版本形态</h2><span>按时代背景、游玩人数、外设及衍生版本形态划分</span></div>${natureBlock}` : ""}
   `;
 }
 
@@ -316,10 +316,10 @@ export async function render(ctx) {
       ${parent ? `<div class="tax-parent-wrap">${flatCard(parent, "↑ 所属大类：")}</div>` : ""}
       ${children.length ? `<h3>细分类型 <small>${children.length}</small></h3><div class="tax-flat-grid">${children.map(c => flatCard(c)).join("")}</div>` : ""}
     </section>` : "";
-    const ownBadge = t.ownCnt > 0 ? `已收藏 ${fmtNum(t.ownCnt)} 部` : "";
+    const ownBadge = t.ownCnt > 0 ? `已拥有 ${fmtNum(t.ownCnt)} 部` : "";
     return breadcrumb + heading(t.nameZh, t.totalCnt, `<span class="muted">${esc([t.nameEn, ownBadge].filter(Boolean).join(" · "))}</span>`) +
       `<div class="prose">${t.summaryZh ? `<p>${esc(t.summaryZh)}</p>` : ""}${aliases}${rules}${notes}</div>${relCards}
-      <div class="tools">${tabs([["all", "全部收录"], ["owned", "已收藏"], ["awarded", "奖项记录"]].map(([k, v]) => [k, v, change(ctx, { tab: k })]), p.get("tab") || "all", "switch")}
+      <div class="tools">${tabs([["all", "全部收录"], ["owned", "已拥有"], ["awarded", "奖项记录"]].map(([k, v]) => [k, v, change(ctx, { tab: k })]), p.get("tab") || "all", "switch")}
       ${t.isRelOnly ? `<a href="${path("releases", { tag: t.id })}">按发行版本查看 ↗</a>` : ""}</div>` +
       await workList(ctx, pool, { params });
   }
@@ -333,7 +333,7 @@ export async function render(ctx) {
   const facets = [...FACET_BY_ID.values()];
   const initQ = p.get("q") || "";
   const activeFacet = p.get("facet") || "";
-  const sel = select("facet", "全部维度", Object.fromEntries(facets.map(f => [f.id, f.name_zh])), activeFacet);
+  const sel = select("facet", "全部分组", Object.fromEntries(facets.map(f => [f.id, f.name_zh])), activeFacet);
   const searchBox = `<form class="find tax-search-form" data-search>${icon("search")}<input id="tax-atlas-q" type="search" autocomplete="off" name="q" aria-label="搜索分类名称、英文名或别称" placeholder="搜索分类、英文名或别称…" value="${esc(initQ)}"></form>`;
 
   return `<div class="tax-atlas-header">
@@ -341,11 +341,11 @@ export async function render(ctx) {
     <p class="tax-atlas-lead">本目录设 <strong>${TAXON_BY_ID.size}</strong> 个标签, 按游戏类型、视角、结构、题材风格、游玩方式、版本形态梳理. 选择任一标签可查看完整定义及收录作品.</p>
     <div class="tax-cov-bar">
       <span>收录游戏：<b>${fmtNum(totalGames)}</b> 部</span>
-      <span>已归类玩法：<b>${fmtNum(cov.gameplay_classified || 0)}</b> 部 (全库 ${playPct}% · 主目录 ${mainPlayPct}%)</span>
-      <span>已归类任一标签：<b>${fmtNum(cov.any_intrinsic_tagged || 0)}</b> 部 (${anyPct}%)</span>
+      <span>已有玩法分类：<b>${fmtNum(cov.gameplay_classified || 0)}</b> 部 (全库 ${playPct}% · 主目录 ${mainPlayPct}%)</span>
+      <span>已有任一标签：<b>${fmtNum(cov.any_intrinsic_tagged || 0)}</b> 部 (${anyPct}%)</span>
       <span>尚无玩法分类：<b>${fmtNum(noPlayCnt)}</b> 部</span>
       <span>暂无任何标签：<b>${fmtNum(cov.unclassified_games || 0)}</b> 部</span>
-      <span>软件 / 硬件：<b>${fmtNum(cov.non_game_entries || 0)}</b> 项</span>
+      <span>非游戏软硬件：<b>${fmtNum(cov.non_game_entries || 0)}</b> 项</span>
     </div>
   </div>
   <div id="tax-atlas-body" class="taxonomy-atlas">${renderAtlasBody(initQ, activeFacet)}</div>`;

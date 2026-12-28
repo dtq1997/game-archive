@@ -6,7 +6,7 @@ export const GLOBAL_REGIONS_LIST = [
   { code: "jp", cc: "JP", cur: "JPY", name: "日本", sym: "JP¥", idx: 6, shift: 4, whole: true, aliases: "日区 日元" },
   { code: "kr", cc: "KR", cur: "KRW", name: "韩国", sym: "₩", idx: -1, shift: -1, whole: true, aliases: "韩区 韩元" },
   { code: "us", cc: "US", cur: "USD", name: "美国", sym: "$", idx: 7, shift: 6, whole: false, aliases: "美区 美元" },
-  { code: "eu", cc: "DE", cur: "EUR", name: "欧元区（德国）", sym: "€", idx: -1, shift: -1, whole: false, aliases: "欧洲 德国 欧元 eu de" },
+  { code: "eu", cc: "DE", cur: "EUR", name: "欧元区 (德国)", sym: "€", idx: -1, shift: -1, whole: false, aliases: "欧洲 德国 欧元 eu de" },
   { code: "gb", cc: "GB", cur: "GBP", name: "英国", sym: "£", idx: -1, shift: -1, whole: false, aliases: "英区 英镑" },
   { code: "ru", cc: "RU", cur: "RUB", name: "俄罗斯", sym: "₽", idx: -1, shift: -1, whole: true, aliases: "俄区 卢布" },
   { code: "ua", cc: "UA", cur: "UAH", name: "乌克兰", sym: "₴", idx: -1, shift: -1, whole: true, aliases: "乌区 格里夫纳" },

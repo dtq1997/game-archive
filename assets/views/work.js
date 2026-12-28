@@ -38,7 +38,7 @@ function workHeader(w, d, offer) {
   const players = line(w.spct != null && "Steam " + w.spct + "% 好评", w.vndb && "VNDB " + (w.vndb / 100).toFixed(2));
   const prizes = line(w.wins && w.wins + " 次获奖", w.noms && w.noms + " 条荣誉记录");
   const stores = unique(w.ownVers.map(v => CATALOG.stores[v[0]]));
-  const ownership = stores.length ? ownedMark("owned") + " " + esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭借入" : "未拥有";
+  const ownership = stores.length ? ownedMark("owned") + " " + esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭共享借入" : "未拥有";
   const price = offer ? `<span>${esc(CATALOG.stores[offer.store])} · ${priceCell(offer)}</span>` :
     `<span data-best="${esc(w.id)}">${lowest(w)}</span>`;
   const devLead = (d.companies || []).find(r => r[2] & 1)?.[1] || d.devs?.[0] || w.dev || "";

@@ -50,7 +50,7 @@ async function render(priceAction) {
     main.dataset.hash = location.hash;
     const isHome = next.view === "works" && !location.hash.includes("?");
     const headingText = main.querySelector("h1")?.firstChild?.textContent?.trim() || "目录";
-    document.title = isHome ? "游典 · Ludex" : `${headingText} · 游典 Ludex`;
+    document.title = isHome ? "游典 · Ludex" : `${headingText} | 游典 · Ludex`;
     if (open && main.querySelector(".drawer")) main.querySelector(".drawer").open = true;
     const input = main.querySelector("[data-search] input");
     if (focus && input) {

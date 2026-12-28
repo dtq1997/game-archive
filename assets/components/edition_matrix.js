@@ -226,7 +226,7 @@ function regionalTable(o, requested = false) {
   const body = GLOBAL_REGIONS_LIST.map(({ code, name, cur }) => {
     const local = quote(o, code);
     const supportedHere = o.store === "steam" ? STEAM_NATIVE_REGS.has(code) : o.store === "gog" || SWITCH_NATIVE_REGS.has(code);
-    const price = supportedHere ? amount(local) : "不设本区";
+    const price = supportedHere ? amount(local) : "该区无商店";
     const fallback = requested && supportedHere && !local.quoted && price;
     const record = low(local);
     return `<tr><td>${name}</td><td>${esc(supportedHere && local.curCode || cur)}</td><td>${esc(price)}${fallback ? " (目录)" : ""}</td><td>${record ? fmtRegPrice(code, record[0], false) : ""}</td></tr>`;

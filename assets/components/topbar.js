@@ -165,8 +165,8 @@ let activeStoreTab = "";
 
 const STORE_NOTES = {
   "": "全部 45 个地区; 切换后全站同步展示当地货币及优惠",
-  steam: "Steam 原生支持 41 个定价区 (北欧/中欧部分区按欧元计价)",
-  switch: "Nintendo eShop 原生支持 25 个区 (中国大陆等区参考港/日/美服)",
+  steam: "Steam 设有 41 个独立定价区 (北欧/中欧部分地区按欧元计价)",
+  switch: "Nintendo eShop 支持 25 个地区 (中国大陆等地区参考港、日、美服)",
   gog: "GOG 支持全部 45 个地区 (以当地货币或美元标价)",
 };
 
@@ -218,7 +218,7 @@ export function topbar({ view }) {
   const cur = REGION_META[activeRegion] || REGION_META.cn;
   const lists = regionListsHtml("", activeStoreTab);
   return `<div class="wrap mast">
-    <a class="brand" href="#works" aria-label="游典 Ludex 首页">
+    <a class="brand" href="#works" aria-label="游典 · Ludex 首页">
       ${NAV_EMBLEM_SVG}
       <span class="brand-wordmark"><strong>游典</strong><span class="brand-en" aria-hidden="true"><i>·</i>LUDEX</span></span>
     </a>

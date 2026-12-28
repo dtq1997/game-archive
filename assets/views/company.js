@@ -47,7 +47,7 @@ async function directory(ctx, { rows, titles, top }) {
     return directoryEntry(url, name, line(alt, facts), line(count, secondary), title, total);
   }
   return heading("厂商", list.length, searchInput(p, "搜索厂商")) +
-    `<div class="tools">${select("type", "全部厂商", { dev: "开发商", pub: "发行商", owned: "已收藏作品的厂商" }, type)}
+    `<div class="tools">${select("type", "全部厂商", { dev: "开发商", pub: "发行商", owned: "已拥有作品的厂商" }, type)}
     ${select("cc", "国家或地区", Object.fromEntries(countries.map(c => [c, companyCountry(c)])), cc)}
     ${select("sort", "排序", { rep: "综合排序", count: "作品数量", owned: "已拥有数量", year: "成立时间" }, sort, false)}</div>` +
     page(ctx, list, card, "directory");

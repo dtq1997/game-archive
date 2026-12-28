@@ -129,8 +129,9 @@ export function candidateCoverage(ctx,total,unknown,unit) {
   if (!ctx.coverage && !ctx.priceWarning) return;
   ctx.partial = unknown > 0;
   if (!ctx.partial) ctx.morePrices = ctx.retryPrices = false;
+  const noun = unit === "部" ? "部作品" : unit === "条" ? "条记录" : "个版本";
   ctx.coverage = (total===unknown && ctx.coverage ? ctx.coverage+" " : REGION_META[activeRegion].name+"区 ") +
-    "已核实 "+fmtNum(total-unknown)+" / "+fmtNum(total)+" "+unit+"候选.";
+    "已核实 "+fmtNum(total-unknown)+" / "+fmtNum(total)+" "+noun+".";
 }
 
 export function priceNote(main,ctx) {
@@ -146,7 +147,7 @@ export function priceNote(main,ctx) {
     snapshots.push("Steam "+LIVE.updated_at.slice(0,10));
   if (MULTISTORE_PRICES?.updated && !ctx.coverage && (catalogue && !store || (!count || catalogue) && ["gog","nintendo_eshop"].includes(store)))
     snapshots.push((store ? (store==="gog"?"GOG ":"Switch ") : "GOG / Switch ")+MULTISTORE_PRICES.updated);
-  const dates = snapshots.length ? "价格快照　"+snapshots.join(" · ") : "";
+  const dates = snapshots.length ? "价格记录　"+snapshots.join(" · ") : "";
   const text = [ctx.coverage,ctx.priceWarning,ctx.historyError,dates].filter(Boolean).join(" ");
   if (!text) return;
   const note = document.createElement("small");

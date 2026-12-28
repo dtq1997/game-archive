@@ -156,7 +156,7 @@ export const FACET_CHIP_LABELS = {
     couch: "同屏本地多人",
     local_coop: "本地合作",
     local_vs: "本地对抗",
-    local_coop_pure: "仅本地合作（非对抗）",
+    local_coop_pure: "仅本地合作 (非对抗)",
     couch_4p: "本地 4 人+",
     lan_wireless: "多机无线 / 局域网",
     remote_share: "远程同乐 / 游戏分享",

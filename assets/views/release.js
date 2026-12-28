@@ -105,7 +105,7 @@ function releaseFacts(r,d,offer,ed) {
   const langs = languages(offer?.langs).map(l=>l.label).join("、") || (offer?.lcode===1 ? "支持中文" : offer?.lcode>1 ? "不支持中文" : "");
   const modes = playModes(offer?.mp || r.mpPacked);
   const counts = line(offer?.mp_c?.[1]>1 && "同屏最多 "+offer.mp_c[1]+" 人",
-    offer?.mp_w>1 && "无线最多 "+offer.mp_w+" 人",offer?.mp_o>1 && "在线最多 "+offer.mp_o+" 人");
+    offer?.mp_w>1 && "多机无线最多 "+offer.mp_w+" 人",offer?.mp_o>1 && "在线最多 "+offer.mp_o+" 人");
   const specs = factGroup("游玩信息",[["语言",esc(langs)],["模式",modes],["人数",esc(counts)]]);
   const credits = r.kind==="game" || offer ? production(d,offer,ed) : "";
   return `<aside class="infobox">${shop}${credits}${specs}</aside>`;

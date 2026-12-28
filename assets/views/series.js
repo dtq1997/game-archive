@@ -63,7 +63,7 @@ function seriesCard(s, scope) {
       <span class="series-meta">
         <span>共 ${fmtNum(s.allWorkSet.size)} 部</span>
         ${s.own > 0 ? `<span class="src-owned">已拥有 ${fmtNum(s.own)} 部</span>` : ""}
-        ${s.wins > 0 ? `<span class="badge-win" title="${s.wins} 次获奖">🏆 ${s.wins}</span>` : s.noms > 0 ? `<span class="badge-nom" title="${s.noms} 条荣誉记录">荣誉 ${s.noms}</span>` : ""}
+        ${s.wins > 0 ? `<span class="badge-win" title="${s.wins} 次获奖">🏆 ${s.wins}</span>` : s.noms > 0 ? `<span class="badge-nom" title="${s.noms} 条荣誉记录">荣誉 ${s.noms} 条</span>` : ""}
         ${spanTxt ? `<span>${esc(spanTxt)}</span>` : ""}
       </span>
       ${desc ? `<span class="series-sum">${esc(desc)}</span>` : ""}
@@ -97,7 +97,7 @@ export async function render(ctx) {
   const rank = s => ({ owned: s.own, count: s.allWorkSet.size, oldest: -(s.yr0 || 9999) })[p.get("sort")] ?? priority(s);
   list.sort((a, b) => (p.get("sort") === "title" ? 0 : rank(b) - rank(a)) || cmpZh(a.disp, b.disp));
   return heading("游戏系列", list.length, searchInput(p, "搜索系列")) +
-    `<div class="tools">${select("scope", "范围", { game: "游戏系列", owned: "已收藏", all: "全部系列" }, scope, false)}
+    `<div class="tools">${select("scope", "范围", { game: "游戏系列", owned: "已拥有", all: "全部系列" }, scope, false)}
     ${select("sort", "排序", { prestige: "综合排序", count: "作品数量", owned: "已拥有数量", oldest: "首发年代", title: "名称" }, p.get("sort"), false)}</div>` +
     page(ctx, list, s => seriesCard(s, scope), "directory series-grid", 30);
 }
