@@ -5,6 +5,7 @@ import { esc, line, unique, languages, shortPlatforms, SHARE_LABELS, EDITION_KIN
 import { low, releasePriceInfo } from "../core/prices.js";
 import { computeReleaseRatingScore } from "../core/scoring.js";
 import { section, missing, detailBack } from "../components/ui.js";
+import { renderRichInline } from "../components/profile.js";
 import { releaseMarkets, editionMatrix, editionDate, storefronts, priceCell } from "../components/edition_matrix.js";
 import { cover, ownedMark } from "../components/work_card.js";
 import { factGroup, companyLink, playModes } from "../components/infobox.js";
@@ -38,8 +39,8 @@ function worksPanel(works,hostIds=[]) {
   return section(works.length>1 && !hostIds.length?"收录作品":"所属作品",links.join(""));
 }
 
-function versionNotes(diff) {
-  return section("版本差异",diff && `<p class="ver-diff-highlight">${esc(diff)}</p>`,"prose");
+function versionNotes(diff, links = null) {
+  return section("版本差异", diff && `<p class="ver-diff-highlight">${renderRichInline(diff, links)}</p>`, "prose");
 }
 
 function production(d,offer,ed) {
@@ -65,7 +66,7 @@ async function editionPage(ctx,w,d,ed) {
   return detailBack()+`<header class="hero">${cover(ed[5]||w.cov,w.title,true)}<div class="hero-body">
     <h1>${esc(line(w.title,ed[1]!==w.title && ed[1]))}</h1><p class="original">${esc(info)}</p>
     <p class="hero-tags">${esc(kind)}</p></div></header>
-    <div class="columns"><div class="reading">${versionNotes(ed[7])}${worksPanel([w])}
+    <div class="columns"><div class="reading">${versionNotes(ed[7], ed[9])}${worksPanel([w])}
     ${section("发行记录",records)}${siblings(d,ctx.id,awards)}</div>
     <aside class="infobox">${production(d,null,ed)}</aside></div>`;
 }
@@ -118,10 +119,11 @@ async function storePage(ctx,r) {
   const offer = d?.offers.find(o=>o.rid===r.id);
   const ed = d?.editions?.find(e=>e[0]===(offer?.ed_id||r.editionId));
   const diff = offer?.diff_note_zh || offer?.diff || ed?.[7];
+  const diffLinks = (offer?.diff_note_zh || offer?.diff) ? offer?.diff_l : ed?.[9];
   const date = offer ? editionDate(offer,ed,d) || r.year : r.year;
   const awards = d ? await honors(d,r.id) : "";
   return detailBack()+releaseHeader(r,d,offer,date)+`<div class="columns"><div class="reading">
-    ${versionNotes(diff)}${worksPanel(works,r.addonHostIds)}${releaseMarkets(r,offer)}
+    ${versionNotes(diff, diffLinks)}${worksPanel(works,r.addonHostIds)}${releaseMarkets(r,offer)}
     ${siblings(d,r.id,awards)}</div>${releaseFacts(r,d,offer,ed)}</div>`;
 }
 

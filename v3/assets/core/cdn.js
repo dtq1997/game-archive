@@ -186,6 +186,28 @@ export function iconUrl(code) {
   return null;
 }
 
+export function entityMediaCandidates(code) {
+  if (!code || typeof code !== "string") return [];
+  if (code.startsWith("wmt:")) {
+    const rel = code.slice(4);
+    const fn = rel.slice(rel.lastIndexOf("/") + 1);
+    if (!fn) return [];
+    return [
+      `https://thumb.wikimedia.org/wikipedia/commons/thumb/${rel}/250px-${fn}`,
+      `https://upload.wikimedia.org/wikipedia/commons/${rel}`,
+    ];
+  }
+  if (code.startsWith("wmo:")) {
+    const rel = code.slice(4);
+    return rel ? [`https://upload.wikimedia.org/wikipedia/commons/${rel}`] : [];
+  }
+  if (code.startsWith("igl:")) {
+    const id = code.slice(4);
+    return id ? [`https://images.igdb.com/igdb/image/upload/t_logo_med/${id}.png`] : [];
+  }
+  return [];
+}
+
 export function monogramText(title) {
   const clean = (title || "").replace(/^[《「『"'\s]+/, "").trim();
   if (!clean) return "G";

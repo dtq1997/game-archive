@@ -5,7 +5,7 @@ import { to, path, layoutOf } from "../core/router.js";
 import { workCard } from "../components/work_card.js";
 import { workResults } from "../core/filter.js";
 import { filterBar } from "../components/filter_bar.js";
-import { profile, connections, entityBio } from "../components/profile.js";
+import { profile, connections, entityBio, entityMediaSlot, seriesCoverCollage } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, back, section } from "../components/ui.js";
 
 const span = s => [s.yr0, s.yr1 !== s.yr0 && s.yr1].filter(Boolean).join("–");
@@ -62,8 +62,8 @@ function seriesCard(s, scope) {
       ${sub ? `<small class="series-sub">${esc(sub)}</small>` : ""}
       <span class="series-meta">
         <span>共 ${fmtNum(s.allWorkSet.size)} 部</span>
-        ${s.own > 0 ? `<span class="src-owned">已收 ${fmtNum(s.own)} 部</span>` : ""}
-        ${s.wins > 0 ? `<span class="badge-win">获奖 ×${s.wins}</span>` : s.noms > 0 ? `<span class="badge-nom">记录 ×${s.noms}</span>` : ""}
+        ${s.own > 0 ? `<span class="src-owned">已拥有 ${fmtNum(s.own)} 部</span>` : ""}
+        ${s.wins > 0 ? `<span class="badge-win" title="${s.wins} 次获奖">🏆 ${s.wins}</span>` : s.noms > 0 ? `<span class="badge-nom" title="${s.noms} 条荣誉记录">荣誉 ${s.noms}</span>` : ""}
         ${spanTxt ? `<span>${esc(spanTxt)}</span>` : ""}
       </span>
       ${desc ? `<span class="series-sum">${esc(desc)}</span>` : ""}
@@ -79,7 +79,8 @@ export async function render(ctx) {
     const works = await resolveWorks([...s.allWorkSet]);
     const rel = ids => ids.map(k => GAME_SERIES_BY_ID.get(k)).filter(Boolean).map(s => [s.id, s.disp]);
     const family = connections("所属系列", rel([s.parent]), "series") + connections("子系列", rel(s.children), "series");
-    return back("series", "系列目录") + profile(s.disp, s.orig !== s.disp && s.orig, [span(s), works.length + " 部作品", "已收 " + s.own + " / " + works.length + " 部"], entityBio(s.sum) + family) +
+    const media = s.img ? entityMediaSlot(s.img, s.imgk || "l", s.disp) : seriesCoverCollage(s.covs, s.disp);
+    return back("series", "系列目录") + profile(s.disp, s.orig !== s.disp && s.orig, [span(s), works.length + " 部作品", "已拥有 " + s.own + " / " + works.length + " 部"], entityBio(s.sum, s.sum_l) + family, media) +
       section("发行时间线", timeline(s)) + await members(ctx, s, works);
   }
   const q = tokens(p.get("q")), scope = p.get("scope") || "game";

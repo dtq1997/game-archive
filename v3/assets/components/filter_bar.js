@@ -7,7 +7,7 @@ import { parseFacetsFromParams, splitCsvSet } from "../core/filter.js";
 import { icon, searchInput, select } from "./ui.js";
 
 const quick = [
-  ["award", "winner", "获奖作"], ["own", "unowned", "未拥有"], ["deal", "sale,low", "打折 / 平史低"],
+  ["award", "winner", "获奖作品"], ["own", "unowned", "未拥有"], ["deal", "sale,low", "打折 / 平史低"],
   ["lang", "hans,hant,audio", "官方中文"], ["system", "macOS,__deck", "macOS / Deck"]
 ];
 const sorts = {

@@ -4,6 +4,7 @@ import { to, change } from "../core/router.js";
 import { esc, line, shortPlatforms, REL_LABELS, OFFER_KIND_LABELS, unique, external, fmtNum } from "../core/format.js";
 import { cover, ownedMark } from "../components/work_card.js";
 import { section, missing, detailBack } from "../components/ui.js";
+import { renderRichProse } from "../components/profile.js";
 import { creditsPanel } from "../components/credits_panel.js";
 import { editionMatrix, lowest, priceCell } from "../components/edition_matrix.js";
 import { infobox, needsCompanyIndex } from "../components/infobox.js";
@@ -175,7 +176,9 @@ export async function render(ctx) {
   const d = { ...detail, id: wid };
   d.offers = await confirmedOffers(d);
   const [staff, info, awards] = await Promise.all([credits(wid), facts(d, w), honors(d), detailPrices(ctx, d.offers)]);
-  const intro = section("作品介绍", (d.desc || d.origin || "").split(/\n+/).filter(Boolean).map(t => `<p>${esc(t)}</p>`).join(""), "prose");
+  const introText = d.desc || d.origin || "";
+  const introLinks = d.desc ? d.desc_l : d.origin_l;
+  const intro = section("作品介绍", renderRichProse(introText, introLinks), "prose");
   const taxPanel = workTaxonomyPanel(d, w);
   const { p } = ctx;
   const stores = p.get("store")?.split(","), own = p.get("own"), offer = p.get("offer");

@@ -173,7 +173,7 @@ function flatCard(n, prefix = "") {
   const cntLbl = n.isRelOnly && offCnt > 0
     ? `${fmtNum(n.totalCnt)} 部作品 · ${fmtNum(offCnt)} 条商品`
     : `${fmtNum(n.totalCnt)} 部`;
-  const ownLbl = n.ownCnt > 0 ? `<span class="tax-own-cnt">已收 ${fmtNum(n.ownCnt)}</span>` : "";
+  const ownLbl = n.ownCnt > 0 ? `<span class="tax-own-cnt">已拥有 ${fmtNum(n.ownCnt)}</span>` : "";
   return `<a class="tax-flat-card" href="${to("tag", n.id)}">
     <div class="tax-flat-card-top">
       <strong>${prefix}${esc(n.nameZh)}${n.nameEn ? ` <small class="tax-en-inline">${esc(n.nameEn)}</small>` : ""}</strong>
@@ -219,7 +219,7 @@ function renderAtlasBody(qRaw, facetFilter = "") {
         </div>
         <span class="tax-card-counts">
           <span class="tax-l1-cnt">${fmtNum(p.totalCnt)} 部</span>
-          ${p.ownCnt > 0 ? `<span class="tax-own-cnt">已收 ${fmtNum(p.ownCnt)}</span>` : ""}
+          ${p.ownCnt > 0 ? `<span class="tax-own-cnt">已拥有 ${fmtNum(p.ownCnt)}</span>` : ""}
         </span>
       </div>
       <p class="tax-l1-summary">${esc(p.summaryZh)}</p>

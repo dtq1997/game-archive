@@ -1,14 +1,96 @@
 import { esc, validCompanyName, external } from "../core/format.js";
+import { entityMediaCandidates, coverUrl, monogramText } from "../core/cdn.js";
 import { to } from "../core/router.js";
 import { icon } from "./ui.js";
 
-export function profile(name,alt,facts,relations="") {
-  return `<div class="profile"><div><h1>${esc(name)}</h1>${alt ? `<p class="original">${esc(alt)}</p>` : ""}</div>
-    <div class="facts">${facts.filter(Boolean).map(s=>`<span>${s}</span>`).join("")}</div></div>${relations}`;
+const LINK_VIEWS = ["work", "series", "company", "person"];
+
+export function renderRichInline(text, links = null) {
+  const str = String(text || "");
+  if (!str) return "";
+  if (!Array.isArray(links) || !links.length) return esc(str);
+  const parts = [];
+  let pos = 0;
+  for (const span of links) {
+    if (!Array.isArray(span) || span.length < 4) continue;
+    const [s, e, tc, tid] = span;
+    const view = LINK_VIEWS[tc];
+    if (!view || !tid || s < pos || e <= s || e > str.length) continue;
+    if (s > pos) parts.push(esc(str.slice(pos, s)));
+    parts.push(`<a class="entity-link" href="${to(view, tid)}">${esc(str.slice(s, e))}</a>`);
+    pos = e;
+  }
+  if (pos < str.length) parts.push(esc(str.slice(pos)));
+  return parts.join("");
 }
-export function entityBio(text) {
-  const paras = String(text || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
-  return paras.length ? `<div class="prose entity-bio">${paras.map(p => `<p>${esc(p)}</p>`).join("")}</div>` : "";
+
+export function renderRichProse(text, links = null) {
+  const str = String(text || "");
+  if (!str.trim()) return "";
+  const validLinks = Array.isArray(links) ? links.filter(sp => Array.isArray(sp) && sp.length >= 4) : [];
+  const paras = [];
+  const re = /[^\n]+/g;
+  let m;
+  while ((m = re.exec(str)) !== null) {
+    const rawStart = m.index;
+    const raw = m[0];
+    const leadTrim = raw.length - raw.trimStart().length;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const pStart = rawStart + leadTrim;
+    const pEnd = pStart + trimmed.length;
+    const localLinks = [];
+    for (const [s, e, tc, tid] of validLinks) {
+      if (s >= pStart && e <= pEnd) localLinks.push([s - pStart, e - pStart, tc, tid]);
+    }
+    paras.push(`<p>${renderRichInline(trimmed, localLinks)}</p>`);
+  }
+  return paras.join("");
+}
+
+export function entityMediaSlot(code, kind = "l", label = "") {
+  const cands = entityMediaCandidates(code);
+  if (!cands.length) return "";
+  const cls = kind === "p" ? "is-portrait" : "is-logo";
+  const fb = cands.length > 1 ? ` data-fb="${esc(cands.slice(1).join("|"))}"` : "";
+  return `<div class="profile-media ${cls}"><img src="${esc(cands[0])}" alt="${esc(label)}" loading="eager" decoding="async" referrerpolicy="no-referrer"${fb}></div>`;
+}
+
+export function seriesCoverCollage(covs = [], label = "") {
+  const list = Array.isArray(covs) ? covs.slice(0, 4) : [];
+  if (!list.length) return "";
+  const thumbs = [0, 1, 2, 3].map(i => {
+    const u = list[i] ? coverUrl(list[i], "card") : "";
+    if (u && /^https:\/\//.test(u)) {
+      return `<span class="series-thumb"><img src="${esc(u)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"></span>`;
+    }
+    return `<span class="series-thumb">${i === 0 ? esc(monogramText(label)) : ""}</span>`;
+  }).join("");
+  return `<div class="profile-media is-collage" aria-hidden="true"><span class="series-covers">${thumbs}</span></div>`;
+}
+
+document.addEventListener("error", e => {
+  const img = e.target;
+  if (!img?.matches?.(".profile-media img")) return;
+  const fb = (img.dataset.fb || "").split("|").filter(Boolean);
+  if (fb.length) {
+    const next = fb.shift();
+    img.dataset.fb = fb.join("|");
+    img.src = next;
+    return;
+  }
+  const box = img.closest(".profile-media");
+  if (box && !box.classList.contains("is-collage")) box.remove();
+  else img.remove();
+}, true);
+
+export function profile(name, alt, facts, relations = "", mediaHtml = "") {
+  return `<div class="profile"><div class="profile-lead">${mediaHtml}<div><h1>${esc(name)}</h1>${alt ? `<p class="original">${esc(alt)}</p>` : ""}</div></div>
+    <div class="facts">${facts.filter(Boolean).map(s => `<span>${s}</span>`).join("")}</div></div>${relations}`;
+}
+export function entityBio(text, links = null) {
+  const body = renderRichProse(text, links);
+  return body ? `<div class="prose entity-bio">${body}</div>` : "";
 }
 export function connections(title,rows,view="company",showCount=true) {
   const links = (rows||[]).filter(([id,n])=>id && (view!=="company" || validCompanyName(n)))

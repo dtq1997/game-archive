@@ -5,6 +5,7 @@ import { esc, line, shortPlatforms, languages, unique, fmtRegPrice, external, di
 import { EDGE } from "../core/regional.js";
 import { to } from "../core/router.js";
 import { section } from "./ui.js";
+import { renderRichInline } from "./profile.js";
 import { ownedMark } from "./work_card.js";
 
 const states = { locked: "锁区", delisted: "已下架", upcoming: "即将发行", retail_only: "仅实体版", unindexed: "未收录" };
@@ -123,6 +124,7 @@ function row(o, ed, date, currentId) {
   const id = o?.rid || ed?.[0];
   const current = id === currentId;
   const diff = !current && (o?.diff_note_zh || o?.diff || ed?.[7]);
+  const diffLinks = !current && ((o?.diff_note_zh || o?.diff) ? o?.diff_l : ed?.[9]);
   const langs = languages(o?.langs || ed?.lang || []);
   const chinese = langs.filter(l => l.code.startsWith("zh"));
   const cn = chinese.filter(l => l.code !== "zh").map(l => l.label).join("、") ||
@@ -135,7 +137,7 @@ function row(o, ed, date, currentId) {
   const directMeta = (shopLink || shareBadge) ? `<span class="ed-direct">${shopLink}${shareBadge}</span>` : "";
   const acq = acquisition(o?.acq, o?.ord);
   const cells = [
-    name + (diff ? `<small class="ver-diff-note">${esc(diff)}</small>` : "") + directMeta,
+    name + (diff ? `<small class="ver-diff-note">${renderRichInline(diff, diffLinks)}</small>` : "") + directMeta,
     meta, esc(cn), esc(voice), o ? priceCell(o, q) : "", hist ? fmtRegPrice(q.reg, hist[0], false) : "",
     ownedMark(o?.status) + (acq ? `<small>${esc(acq)}</small>` : "")
   ];

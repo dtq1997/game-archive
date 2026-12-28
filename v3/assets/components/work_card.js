@@ -87,7 +87,7 @@ function specsRow(w) {
   if (pt) parts.push(`<span class="spec-tag" title="参考主线时长">${pt}</span>`);
   if (w.support & 15) {
     const hasAudio = Boolean(w.support & 4);
-    parts.push(`<span class="spec-zh" title="${hasAudio ? "支持官方中文及中文配音" : "支持官方中文"}">${hasAudio ? "中配" : "中文"}</span>`);
+    parts.push(`<span class="spec-zh" title="${hasAudio ? "支持官方中文及中文配音" : "支持官方中文"}">${hasAudio ? "中文配音" : "中文"}</span>`);
   }
   if (w.deck === "verified") parts.push(`<span class="spec-tag" title="Steam Deck 已验证">Deck ✓</span>`);
   else if (w.deck === "playable") parts.push(`<span class="spec-tag" title="Steam Deck 可玩">Deck</span>`);
@@ -110,7 +110,7 @@ export function workCard(w, result, options = {}) {
     ? `<span class="card-own-line">${esc(line(CATALOG.stores[selected[0]], acquisition(selected[4], selected[5])))}${shareTag}</span>`
     : `<span class="card-own-line">${mark}${shareTag}</span>`;
   const awardBadge = w.wins > 0
-    ? `<span class="badge-win" title="${w.wins} 次获奖 · ${w.noms} 条荣誉记录">🏆 ${w.wins} 奖</span>`
+    ? `<span class="badge-win" title="${w.wins} 次获奖 · ${w.noms} 条荣誉记录">🏆 ${w.wins}</span>`
     : w.noms > 0
       ? `<span class="badge-nom" title="${w.noms} 条荣誉记录">提名</span>`
       : "";

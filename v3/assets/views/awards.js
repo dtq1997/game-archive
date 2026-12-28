@@ -4,6 +4,7 @@ import { esc, external, normSearch, line, RESULT_LABELS, fmtNum, cmpZh, unique }
 import { path, to, change } from "../core/router.js";
 import { parseFacetsFromParams, priceFilter, workResults } from "../core/filter.js";
 import { page, tabs, tokens, section, select, searchInput, heading } from "../components/ui.js";
+import { renderRichInline } from "../components/profile.js";
 
 const names = { awards: "历届奖项", pools: "展映选集", resources: "典藏文献" };
 const seriesKeys = { awards: "series", pools: "pool", resources: "rseries" };
@@ -343,7 +344,7 @@ async function directory(view, d, rows, series = d.series) {
       spanTxt,
       `${fmtNum(st.cnt)} 条记录`,
       st.works.size ? `${fmtNum(st.works.size)} 部作品` : "",
-      ownedCnt ? `<span class="src-owned">已收 ${fmtNum(ownedCnt)} 部</span>` : "",
+      ownedCnt ? `<span class="src-owned">已拥有 ${fmtNum(ownedCnt)} 部</span>` : "",
     ].filter(Boolean);
     const org = s.organizer || s.creator || "";
     return `<a class="entry source-card" href="${esc(path(view, { [seriesKeys[view]]: s.id }))}">
@@ -432,7 +433,7 @@ export async function render(ctx) {
   const totals = `<div class="result-count">${count}</div>`;
   if (ed) return head + (ctx.coverage ? totals : "") + ceremony(d, ed, matches, ctx);
   const s = d.byId.get(p.get(seriesKeys[view]));
-  const banner = s ? `<h2>${esc(s.name)}</h2><p class="prose">${esc(s.desc)}</p>` : "";
+  const banner = s ? `<h2>${esc(s.name)}</h2><p class="prose">${renderRichInline(s.desc, s.desc_l)}</p>` : "";
   if (view === "awards" && (p.get("domain") || p.get("result"))) return head + banner + totals + awardWorks(ctx, d, matches);
   return head + banner + totals +
     page(ctx, matches, r => record(view, d, r), "records", view === "awards" ? 45 : 50);

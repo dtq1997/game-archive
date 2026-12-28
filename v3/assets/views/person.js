@@ -1,7 +1,7 @@
 import { json, entity, resolveWorks, WORK_BY_ID } from "../core/data.js";
 import { esc, departments, RESULT_LABELS, normSearch, unique, line, companyCountry, languageLabel } from "../core/format.js";
 import { to, change, path } from "../core/router.js";
-import { coreScore, connections, directoryEntry, entityBio, profile, references } from "../components/profile.js";
+import { coreScore, connections, directoryEntry, entityBio, entityMediaSlot, profile, references } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, tabs, section, back } from "../components/ui.js";
 import { workList } from "../components/work_card.js";
 
@@ -73,7 +73,7 @@ async function directory(ctx, index) {
     const [n, , owned, wins, title, , primary] = stats;
     const count = role ? duty + " " + n + " 部" : n + " 部" + (duty || (scope === "owned" ? "已收藏作品" : scopes[scope]) || "作品");
     const lead = duty ? scopes[scope] : line(...(primary != null ? [primary] : r[5].slice(0, 2)).map(i => index.roles[i][1]));
-    const ownedTxt = owned > 0 && scope !== "owned" ? "已收 " + owned + " 部" : "";
+    const ownedTxt = owned > 0 && scope !== "owned" ? "已拥有 " + owned + " 部" : "";
     const winsUnit = scoped || ["award", "awards"].includes(p.get("sort")) ? "部" : "次";
     const winsTxt = wins > 0 && scope !== "award" ? "获奖 " + wins + " " + winsUnit : "";
     const repTitles = scoped ? title : unique((r[12] || []).slice(0, 3)).join(" · ");
@@ -147,8 +147,9 @@ export async function render(ctx) {
   const aliases = unique((d.al || []).map(r => r[0])).filter(n => ![label, d.n, d.ja].includes(n));
   const more = aliases.length ? `<details class="personal"><summary>其他署名</summary><p>${esc(aliases.join(", "))}</p></details>` : "";
   const owned = d.w.filter(r => WORK_BY_ID.get(r[0])?.ownVers.length || r[5]).length;
-  const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", d.w.length + " 部作品", owned && "已收 " + owned + " 部"],
-    entityBio(d.bio) + connections("合作厂商", studios) + more + awards(d.aw));
+  const media = entityMediaSlot(d.img, d.imgk || "p", label);
+  const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", d.w.length + " 部作品", owned && "已拥有 " + owned + " 部"],
+    entityBio(d.bio, d.bio_l) + connections("合作厂商", studios) + more + awards(d.aw), media);
   const { pills, rows } = timeline(ctx, index, d.w);
   const pool = await resolveWorks([...rows.keys()]);
   const params = new URLSearchParams(p);

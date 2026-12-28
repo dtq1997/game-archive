@@ -1,7 +1,7 @@
 import { companies, json, entity, resolveWorks } from "../core/data.js";
 import { validCompanyName, esc, companyCountry, companyDates, normSearch, cmpZh, line, external, unique } from "../core/format.js";
 import { path, change } from "../core/router.js";
-import { connections, directoryEntry, entityBio, profile } from "../components/profile.js";
+import { connections, directoryEntry, entityBio, entityMediaSlot, profile } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, back } from "../components/ui.js";
 import { workList } from "../components/work_card.js";
 
@@ -34,16 +34,16 @@ async function directory(ctx, { rows, titles, top }) {
     const row = sample(r);
     if (!scoped) {
       const repList = row ? unique([top.dev, top.pub, top.owned].map(idx => resolveSampleTitle(row, row[idx]))).slice(0, 3) : [];
-      const dutySummary = line(r[7] && r[7] + " 部作品", r[8] && r[9] ? `开发 ${r[8]} / 发行 ${r[9]}` : "", r[10] && "已收 " + r[10] + " 部");
+      const dutySummary = line(r[7] && r[7] + " 部作品", r[8] && r[9] ? `开发 ${r[8]} / 发行 ${r[9]}` : "", r[10] && "已拥有 " + r[10] + " 部");
       return directoryEntry(path("company", { id: r[0] }), name, line(alt, facts), dutySummary, repList.join(" · "));
     }
     const title = row ? resolveSampleTitle(row, row[top[type]]) : "";
-    const count = type === "owned" ? `已收 ${r[10]} / ${r[7]} 部` : (type === "dev" ? "开发 " : "发行 ") + r[column] + " 部";
+    const count = type === "owned" ? `已拥有 ${r[10]} / ${r[7]} 部` : (type === "dev" ? "开发 " : "发行 ") + r[column] + " 部";
     const total = type !== "owned" && r[column] !== r[7] ? "共 " + r[7] + " 部" : "";
     const params = type === "owned" ? { own: "owned" } : { duty: type };
     const url = path("company", { id: r[0], ...params });
     const ownN = owned(r);
-    const secondary = ownN > 0 && type !== "owned" ? "已收 " + ownN + " 部" : "";
+    const secondary = ownN > 0 && type !== "owned" ? "已拥有 " + ownN + " 部" : "";
     return directoryEntry(url, name, line(alt, facts), line(count, secondary), title, total);
   }
   return heading("厂商", list.length, searchInput(p, "搜索厂商")) +
@@ -71,11 +71,12 @@ export async function render(ctx) {
   const { parent, child, from, into } = c.rel || {};
   const active = child?.filter(([k]) => !index.byId.get(k)?.[6]);
   const family = connections("母公司", parent) + connections("旗下子公司", active) + connections("合并自", from) + connections("并入", into);
-  const facts = [companyCountry(c.cc), c.fy && c.fy + " 年成立", c.cy && c.cy + " 年停业", all.length && `已收 <b>${owned} / ${all.length}</b> 部`,
+  const facts = [companyCountry(c.cc), c.fy && c.fy + " 年成立", c.cy && c.cy + " 年停业", all.length && `已拥有 <b>${owned} / ${all.length}</b> 部`,
     c.qid && external("https://www.wikidata.org/wiki/" + c.qid, "Wikidata")];
-  const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, entityBio(c.bio) + family) + connections("合作创作者", c.ppl, "person");
+  const media = entityMediaSlot(c.img, c.imgk || "l", c.zh || c.n);
+  const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, entityBio(c.bio, c.bio_l) + family, media) + connections("合作创作者", c.ppl, "person");
   const reset = mask || p.has("own") ? `<a href="${esc(change(ctx, { duty: null, own: null }))}">全部作品</a>` : "";
-  const links = `<div class="section-heading"><h2>历代作品</h2>${reset}<a href="${esc(change(ctx, { own: "unowned", deal: "sale" }))}">未收打折作品 ↗</a>
+  const links = `<div class="section-heading"><h2>历代作品</h2>${reset}<a href="${esc(change(ctx, { own: "unowned", deal: "sale" }))}">未拥有打折作品 ↗</a>
     ${select("duty", "全部职责", duties, p.get("duty"))}</div>`;
   return header + (all.length ? links + await workList(ctx, pool, { note, sort: "source", source: "代表作优先" }) : "");
 }

@@ -55,9 +55,9 @@ function statsStrip() {
   const ownedAwHref = path("works", { award: "any_award", store: "steam", own: "owned", ...regParam });
   const saleHref = path("works", { award: "any_award", store: "steam", deal: "sale", own: "unowned", sort: "disc_desc", ...regParam });
   return `<div class="topbar-stats-bar"><div class="wrap topbar-stats" id="topbar-stats">
-    <a href="${esc(collHref)}" title="查看全部已收藏作品">已收 <b>${fmtNum(s.owned_works)}</b> 部</a>
-    <a href="${esc(ownedAwHref)}" title="有正式奖项或提名记录的 Steam 作品已拥有进度">有奖已收 <b>${fmtNum(s.awarded_steam_owned)} / ${fmtNum(s.awarded_steam_works)}</b></a>
-    <a class="stat-sale" href="${esc(saleHref)}" title="查看${esc(regName)}打折中、尚未拥有的有奖作品">未收特卖${saleCnt != null ? ` <b>${fmtNum(saleCnt)}</b>` : ""}</a>
+    <a href="${esc(collHref)}" title="查看全部已收藏作品">总收藏 <b>${fmtNum(s.owned_works)}</b> 部</a>
+    <a href="${esc(ownedAwHref)}" title="有正式奖项或提名记录的 Steam 作品收藏进度">重点收藏 <b>${fmtNum(s.awarded_steam_owned)} / ${fmtNum(s.awarded_steam_works)}</b></a>
+    <a class="stat-sale" href="${esc(saleHref)}" title="查看${esc(regName)}当前打折的未拥有重点收藏作品">折扣数目${saleCnt != null ? ` <b>${fmtNum(saleCnt)}</b>` : ""}</a>
   </div></div>`;
 }
 
