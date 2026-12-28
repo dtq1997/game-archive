@@ -119,6 +119,7 @@ export function directoryEntry(url,title,sub,meta,description="",total="") {
 }
 
 const databases = {official_site:"官方网站",wikipedia:"Wikipedia",steam_app:"Steam",wikidata:"Wikidata",igdb:"IGDB",mobygames:"MobyGames",vndb:"VNDB",bangumi:"Bangumi",pcgamingwiki:"PCGamingWiki",
+  hltb:"HowLongToBeat",vgmdb:"VGMdb",
   steamdb:"SteamDB",opencritic:"OpenCritic",metacritic:"Metacritic",wikipedia_en:"Wikipedia",wikipedia_ja:"日文 Wikipedia",
   mobygames_person:"MobyGames",imdb_name:"IMDb",musicbrainz_artist:"MusicBrainz",vgmdb_artist:"VGMdb",vndb_staff:"VNDB",madb:"MADB"};
 export function references(rows=[],extra=[],separator=" ") {
@@ -126,7 +127,7 @@ export function references(rows=[],extra=[],separator=" ") {
   for (const [type,id,url] of [...rows,...extra]) {
     const label = databases[type] || type;
     const link = external(url,label);
-    if (link && !out.has(label) && !["steam","eshop","gog","epic","psn","xbox"].includes(type)) out.set(label,link);
+    if (link && !out.has(label) && !["steam","eshop","gog","epic","psn","xbox","xbox_bigid","psn_concept","psn_product","itch"].includes(type)) out.set(label,link);
   }
   return [...out.values()].join(separator);
 }

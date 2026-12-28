@@ -72,7 +72,7 @@ function techFacts(d,w) {
   const drm = line((tech.drm_free_available || tech.d==="drm_free_available") && (gog || tech.drm_free_available ? "GOG 无 DRM" : "提供无 DRM 版"),
     tech.d==="denuvo" && "Steam 含 Denuvo",tech.d==="third_party_launcher" && "需第三方启动器");
   const subs = (d.subs||[]).map(([kind,console,area,url])=>{
-    const name = line(["","Switch Online","Switch Online 扩充包","Switch 2 扩充包"][kind],console,["","欧美服","日服"][area]);
+    const name = line(["","Switch Online","Switch Online 扩充包","Switch 2 扩充包","Xbox Game Pass 主机版","PC Game Pass","EA Play"][kind],kind<=3?console:"",["","欧美服","日服"][area]);
     return external(url,name)||esc(name);
   });
   return factGroup("技术信息",[["引擎",esc(tech.e)],["DRM",drm],["联网",(tech.o || tech.d==="always_online_drm") && "需全程联网"],

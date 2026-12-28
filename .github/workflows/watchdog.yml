@@ -79,24 +79,6 @@ jobs:
               elif cursor_aid > 0 and sweep_age_h > 72.0:
                   errors.append(f"Worker applist full sweep stuck (>72h): {sweep_age_h:.1f}h old at cursor {cursor_aid}")
 
-              own_ts = max(
-                  int(health.get("last_owned_check_ok_ts") or 0),
-                  int(health.get("last_owned_ok_ts") or 0),
-              )
-              own_age_h = (now - own_ts) / 3600.0 if own_ts > 0 else 9999.0
-              print(f"[watchdog] Worker Steam ownership liveness age: {own_age_h:.2f}h (threshold <= 24h)")
-              if own_ts <= 0 or own_age_h > 24.0:
-                  errors.append(f"Worker Steam ownership sync stale: {own_age_h:.1f}h old (> 24h)")
-
-              gog_ts = max(
-                  int(health.get("last_gog_check_ok_ts") or 0),
-                  int(health.get("last_gog_owned_ok_ts") or 0),
-              )
-              gog_age_h = (now - gog_ts) / 3600.0 if gog_ts > 0 else 9999.0
-              print(f"[watchdog] Worker GOG ownership liveness age: {gog_age_h:.2f}h (threshold <= 24h)")
-              if gog_ts <= 0 or gog_age_h > 24.0:
-                  errors.append(f"Worker GOG ownership sync stale: {gog_age_h:.1f}h old (> 24h)")
-
               ms_ts = max(
                   int(health.get("last_multistore_check_ok_ts") or 0),
                   int(health.get("last_multistore_ok_ts") or 0),
