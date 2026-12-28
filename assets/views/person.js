@@ -4,6 +4,8 @@ import { to, change, path } from "../core/router.js";
 import { coreScore, connections, directoryEntry, entityBio, entityMediaSlot, profile, references } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, tabs, section, back } from "../components/ui.js";
 import { workList } from "../components/work_card.js";
+import { countOwnedForIds } from "../core/overlay.js";
+import { getActiveOwnedWorkIds, isGuest, isOwner } from "../core/session.js";
 
 const roleIds = { director: 0, designer: 5, writer: 9, composer: 21, artist: 15, programmer: 18, voice_actor: 25 };
 const roleDept = { director: 0, designer: 1, writer: 2, composer: 5, artist: 3, programmer: 4, voice_actor: 5 };
@@ -49,12 +51,17 @@ function project(r, i, { dept, role, scope }, data) {
 }
 
 async function directory(ctx, index) {
+  const ownerMode = isOwner();
   const { p } = ctx, cls = p.get("cls") || "all", q = tokens(p.get("q"));
-  const filter = filters(p), { dept, role, scope } = filter;
+  const rawFilter = filters(p);
+  const filter = !ownerMode && rawFilter.scope === "owned" ? { ...rawFilter, scope: "" } : rawFilter;
+  const { dept, role, scope } = filter;
   const params = Object.fromEntries(Object.entries(filter).filter(([, v]) => v));
   const scoped = !!(dept || role || scope);
-  const [data, aliases] = await Promise.all([scoped || ["award", "awards"].includes(p.get("sort")) ? json(index.by_role) : null, q.length ? json("people/aliases") : null]);
-  const sort = { main: 1, mainstream: 1, count: 0, owned: 2, awards: 3, award: 3 }[p.get("sort")];
+  const rawSort = p.get("sort");
+  const effSort = !ownerMode && rawSort === "owned" ? "prestige" : rawSort;
+  const [data, aliases] = await Promise.all([scoped || ["award", "awards"].includes(effSort) ? json(index.by_role) : null, q.length ? json("people/aliases") : null]);
+  const sort = { main: 1, mainstream: 1, count: 0, owned: 2, awards: 3, award: 3 }[effSort];
   const list = [];
   index.people.forEach((r, i) => {
     if ((cls === "core" && !r[14]) || (cls === "va" && !r[15])) return;
@@ -62,7 +69,7 @@ async function directory(ctx, index) {
     const stats = project(r, i, filter, data);
     if (!stats) return;
     const [n, main, owned, wins, , core] = stats;
-    const score = scoped ? core * 4 + main * 6 + owned * 4 + wins * 5 + n : cls === "core" ? coreScore(r) : -i;
+    const score = scoped ? core * 4 + main * 6 + (ownerMode ? owned * 4 : 0) + wins * 5 + n : cls === "core" ? coreScore(r) : -i;
     list.push({ r, stats, score });
   });
   list.sort((a, b) => (Number.isInteger(sort) && b.stats[sort] - a.stats[sort]) || b.score - a.score);
@@ -73,19 +80,23 @@ async function directory(ctx, index) {
     const [n, , owned, wins, title, , primary] = stats;
     const count = role ? duty + " " + n + " 部" : n + " 部" + (duty || (scope === "owned" ? "已拥有作品" : scopes[scope]) || "作品");
     const lead = duty ? scopes[scope] : line(...(primary != null ? [primary] : r[5].slice(0, 2)).map(i => index.roles[i][1]));
-    const ownedTxt = owned > 0 && scope !== "owned" ? "已拥有 " + owned + " 部" : "";
-    const winsUnit = scoped || ["award", "awards"].includes(p.get("sort")) ? "部" : "次";
+    const ownedTxt = ownerMode && owned > 0 && scope !== "owned" ? "已拥有 " + owned + " 部" : "";
+    const winsUnit = scoped || ["award", "awards"].includes(effSort) ? "部" : "次";
     const winsTxt = wins > 0 && scope !== "award" ? "获奖 " + wins + " " + winsUnit : "";
     const repTitles = scoped ? title : unique((r[12] || []).slice(0, 3)).join(" · ");
     const sub = line(r[2] && r[1], companyCountry(r[4]));
     return directoryEntry(path("person", { id: r[0], ...params }), r[2] || r[1], sub, line(lead, count, ownedTxt, winsTxt), repTitles, n !== r[7] ? "共 " + r[7] + " 部" : "");
   }
+  const scopeOpts = ownerMode ? scopes : { mainstream: "主目录作品", award: "获奖作品" };
+  const sortOpts = ownerMode
+    ? { prestige: "综合排序", main: "主目录作品数", count: "作品数量", awards: "获奖作品数", owned: "已拥有数量" }
+    : { prestige: "综合排序", main: "主目录作品数", count: "作品数量", awards: "获奖作品数" };
   return heading("创作者", list.length, searchInput(p, "搜索姓名或代表作")) +
     `<div class="tools people-filters">${tabs(cat.map(([v, t]) => [v, t, change(ctx, { cls: v })]), cls, "switch")}
     ${select("dept", "全部部门", departments, dept)}
     ${select("role", "全部职能", roles, role)}
-    ${select("scope", "全部范围", scopes, scope)}
-    ${select("sort", "排序", { prestige: "综合排序", main: "主目录作品数", count: "作品数量", awards: "获奖作品数", owned: "已拥有数量" }, p.get("sort"), false)}</div>` +
+    ${select("scope", "全部范围", scopeOpts, scope)}
+    ${select("sort", "排序", sortOpts, effSort, false)}</div>` +
     page(ctx, list, card, "directory");
 }
 
@@ -122,9 +133,10 @@ function timeline(ctx, index, works) {
   if (active) links.push(["matched", line(departments[dept], active), change(ctx, {})]);
   const pills = choices.length > 1 ? tabs(links, active ? "matched" : dept, "dept-switch switch") :
     active ? `<a class="back" href="${esc(change(ctx, reset))}">${esc(active)} · 显示全部</a>` : "";
+  const ownedSet = getActiveOwnedWorkIds();
   const rows = new Map();
   for (const w of works) {
-    if (scope === "mainstream" && w[4] || scope === "owned" && !w[5] || scope === "award" && !w[6]) continue;
+    if (scope === "mainstream" && w[4] || scope === "owned" && !ownedSet.has(w[0]) || scope === "award" && !w[6]) continue;
     const duties = w[8].filter(r => (!dept || r[1] === +dept) && (!role || r[0] === roleIds[role]));
     if (!duties.length) continue;
     const row = w.slice();
@@ -146,10 +158,11 @@ export async function render(ctx) {
   const studios = d.co?.filter(r => !r[0].startsWith("agent:person:"));
   const aliases = unique((d.al || []).map(r => r[0])).filter(n => ![label, d.n, d.ja].includes(n));
   const more = aliases.length ? `<details class="personal"><summary>其他署名</summary><p>${esc(aliases.join(", "))}</p></details>` : "";
-  const owned = d.w.filter(r => WORK_BY_ID.get(r[0])?.ownVers.length || r[5]).length;
+  const guest = isGuest();
+  const owned = countOwnedForIds(d.w.map(r => r[0]), getActiveOwnedWorkIds());
   const media = entityMediaSlot(d.img, d.imgk || "p", label);
   const eyebrow = line("创作者", companyCountry(d.cc));
-  const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", d.w.length + " 部作品", owned && "已拥有 " + owned + " 部"],
+  const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", d.w.length + " 部作品", !guest && owned > 0 && "已拥有 " + owned + " 部"],
     entityBio(d.bio, d.bio_l) + connections("合作厂商", studios) + more + awards(d.aw), media, { eyebrow, cls: "profile-person" });
   const { pills, rows } = timeline(ctx, index, d.w);
   const pool = await resolveWorks([...rows.keys()]);

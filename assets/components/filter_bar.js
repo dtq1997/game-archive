@@ -6,6 +6,7 @@ import { change, current, layoutOf, path } from "../core/router.js";
 import { parseFacetsFromParams, splitCsvSet } from "../core/filter.js";
 import { icon, searchInput, select } from "./ui.js";
 import { defaultSavedViews, cleanQueryString } from "../core/saved_views.js";
+import { isGuest } from "../core/session.js";
 import { renderFilterSavedViewControls } from "./customize_modal.js";
 
 const quick = [
@@ -50,7 +51,9 @@ function groups(ctx) {
     series: optionMap(CATALOG.award_series_list, s => [s.id, s.name]), res: { ...labs.res, ...optionMap(CATALOG.res_series, s => [s.id, s.short]) },
     ...(view === "works" && { vn: { 1: "包含视觉小说库" } })
   };
-  if (coll && p.get("mode") === "low") {
+  if (isGuest()) {
+    delete values.own;
+  } else if (coll && p.get("mode") === "low") {
     delete values.own;
     delete values.deal;
   } else if (coll) {
@@ -168,7 +171,9 @@ export function filterBar(ctx, total, options = {}) {
   const layout = layoutOf(ctx, options.layout);
   const selected = selections(ctx), labs = groups(ctx);
   const chips = activeChips(ctx, labs, selected);
+  const guest = isGuest();
   const pills = quick.map(([key, value, name]) => {
+    if (guest && key === "own") return "";
     const on = selected.get(key) === value;
     const update = { [key]: on ? null : value, ["x" + key]: null };
     if (ctx.view === "collection" && p.get("mode") === "low" && (key === "own" || key === "deal")) {
@@ -184,7 +189,7 @@ export function filterBar(ctx, total, options = {}) {
   const partial = ctx.partial;
   const matched = options.seriesTotal != null && (chips.count || p.get("q") || total !== options.seriesTotal);
   const count = partial && !total ? "" : matched ? `<span>${partial ? "已确认" : "当前匹配"} <b data-total="${total}">${total} / ${options.seriesTotal}</b> 部</span>` : `<span>${partial ? "已确认" : "共"} <b data-total="${total}">${fmtNum(total)}</b> ${options.unit || "部作品"}</span>`;
-  const savedControls = ctx.view === "works"
+  const savedControls = ctx.view === "works" && !guest
     ? renderFilterSavedViewControls(
         cleanQueryString(selected.toString()),
         defaultSavedViews.getPrefs().saved_views,

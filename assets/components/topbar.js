@@ -1,6 +1,7 @@
 import { icon, tabs } from "./ui.js";
 import { CATALOG, LIVE, MULTISTORE_PRICES, ALL_WORKS, WORK_BY_ID, mainWorks } from "../core/data.js";
 import { getSyncSeq } from "../core/sync.js";
+import { defaultSession, getOverlaySeq, isGuest } from "../core/session.js";
 import { filterWorks } from "../core/filter.js";
 import { getSteamRegionInfo, getMultiStoreOfferInfo } from "../core/prices.js";
 import { path } from "../core/router.js";
@@ -18,6 +19,7 @@ import {
   computeWatchedSales,
 } from "../core/saved_views.js";
 import { renderTopbarStatsWithViews } from "./customize_modal.js";
+import { renderAccountTrigger } from "./account_modal.js";
 
 const NAV_KEY_BY_VIEW = {
   works: "works", releases: "works", work: "works", release: "works",
@@ -44,7 +46,7 @@ let statsCache = { key: "", html: "" };
 
 function countUnownedAwardedSale() {
   if (!CATALOG || !LIVE?.steam || !mainWorks.length || !REGION_KEYS.includes(activeRegion)) return null;
-  const key = `${activeRegion}:${getSyncSeq()}:${CATALOG.stats?.owned_works || 0}:${LIVE.updated_at || ""}`;
+  const key = `${activeRegion}:${getSyncSeq()}:${getOverlaySeq()}:${CATALOG.stats?.owned_works || 0}:${LIVE.updated_at || ""}`;
   if (saleCache.key === key) return saleCache.val;
   let cnt = 0;
   for (const w of mainWorks) {
@@ -71,11 +73,20 @@ function runViewFilter(pool, params) {
 function statsStrip() {
   const s = CATALOG?.stats;
   if (!s) return "";
+  if (isGuest()) {
+    return `<div class="topbar-stats-bar"><div class="wrap topbar-stats" id="topbar-stats">
+      <a href="#works">收录 <b>${fmtNum(s.total_works)}</b> 部作品</a>
+      <a href="#series"><b>${fmtNum(s.game_series)}</b> 个游戏系列</a>
+      <a href="#awards"><b>${fmtNum(s.award_series)}</b> 项游戏奖项</a>
+      <a href="#collection">个人收藏 ↗</a>
+    </div></div>`;
+  }
   const prefs = defaultSavedViews.getPrefs();
   const regName = REGION_META[activeRegion]?.name || "";
   const regParam = activeRegion !== "cn" ? activeRegion : "";
   const msSig = `${Object.keys(MULTISTORE_PRICES?.gog || {}).length}:${Object.keys(MULTISTORE_PRICES?.switch || {}).length}`;
-  const cacheKey = `${activeRegion}:${getSyncSeq()}:${defaultSavedViews.getRevision()}:${prefs.updated_ts}:${s.owned_works}:${ALL_WORKS.length}:${mainWorks.length}:${LIVE?.updated_at || ""}:${msSig}`;
+  const modeSig = defaultSession.getSessionState().mode;
+  const cacheKey = `${modeSig}:${getOverlaySeq()}:${activeRegion}:${getSyncSeq()}:${defaultSavedViews.getRevision()}:${prefs.updated_ts}:${s.owned_works}:${ALL_WORKS.length}:${mainWorks.length}:${LIVE?.updated_at || ""}:${msSig}`;
   if (statsCache.key === cacheKey) return statsCache.html;
 
   const scope = prefs.collection_scope;
@@ -165,7 +176,7 @@ let activeStoreTab = "";
 
 const STORE_NOTES = {
   "": "全部 45 个地区; 切换后全站同步展示当地货币及优惠",
-  steam: "Steam 设有 41 个独立定价区 (北欧/中欧部分地区按欧元计价)",
+  steam: "Steam 设有 41 个独立定价区 (北欧、中欧部分地区按欧元计价)",
   switch: "Nintendo eShop 支持 25 个地区 (中国大陆等地区参考港、日、美服)",
   gog: "GOG 支持全部 45 个地区 (以当地货币或美元标价)",
 };
@@ -244,14 +255,14 @@ export function topbar({ view }) {
           </div>
           <div class="reg-pop-sec">
             <div class="reg-pop-head">
-              <span class="reg-pop-title" id="reg-all-title">所有地区 (${lists.count})</span>
+              <span class="reg-pop-title" id="reg-all-title">全部地区 (${lists.count})</span>
               <input id="reg-filter-q" type="search" aria-label="搜索地区或货币" placeholder="搜索地区或货币…" autocomplete="off">
             </div>
             <div class="reg-all-list" id="reg-all-list">${lists.allHtml}</div>
           </div>
         </div>
       </div>
-      <button id="btn-live-sync" type="button" class="mast-sync" data-live-sync="short" aria-label="同步收藏" title="同步最新云端收藏">${icon("sync")}<span>同步</span></button>
+      ${renderAccountTrigger(defaultSession)}
     </div>
   </div>${statsStrip()}`;
 }
@@ -268,7 +279,7 @@ export function bindRegionPicker(onPickRegion) {
     if (qSec) qSec.hidden = Boolean(q.trim());
     if (qGrid) qGrid.innerHTML = quickHtml;
     if (aList) aList.innerHTML = allHtml;
-    if (aTitle) aTitle.textContent = `所有地区 (${count})`;
+    if (aTitle) aTitle.textContent = `全部地区 (${count})`;
     if (sNote) sNote.textContent = note;
     for (const btn of document.querySelectorAll("[data-reg-store]")) {
       btn.classList.toggle("is-active", btn.dataset.regStore === activeStoreTab);

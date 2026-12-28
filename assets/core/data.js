@@ -637,6 +637,8 @@ export function makeReleaseId(store, extId) {
 }
 import { validCompanyName } from "./format.js";
 import { initScoring, isValidScoringConfig } from "./scoring.js";
+import { initSession, isOwner, defaultSession } from "./session.js";
+import { reconcileWorkOffersWithWork, reconcileReleasesWithWorks, reconcileTaxonCounts } from "./overlay.js";
 
 const tasks = new Map();
 function cached(key, load) {
@@ -692,8 +694,14 @@ export const bootstrap = () => cached("init", async () => {
   for (const series of GAME_SERIES_LIST) {
     series.own = [...series.allWorkSet].filter(id=>WORK_BY_ID.get(id)?.ownVers.length).length;
   }
+  await initSession({ catalog: CATALOG, workById: WORK_BY_ID, seriesList: GAME_SERIES_LIST, taxonById: TAXON_BY_ID });
   return cat;
 });
+
+export function syncLoadedOwnership() {
+  reconcileReleasesWithWorks(RELEASES, WORK_BY_ID, isOwner());
+  reconcileTaxonCounts(TAXON_BY_ID, WORK_BY_ID, defaultSession.getActiveOwnedWorkIds());
+}
 
 export async function priceLows() {
   PRICE_LOWS = await json("price_lows");
@@ -713,6 +721,7 @@ export async function prepare(ctx) {
   if (["people","companies","awards","pools","resources"].includes(view)) return;
   if (view==="taxonomy") {
     if (!TAXONOMY) initTaxonomyIndex(await json("taxonomy"));
+    reconcileTaxonCounts(TAXON_BY_ID, WORK_BY_ID, defaultSession.getActiveOwnedWorkIds());
     return;
   }
   const history = p.get("mode")==="low" || [p.get("deal"),p.get("xdeal")].some(v=>v?.split(",").some(x=>x==="low" || x==="near"));
@@ -738,16 +747,26 @@ export async function resolveWorks(ids) {
   return ids.map(id => WORK_BY_ID.get(id)).filter(Boolean);
 }
 
-export const collection = () => cached("owned", async () => {
-  COLLECTION = await json("collection");
-  ownershipHook?.reconcileCollection?.();
-  return COLLECTION.offers;
-});
+export async function collection() {
+  if (!isOwner()) return [];
+  const vaultData = await defaultSession.loadOwnerCollection().catch(() => null);
+  if (vaultData && Array.isArray(vaultData.offers)) {
+    COLLECTION = vaultData;
+    ownershipHook?.reconcileCollection?.();
+    return COLLECTION.offers;
+  }
+  return cached("owned", async () => {
+    COLLECTION = await json("collection");
+    ownershipHook?.reconcileCollection?.();
+    return COLLECTION.offers;
+  });
+}
 
 const coreReleases = () => cached("versions", async () => {
   const [raw] = await Promise.all([json("releases"), bootstrap()]);
   RELEASES = raw.items.map(row => hydrateRelease(row, raw));
   RELEASES.forEach(r => releaseById.set(r.id, r));
+  reconcileReleasesWithWorks(RELEASES, WORK_BY_ID, isOwner());
   ownershipHook?.reconcileReleases?.();
   return RELEASES;
 });
@@ -796,7 +815,8 @@ export async function confirmedOffers(detail) {
       return app?.workIds.includes(detail.id) ? {...o,rid:app.id,url:app.url,ext:app.extId} : o;
     });
   }
-  return ownershipHook?.reconcileWorkOffers?.(resolved) ?? resolved;
+  const reconciled = reconcileWorkOffersWithWork(resolved, WORK_BY_ID.get(detail.id));
+  return ownershipHook?.reconcileWorkOffers?.(reconciled) ?? reconciled;
 }
 
 export const companies = () => cached("studios", async () => {

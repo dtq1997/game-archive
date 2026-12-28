@@ -7,6 +7,7 @@ import { workResults } from "../core/filter.js";
 import { filterBar } from "../components/filter_bar.js";
 import { profile, connections, entityBio, entityMediaSlot, seriesCoverCollage } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, back, section } from "../components/ui.js";
+import { isGuest } from "../core/session.js";
 
 const span = s => [s.yr0, s.yr1 !== s.yr0 && s.yr1].filter(Boolean).join("–");
 const priority = s => (s.kind === "ip_umbrella" ? -1000 : 0) + 5 * s.wins + s.noms + s.own * 4 + s.allWorkSet.size;
@@ -83,10 +84,11 @@ export async function render(ctx) {
     const spanStr = span(s);
     const eyebrow = line(s.kind === "ip_umbrella" ? "跨媒体 IP" : "游戏系列", spanStr);
     const leadCover = s.covs?.[0] ? coverUrl(s.covs[0], "card") : "";
+    const guest = isGuest();
     const facts = [
       spanStr && `<b class="fact-span">${esc(spanStr)}</b>`,
       `${works.length} 部作品`,
-      `已拥有 <b>${s.own} / ${works.length}</b> 部`,
+      !guest && `已拥有 <b>${s.own} / ${works.length}</b> 部`,
       s.wins > 0 && `<b class="fact-gold">${s.wins} 次获奖</b>`,
     ];
     return back("series", "系列目录") + profile(s.disp, s.orig !== s.disp && s.orig, facts, entityBio(s.sum, s.sum_l) + family, media, { eyebrow, cls: "profile-series", backdropUrl: leadCover }) +
@@ -96,8 +98,13 @@ export async function render(ctx) {
   const list = GAME_SERIES_LIST.filter(s => s.allWorkSet.size && !(scope === "game" && s.kind === "ip_umbrella") && !(scope === "owned" && !s.own) && q.every(t => s._search.includes(t)));
   const rank = s => ({ owned: s.own, count: s.allWorkSet.size, oldest: -(s.yr0 || 9999) })[p.get("sort")] ?? priority(s);
   list.sort((a, b) => (p.get("sort") === "title" ? 0 : rank(b) - rank(a)) || cmpZh(a.disp, b.disp));
+  const guest = isGuest();
+  const scopeOpts = guest ? { game: "游戏系列", all: "全部系列" } : { game: "游戏系列", owned: "已拥有", all: "全部系列" };
+  const sortOpts = guest
+    ? { prestige: "综合排序", count: "作品数量", oldest: "首发年代", title: "名称" }
+    : { prestige: "综合排序", count: "作品数量", owned: "已拥有数量", oldest: "首发年代", title: "名称" };
   return heading("游戏系列", list.length, searchInput(p, "搜索系列")) +
-    `<div class="tools">${select("scope", "范围", { game: "游戏系列", owned: "已拥有", all: "全部系列" }, scope, false)}
-    ${select("sort", "排序", { prestige: "综合排序", count: "作品数量", owned: "已拥有数量", oldest: "首发年代", title: "名称" }, p.get("sort"), false)}</div>` +
+    `<div class="tools">${select("scope", "范围", scopeOpts, guest && scope === "owned" ? "game" : scope, false)}
+    ${select("sort", "排序", sortOpts, p.get("sort"), false)}</div>` +
     page(ctx, list, s => seriesCard(s, scope), "directory series-grid", 30);
 }

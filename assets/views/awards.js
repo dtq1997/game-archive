@@ -5,6 +5,8 @@ import { path, to, change } from "../core/router.js";
 import { parseFacetsFromParams, priceFilter, workResults } from "../core/filter.js";
 import { page, tabs, tokens, section, select, searchInput, heading } from "../components/ui.js";
 import { renderRichInline } from "../components/profile.js";
+import { countOwnedForIds } from "../core/overlay.js";
+import { getActiveOwnedWorkIds, isGuest } from "../core/session.js";
 
 const names = { awards: "历届奖项", pools: "展映选集", resources: "典藏文献" };
 const seriesKeys = { awards: "series", pools: "pool", resources: "rseries" };
@@ -211,9 +213,10 @@ function fields(view, d, p, categories) {
   if (legacy?.startsWith("steam_") && Object.hasOwn(FACET_CHIP_LABELS.deal, legacy.slice(6))) {
     stores[legacy] = "Steam · " + FACET_CHIP_LABELS.deal[legacy.slice(6)];
   }
-  const common = pick("store", "商店", stores) + pick("own_state", "持有状态", {
+  const guest = isGuest();
+  const common = pick("store", "商店", stores) + (guest ? "" : pick("own_state", "持有状态", {
     owned: "已拥有", unowned: "未拥有", owned_mac: "已拥有 macOS 版", unowned_mac: "未拥有 (支持 macOS)", shareable: "可共享或无 DRM"
-  });
+  }));
   const series = view === "awards" && p.get("sector") ? d.series.filter(s => s.sector === p.get("sector")) : d.series;
   const source = pick(seriesKeys[view], "全部来源", byName(series));
   if (view === "resources") return source + pick("group", "类别", RES_GROUP_LABELS) + pick("role", "收录方式", RES_ROLE_LABELS) + common;
@@ -233,12 +236,13 @@ function ceremony(d, ed, rows, ctx) {
   const [, sid, year, label, name, date, , status, note, url] = ed;
   const series = d.byId.get(sid);
   const title = sid === "ludum-dare" ? `${label} (${year}) · ${series.name}` : `${label} ${series.name}`;
+  const guest = isGuest();
   const works = unique(rows.map(r => WORK_BY_ID.get(r[5])));
-  const owned = works.filter(w => w.ownVers.length).length;
+  const owned = countOwnedForIds(works.map(w => w.id), getActiveOwnedWorkIds());
   const steam = works.filter(w => w.stAll.length).length;
   const other = works.filter(w => !w.stAll.length && (w.acqMask & otherChannels)).length;
   const count = line(ctx.partial ? "" : fmtNum(rows.length) + " 条记录", works.length && `共 ${works.length} 部作品`,
-    works.length && `已拥有 ${owned} 部`, works.length && `Steam 收录 ${steam} 部`, other && `其他平台或渠道 ${other} 部`);
+    !guest && works.length && `已拥有 ${owned} 部`, works.length && `Steam 收录 ${steam} 部`, other && `其他平台或渠道 ${other} 部`);
   const detail = line(name !== series.name && name, date, completeness[status] || status);
   const notice = note?.replace(/按 PROJECT\.md 第 \d+ 节/g, "");
   const sources = groupBy(rows, r => r[12] !== url && r[12]);
@@ -251,7 +255,7 @@ function ceremony(d, ed, rows, ctx) {
     ${detail ? `<p class="ceremony-detail">${esc(detail)}</p>` : ""}${notice ? `<p class="muted">${esc(notice)}</p>` : ""}
     <p class="ceremony-stats">${esc(count)}</p></header>`;
   if (!rows.length && ctx.partial) return banner + page(ctx, rows);
-  if (!rows.length) return banner + (ed[10] === 0 && note ? "" : '<p class="notice">没有符合条件的记录.</p>');
+  if (!rows.length) return banner + (ed[10] === 0 && note ? "" : '<p class="notice">暂未找到符合条件的记录.</p>');
   return banner + ballot(d, ed, rows, new Set([url, reference]));
 }
 function score(raw) {
@@ -328,9 +332,11 @@ async function directory(view, d, rows, series = d.series) {
     }
   }
 
+  const guest = isGuest();
+  const ownedSet = getActiveOwnedWorkIds();
   const card = s => {
     const st = stats.get(s.id);
-    const ownedCnt = [...st.works].filter(wid => WORK_BY_ID.get(wid)?.ownVers.length).length;
+    const ownedCnt = guest ? 0 : countOwnedForIds(st.works, ownedSet);
     const spanTxt = Number.isFinite(st.y0) && st.y1
       ? (st.y0 === st.y1 ? `${st.y0} 年` : `${st.y0}–${st.y1}`)
       : "";

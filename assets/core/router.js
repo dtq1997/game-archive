@@ -4,7 +4,8 @@ export const routes = {
   works:"catalog", releases:"catalog", work:"work", release:"release",
   companies:"company", company:"company", people:"person", person:"person",
   series:"series", taxonomy:"taxonomy", tag:"taxonomy", awards:"awards",
-  pools:"awards", resources:"awards", collection:"collection"
+  pools:"awards", resources:"awards", collection:"collection",
+  "auth-callback":"collection"
 };
 
 export function path(view, params = {}) {
@@ -27,6 +28,11 @@ export function current() {
   const [route] = raw.split("?");
   const p = new URLSearchParams(raw.slice(route.length + 1));
   if (!["grid","list"].includes(p.get("layout"))) p.delete("layout");
+  const pubMatch = /^u\/([a-z0-9][a-z0-9_-]{2,29})$/i.exec(route);
+  if (pubMatch) {
+    selectRegion(p.get("reg"));
+    return { view: "collection", p, id: "", publicHandle: pubMatch[1].toLowerCase() };
+  }
   let view = Object.hasOwn(routes,route) ? route : "works";
   if (p.get("id")) view = ({people:"person",companies:"company",taxonomy:"tag"})[view] || view;
   if (view === "awards") {

@@ -12,6 +12,8 @@ import { infobox, needsCompanyIndex } from "../components/infobox.js";
 import { workTaxonomyPanel } from "./taxonomy.js";
 import { timeline } from "./series.js";
 import { honors } from "./awards.js";
+import { isGuest, isOwner, defaultSession } from "../core/session.js";
+import { renderWorkCollectionBar } from "../components/account_modal.js";
 
 function firstPlatforms(w, d) {
   if (!w.year) return w.plats;
@@ -37,8 +39,9 @@ function workHeader(w, d, offer) {
   const media = line(w.mc && "Metacritic " + w.mc, w.oc && "OpenCritic " + w.oc);
   const players = line(w.spct != null && "Steam " + w.spct + "% 好评", w.vndb && "VNDB " + (w.vndb / 100).toFixed(2));
   const prizes = line(w.wins && w.wins + " 次获奖", w.noms && w.noms + " 条荣誉记录");
-  const stores = unique(w.ownVers.map(v => CATALOG.stores[v[0]]));
-  const ownership = stores.length ? ownedMark("owned") + " " + esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭共享借入" : "未拥有";
+  const guest = isGuest();
+  const stores = unique(w.ownVers.map(v => CATALOG.stores[v[0]] || (v[0] === "physical" ? "实体版" : v[0])));
+  const ownership = guest ? "" : (stores.length ? ownedMark("owned") + " " + esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭共享借入" : "未拥有");
   const price = offer ? `<span>${esc(CATALOG.stores[offer.store])} · ${priceCell(offer)}</span>` :
     `<span data-best="${esc(w.id)}">${lowest(w)}</span>`;
   const devLead = (d.companies || []).find(r => r[2] & 1)?.[1] || d.devs?.[0] || w.dev || "";
@@ -52,12 +55,14 @@ function workHeader(w, d, offer) {
     players && `<span>${esc(players)}</span>`,
     prizes && `<span class="${w.wins ? "rep-honor" : ""}">${esc(prizes)}</span>`,
   ].filter(Boolean).join("");
+  const collBar = renderWorkCollectionBar(w.id, defaultSession, { ownedVers: w.ownVers });
   return `<header class="hero${backdrop ? " has-backdrop" : ""}">${backdrop}${cover(w.cov, w.title, true)}<div class="hero-body">
     <p class="eyebrow">${esc(eyebrow)}</p>
     <h1>${esc(w.title)}</h1><p class="original">${esc(line(original, w.year, shortPlatforms(platforms)))}</p>
     <div class="hero-tags">${links.join("")}</div>
     <div class="reputation">${repItems}</div>
-    <div class="status"><span>${ownership}</span>${price}</div>
+    <div class="status">${ownership ? `<span>${ownership}</span>` : ""}${price}</div>
+    ${collBar}
     </div></header>`;
 }
 
@@ -86,9 +91,10 @@ function addonRow([id, store, kind, name, year, , status, acq, url]) {
   const rid = makeReleaseId(store, id);
   const storeLbl = CATALOG.stores[store] || store;
   const kindLbl = OFFER_KIND_LABELS[kind] || "";
-  const meta = line(year, storeLbl, kind !== "soundtrack" && kind !== "dlc_substantive" && kindLbl, acq);
+  const showOwn = isOwner();
+  const meta = line(year, storeLbl, kind !== "soundtrack" && kind !== "dlc_substantive" && kindLbl, showOwn ? acq : null);
   const ext = url ? external(url, "商店") : "";
-  return `<div class="addon-row"><a class="addon-link" href="${to("release", rid)}"><strong>${esc(name)}</strong><small>${esc(meta)}</small></a><span class="addon-end">${ownedMark(status)}${ext}</span></div>`;
+  return `<div class="addon-row"><a class="addon-link" href="${to("release", rid)}"><strong>${esc(name)}</strong><small>${esc(meta)}</small></a><span class="addon-end">${showOwn ? ownedMark(status) : ""}${ext}</span></div>`;
 }
 
 export function addons(d, currentId = "") {

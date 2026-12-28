@@ -6,6 +6,7 @@ import { esc, fmtNum, normSearch } from "../core/format.js";
 import { to, change, path } from "../core/router.js";
 import { select, heading, tokens, missing, tabs, back, section, icon } from "../components/ui.js";
 import { workList } from "../components/work_card.js";
+import { isGuest } from "../core/session.js";
 import { render as catalog } from "./catalog.js";
 
 const HIDDEN_SEARCH_TERMS = {
@@ -316,10 +317,12 @@ export async function render(ctx) {
       ${parent ? `<div class="tax-parent-wrap">${flatCard(parent, "↑ 所属大类：")}</div>` : ""}
       ${children.length ? `<h3>细分类型 <small>${children.length}</small></h3><div class="tax-flat-grid">${children.map(c => flatCard(c)).join("")}</div>` : ""}
     </section>` : "";
-    const ownBadge = t.ownCnt > 0 ? `已拥有 ${fmtNum(t.ownCnt)} 部` : "";
+    const guest = isGuest();
+    const ownBadge = !guest && t.ownCnt > 0 ? `已拥有 ${fmtNum(t.ownCnt)} 部` : "";
+    const tagTabs = guest ? [["all", "全部收录"], ["awarded", "奖项记录"]] : [["all", "全部收录"], ["owned", "已拥有"], ["awarded", "奖项记录"]];
     return breadcrumb + heading(t.nameZh, t.totalCnt, `<span class="muted">${esc([t.nameEn, ownBadge].filter(Boolean).join(" · "))}</span>`) +
       `<div class="prose">${t.summaryZh ? `<p>${esc(t.summaryZh)}</p>` : ""}${aliases}${rules}${notes}</div>${relCards}
-      <div class="tools">${tabs([["all", "全部收录"], ["owned", "已拥有"], ["awarded", "奖项记录"]].map(([k, v]) => [k, v, change(ctx, { tab: k })]), p.get("tab") || "all", "switch")}
+      <div class="tools">${tabs(tagTabs.map(([k, v]) => [k, v, change(ctx, { tab: k })]), guest && p.get("tab") === "owned" ? "all" : (p.get("tab") || "all"), "switch")}
       ${t.isRelOnly ? `<a href="${path("releases", { tag: t.id })}">按发行版本查看 ↗</a>` : ""}</div>` +
       await workList(ctx, pool, { params });
   }

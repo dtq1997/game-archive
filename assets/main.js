@@ -3,22 +3,44 @@ import { topbar, bindRegionPicker } from "./components/topbar.js";
 import { initSearch } from "./components/omnisearch.js";
 import { bindFilters } from "./components/filter_bar.js";
 import { bindCustomizeModal } from "./components/customize_modal.js";
+import { bindAccountModal, renderPublicProfileBanner } from "./components/account_modal.js";
 import { defaultSavedViews } from "./core/saved_views.js";
+import {
+  defaultSession,
+  handleAuthCallback,
+  isOwner,
+  onSessionChange,
+  parseAuthCallbackHash,
+  parsePublicProfileHash,
+  viewPublicProfile,
+} from "./core/session.js";
 import { current, routes, change, rememberList } from "./core/router.js";
 import { esc } from "./core/format.js";
 import { priceNote } from "./core/regional.js";
-import { bootstrap, commercialPrices, prepare, WORK_BY_ID, MULTISTORE_PRICES } from "./core/data.js";
+import { bootstrap, commercialPrices, prepare, WORK_BY_ID, MULTISTORE_PRICES, mainWorks, syncLoadedOwnership } from "./core/data.js";
 import { triggerSync } from "./core/sync.js";
 
 const main = document.querySelector("#main");
 const bar = document.querySelector("#topbar");
+const banner = document.querySelector("#mode-banner");
 let sequence = 0;
 let context;
 async function render(priceAction) {
   const seq = ++sequence;
+  if (parseAuthCallbackHash(location.hash)) {
+    await bootstrap().catch(() => {});
+    try { await handleAuthCallback(location.hash); } catch { /* error shown in modal/state */ }
+    if (seq !== sequence) return;
+  }
+  const pubHandle = parsePublicProfileHash(location.hash);
+  if (pubHandle && defaultSession.getSessionState().publicProfile?.handle !== pubHandle) {
+    await bootstrap().catch(() => {});
+    try { await viewPublicProfile(pubHandle); } catch { /* error shown in view */ }
+    if (seq !== sequence) return;
+  }
   const next = current();
   next.priceAction = priceAction;
-  const same = context?.view === next.view && context.id === next.id;
+  const same = context?.view === next.view && context.id === next.id && context.publicHandle === next.publicHandle;
   const open = same && main.querySelector(".drawer[open]");
   const focus = same && document.activeElement.matches("[data-search] input") ? document.activeElement : null;
   const scroll = same && next.p.get("page") === context.p.get("page") ? window.scrollY : 0;
@@ -32,6 +54,7 @@ async function render(priceAction) {
   };
   context = next;
   bar.innerHTML = topbar(next);
+  if (banner) banner.innerHTML = renderPublicProfileBanner(defaultSession);
   main.setAttribute("aria-busy", "true");
   if (!same) main.innerHTML = '<p class="notice">正在读取档案…</p>';
   try {
@@ -42,6 +65,7 @@ async function render(priceAction) {
     if (!["work", "release"].includes(next.view)) rememberList(location.hash || "#works");
     main.innerHTML = html;
     bar.innerHTML = topbar(next);
+    if (banner) banner.innerHTML = renderPublicProfileBanner(defaultSession);
     priceNote(main, next);
     void loadHeaders(main);
     if (next.view === "work" && module.loadWorkCcu) void module.loadWorkCcu(main);
@@ -68,7 +92,10 @@ async function render(priceAction) {
 document.addEventListener("click", e => {
   if (e.target.closest("#retry")) render("retry");
   else if (e.target.closest("[data-prices]")) render(e.target.closest("[data-prices]").dataset.prices);
-  else if (e.target.closest("[data-live-sync]")) void triggerSync(() => render());
+  else if (e.target.closest("[data-live-sync]")) {
+    if (isOwner()) void triggerSync(() => render());
+    else void defaultSession.syncLibrary().then(() => render()).catch(() => {});
+  }
   else if (e.target.closest("#btn-front-next")) void import("./views/catalog.js").then(m => m.cycleFrontispiece?.(main));
 });
 document.addEventListener("change", e => {
@@ -105,6 +132,18 @@ bindCustomizeModal(defaultSavedViews, {
     if (tasks.length) await Promise.all(tasks);
     render();
   },
+});
+bindAccountModal(defaultSession, {
+  onRouteRefresh: () => render(),
+  onNavigate: hash => { location.hash = hash; },
+  getExportData: () => ({
+    works: mainWorks.filter(w => w.ownVers.length),
+    userWorkStatus: defaultSession.getActiveUserWorkStatus(),
+  }),
+});
+onSessionChange(() => {
+  syncLoadedOwnership();
+  if (banner) banner.innerHTML = renderPublicProfileBanner(defaultSession);
 });
 initSearch();
 bindFilters();
