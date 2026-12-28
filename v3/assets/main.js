@@ -2,10 +2,12 @@ import { loadHeaders } from "./components/work_card.js";
 import { topbar, bindRegionPicker } from "./components/topbar.js";
 import { initSearch } from "./components/omnisearch.js";
 import { bindFilters } from "./components/filter_bar.js";
+import { bindCustomizeModal } from "./components/customize_modal.js";
+import { defaultSavedViews } from "./core/saved_views.js";
 import { current, routes, change, rememberList } from "./core/router.js";
 import { esc } from "./core/format.js";
 import { priceNote } from "./core/regional.js";
-import { prepare } from "./core/data.js";
+import { bootstrap, commercialPrices, prepare, WORK_BY_ID, MULTISTORE_PRICES } from "./core/data.js";
 import { triggerSync } from "./core/sync.js";
 
 const main = document.querySelector("#main");
@@ -20,44 +22,46 @@ async function render(priceAction) {
   const open = same && main.querySelector(".drawer[open]");
   const focus = same && document.activeElement.matches("[data-search] input") ? document.activeElement : null;
   const scroll = same && next.p.get("page") === context.p.get("page") ? window.scrollY : 0;
-  next.pending = message=>{
-    if (seq!==sequence) return;
+  next.pending = message => {
+    if (seq !== sequence) return;
     const status = document.createElement("p");
     status.className = "notice";
-    status.setAttribute("role","status");
+    status.setAttribute("role", "status");
     status.textContent = message;
     main.replaceChildren(status);
   };
   context = next;
   bar.innerHTML = topbar(next);
   document.querySelector("#classic").href = "../" + location.hash.replace(/^#(pools|resources)\??/, "#awards?mode=$1&");
-  main.setAttribute("aria-busy","true");
+  main.setAttribute("aria-busy", "true");
   if (!same) main.innerHTML = '<p class="notice">正在读取档案…</p>';
   try {
-    const [module] = await Promise.all([import(`./views/${routes[next.view]}.js`),prepare(next)]);
+    const [module] = await Promise.all([import(`./views/${routes[next.view]}.js`), prepare(next)]);
     if (seq !== sequence) return;
     const html = await module.render(next);
     if (seq !== sequence) return;
-    if (!["work","release"].includes(next.view)) rememberList(location.hash || "#works");
+    if (!["work", "release"].includes(next.view)) rememberList(location.hash || "#works");
     main.innerHTML = html;
     bar.innerHTML = topbar(next);
-    priceNote(main,next);
+    priceNote(main, next);
     void loadHeaders(main);
-    if (next.view==="work" && module.loadWorkCcu) void module.loadWorkCcu(main);
+    if (next.view === "work" && module.loadWorkCcu) void module.loadWorkCcu(main);
     main.dataset.view = next.view;
     main.dataset.hash = location.hash;
-    document.title = (main.querySelector("h1")?.firstChild?.textContent || "目录") + " · 游戏档案";
+    const isHome = next.view === "works" && !location.hash.includes("?");
+    const headingText = main.querySelector("h1")?.firstChild?.textContent?.trim() || "目录";
+    document.title = isHome ? "游典 · Ludex" : `${headingText} · 游典 Ludex`;
     if (open && main.querySelector(".drawer")) main.querySelector(".drawer").open = true;
     const input = main.querySelector("[data-search] input");
     if (focus && input) {
-      input.focus({preventScroll:true});
-      input.setSelectionRange(focus.selectionStart,focus.selectionEnd);
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(focus.selectionStart, focus.selectionEnd);
     }
-    window.scrollTo(0,scroll);
+    window.scrollTo(0, scroll);
   } catch (error) {
     if (seq === sequence) main.innerHTML = `<p class="notice" role="alert">${esc(error.message)} <button id="retry">重新加载</button></p>`;
   } finally {
-    if (seq === sequence) main.setAttribute("aria-busy","false");
+    if (seq === sequence) main.setAttribute("aria-busy", "false");
   }
 }
 
@@ -68,29 +72,39 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", e => {
   if (!e.target.matches("[data-select]")) return;
-  const {name,value} = e.target;
-  const update = {[name]:value};
-  if (context.view==="awards" && ["sector","series","edition"].includes(name)) {
-    if (name==="sector") update.series = null;
-    if (name!=="edition") update.edition = null;
+  const { name, value } = e.target;
+  const update = { [name]: value };
+  if (context.view === "awards" && ["sector", "series", "edition"].includes(name)) {
+    if (name === "sector") update.series = null;
+    if (name !== "edition") update.edition = null;
     update.category = update.year = null;
   }
-  if (context.view==="taxonomy" && name==="facet") {
+  if (context.view === "taxonomy" && name === "facet") {
     const liveQ = main.querySelector("#tax-atlas-q")?.value.trim() || "";
     update.q = liveQ || null;
   }
-  location.hash = change(context,update);
+  location.hash = change(context, update);
 });
 document.addEventListener("submit", e => {
   if (!e.target.matches("[data-search]")) return;
   e.preventDefault();
-  location.hash = change(context,{q:e.target.elements.q.value.trim()});
+  location.hash = change(context, { q: e.target.elements.q.value.trim() });
 });
 document.addEventListener("search", e => {
-  if (!e.target.value && e.target.closest("[data-search]")) location.hash = change(context,{q:null});
-},true);
-window.addEventListener("hashchange",()=>render());
+  if (!e.target.value && e.target.closest("[data-search]")) location.hash = change(context, { q: null });
+}, true);
+window.addEventListener("hashchange", () => render());
 bindRegionPicker(code => { if (context) location.hash = change(context, { reg: code === "cn" ? null : code }); });
+bindCustomizeModal(defaultSavedViews, {
+  onPrefsUpdated: async prefs => {
+    const tasks = [];
+    if (!WORK_BY_ID.size) tasks.push(bootstrap().catch(() => {}));
+    const needsMs = prefs?.collection_scope?.exclude_free_games || prefs?.saved_views?.some(v => v.watch_sales && /gog|switch|nintendo/i.test(v.query || ""));
+    if (needsMs && !Object.keys(MULTISTORE_PRICES?.gog || {}).length) tasks.push(commercialPrices({}).catch(() => {}));
+    if (tasks.length) await Promise.all(tasks);
+    render();
+  },
+});
 initSearch();
 bindFilters();
 render();

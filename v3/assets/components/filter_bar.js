@@ -5,6 +5,8 @@ import { FACET_CHIP_LABELS } from "../core/fields.js";
 import { change, current, layoutOf, path } from "../core/router.js";
 import { parseFacetsFromParams, splitCsvSet } from "../core/filter.js";
 import { icon, searchInput, select } from "./ui.js";
+import { defaultSavedViews, cleanQueryString } from "../core/saved_views.js";
+import { renderFilterSavedViewControls } from "./customize_modal.js";
 
 const quick = [
   ["award", "winner", "获奖作品"], ["own", "unowned", "未拥有"], ["deal", "sale,low", "打折 / 平史低"],
@@ -182,9 +184,16 @@ export function filterBar(ctx, total, options = {}) {
   const partial = ctx.partial;
   const matched = options.seriesTotal != null && (chips.count || p.get("q") || total !== options.seriesTotal);
   const count = partial && !total ? "" : matched ? `<span>${partial ? "已确认" : "当前匹配"} <b data-total="${total}">${total} / ${options.seriesTotal}</b> 部</span>` : `<span>${partial ? "已确认" : "共"} <b data-total="${total}">${fmtNum(total)}</b> ${options.unit || "部作品"}</span>`;
+  const savedControls = ctx.view === "works"
+    ? renderFilterSavedViewControls(
+        cleanQueryString(selected.toString()),
+        defaultSavedViews.getPrefs().saved_views,
+        { regParam: activeRegion !== "cn" ? activeRegion : "" },
+      )
+    : "";
   return `<div class="filters">
     <div class="quick">${pills.join("")}</div>
-    <div class="controls">${drawer(ctx, labs, selected, chips.count)}<label class="order">${icon("sort")}${sort}</label>
+    <div class="controls">${drawer(ctx, labs, selected, chips.count)}<label class="order">${icon("sort")}${sort}</label>${savedControls}
     <div class="layout">${["grid", "list"].map(k => `<a href="${esc(change(ctx, { layout: k }))}" aria-pressed="${layout === k}" aria-label="${k === "grid" ? "网格" : "列表"}">${icon(k)}</a>`).join("")}</div>
     </div></div>${chips.html}<div class="result-count">${count}${options.extra || ""}</div>`;
 }

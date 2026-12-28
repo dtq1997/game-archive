@@ -197,7 +197,7 @@ function renderAtlasBody(qRaw, facetFilter = "") {
   const playParents = allNodes.filter(n => n.facet === "gameplay" && n.depth === 1 && !n.isRelOnly);
   let matchedL1 = 0;
   let matchedL2 = 0;
-  const playCardsHtml = allow("gameplay") ? playParents.map(p => {
+  const playCardsHtml = allow("gameplay") ? playParents.map((p, idx) => {
     const children = TAXON_CHILDREN.get(p.id) || [];
     const pMatch = matchesNode(p);
     const matchedChildren = qToks.length ? children.filter(matchesNode) : children;
@@ -214,6 +214,7 @@ function renderAtlasBody(qRaw, facetFilter = "") {
     return `<article class="tax-l1-card">
       <div class="tax-l1-top">
         <div class="tax-l1-names">
+          <span class="tax-l1-num" aria-hidden="true">${String(idx + 1).padStart(2, "0")}</span>
           <a class="tax-l1-title" href="${to("tag", p.id)}">${esc(p.nameZh)}</a>
           <span class="tax-l1-en">${esc(p.nameEn)}</span>
         </div>

@@ -78,9 +78,18 @@ export async function render(ctx) {
     if (!s) return missing("series");
     const works = await resolveWorks([...s.allWorkSet]);
     const rel = ids => ids.map(k => GAME_SERIES_BY_ID.get(k)).filter(Boolean).map(s => [s.id, s.disp]);
-    const family = connections("所属系列", rel([s.parent]), "series") + connections("子系列", rel(s.children), "series");
+    const family = connections("所属系列", rel([s.parent]), "series", true, "↑") + connections("子系列", rel(s.children), "series", true, "↓");
     const media = s.img ? entityMediaSlot(s.img, s.imgk || "l", s.disp) : seriesCoverCollage(s.covs, s.disp);
-    return back("series", "系列目录") + profile(s.disp, s.orig !== s.disp && s.orig, [span(s), works.length + " 部作品", "已拥有 " + s.own + " / " + works.length + " 部"], entityBio(s.sum, s.sum_l) + family, media) +
+    const spanStr = span(s);
+    const eyebrow = line(s.kind === "ip_umbrella" ? "跨媒体 IP" : "游戏系列", spanStr);
+    const leadCover = s.covs?.[0] ? coverUrl(s.covs[0], "card") : "";
+    const facts = [
+      spanStr && `<b class="fact-span">${esc(spanStr)}</b>`,
+      `${works.length} 部作品`,
+      `已拥有 <b>${s.own} / ${works.length}</b> 部`,
+      s.wins > 0 && `<b class="fact-gold">${s.wins} 次获奖</b>`,
+    ];
+    return back("series", "系列目录") + profile(s.disp, s.orig !== s.disp && s.orig, facts, entityBio(s.sum, s.sum_l) + family, media, { eyebrow, cls: "profile-series", backdropUrl: leadCover }) +
       section("发行时间线", timeline(s)) + await members(ctx, s, works);
   }
   const q = tokens(p.get("q")), scope = p.get("scope") || "game";

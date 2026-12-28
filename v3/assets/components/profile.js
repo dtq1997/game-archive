@@ -71,6 +71,10 @@ export function seriesCoverCollage(covs = [], label = "") {
 
 document.addEventListener("error", e => {
   const img = e.target;
+  if (img?.matches?.(".hero-backdrop img, .profile-backdrop img")) {
+    img.closest(".hero-backdrop, .profile-backdrop")?.remove();
+    return;
+  }
   if (!img?.matches?.(".profile-media img")) return;
   const fb = (img.dataset.fb || "").split("|").filter(Boolean);
   if (fb.length) {
@@ -84,18 +88,25 @@ document.addEventListener("error", e => {
   else img.remove();
 }, true);
 
-export function profile(name, alt, facts, relations = "", mediaHtml = "") {
-  return `<div class="profile"><div class="profile-lead">${mediaHtml}<div><h1>${esc(name)}</h1>${alt ? `<p class="original">${esc(alt)}</p>` : ""}</div></div>
-    <div class="facts">${facts.filter(Boolean).map(s => `<span>${s}</span>`).join("")}</div></div>${relations}`;
+export function profile(name, alt, facts, relations = "", mediaHtml = "", options = {}) {
+  const { eyebrow = "", cls = "", backdropUrl = "" } = options;
+  const hasBackdrop = Boolean(backdropUrl && /^https:\/\//.test(backdropUrl));
+  const bgHtml = hasBackdrop
+    ? `<div class="profile-backdrop" aria-hidden="true"><img src="${esc(backdropUrl)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"></div>`
+    : "";
+  const classes = ["profile", cls, mediaHtml ? "has-media" : "is-text-only", hasBackdrop ? "has-backdrop" : ""].filter(Boolean).join(" ");
+  return `<header class="${classes}">${bgHtml}<div class="profile-lead">${mediaHtml}<div class="profile-title">${eyebrow ? `<p class="eyebrow">${esc(eyebrow)}</p>` : ""}<h1>${esc(name)}</h1>${alt ? `<p class="original">${esc(alt)}</p>` : ""}</div></div>
+    <div class="facts">${facts.filter(Boolean).map(s => `<span>${s}</span>`).join("")}</div></header>${relations}`;
 }
 export function entityBio(text, links = null) {
   const body = renderRichProse(text, links);
   return body ? `<div class="prose entity-bio">${body}</div>` : "";
 }
-export function connections(title,rows,view="company",showCount=true) {
-  const links = (rows||[]).filter(([id,n])=>id && (view!=="company" || validCompanyName(n)))
-    .map(([id,name,n])=>`<a href="${to(view,id)}">${esc(name)}${showCount && Number.isInteger(n) ? ` <small>${n}</small>` : ""}</a>`);
-  return links.length ? `<div class="connections"><b>${title}</b><div>${links.join("")}</div></div>` : "";
+export function connections(title, rows, view = "company", showCount = true, marker = "") {
+  const links = (rows || []).filter(([id, n]) => id && (view !== "company" || validCompanyName(n)))
+    .map(([id, name, n]) => `<a href="${to(view, id)}">${esc(name)}${showCount && Number.isInteger(n) ? ` <small>${n}</small>` : ""}</a>`);
+  const heading = marker ? `<span class="conn-mark" aria-hidden="true">${esc(marker)}</span>${title}` : title;
+  return links.length ? `<div class="connections"><b>${heading}</b><div>${links.join("")}</div></div>` : "";
 }
 export function coreScore(r) {
   const ratio = r[14]/(r[7]||1);

@@ -244,10 +244,12 @@ function ceremony(d, ed, rows, ctx) {
   const sources = groupBy(rows, r => r[12] !== url && r[12]);
   const shared = [...sources].filter(([, items]) => items.length >= 4);
   const reference = shared.length === 1 ? shared[0][0] : "";
+  const eyebrow = line("典藏奖项", year && `${year} 年度`, completeness[status] || status);
   const banner = `<header class="ceremony">
+    <p class="eyebrow">${esc(eyebrow)}</p>
     <div class="section-heading"><h2>${esc(title)}</h2>${external(url, url?.includes("wikipedia.org") ? "参考来源" : "来源页面")}${external(reference, "补充来源")}</div>
-    <p>${esc(detail)}</p>${notice ? `<p class="muted">${esc(notice)}</p>` : ""}
-    <p class="muted">${esc(count)}</p></header>`;
+    ${detail ? `<p class="ceremony-detail">${esc(detail)}</p>` : ""}${notice ? `<p class="muted">${esc(notice)}</p>` : ""}
+    <p class="ceremony-stats">${esc(count)}</p></header>`;
   if (!rows.length && ctx.partial) return banner + page(ctx, rows);
   if (!rows.length) return banner + (ed[10] === 0 && note ? "" : '<p class="notice">没有符合条件的记录.</p>');
   return banner + ballot(d, ed, rows, new Set([url, reference]));

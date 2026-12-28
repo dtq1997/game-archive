@@ -148,8 +148,10 @@ export async function render(ctx) {
   const more = aliases.length ? `<details class="personal"><summary>其他署名</summary><p>${esc(aliases.join(", "))}</p></details>` : "";
   const owned = d.w.filter(r => WORK_BY_ID.get(r[0])?.ownVers.length || r[5]).length;
   const media = entityMediaSlot(d.img, d.imgk || "p", label);
+  const life = d.by ? (d.dy ? `${d.by}–${d.dy}` : `${d.by} 年生`) : "";
+  const eyebrow = line("创作者志", companyCountry(d.cc), life);
   const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", d.w.length + " 部作品", owned && "已拥有 " + owned + " 部"],
-    entityBio(d.bio, d.bio_l) + connections("合作厂商", studios) + more + awards(d.aw), media);
+    entityBio(d.bio, d.bio_l) + connections("合作厂商", studios) + more + awards(d.aw), media, { eyebrow, cls: "profile-person" });
   const { pills, rows } = timeline(ctx, index, d.w);
   const pool = await resolveWorks([...rows.keys()]);
   const params = new URLSearchParams(p);
@@ -161,5 +163,5 @@ export async function render(ctx) {
   const tools = `<div class="section-heading"><h2>创作年表</h2>${toggle}${select("tier", "全部职责", { major: "主要创作或主演", core: "核心主创", voice_lead: "主要配音" }, p.get("tier"))}</div>`;
   const works = await workList(ctx, pool.filter(w => p.get("own") !== "mainstream" || !rows.get(w.id)[4]),
     { params, sort: "newest", layout: "list", note: w => credits(rows.get(w.id), index, spoilers) });
-  return back("people", "创作者目录") + head + pills + tools + works + connections("合作创作者", d.peers || d.co?.filter(r => r[0].startsWith("agent:person:")), "person") + section("外部档案", references(d.ext));
+  return back("people", "创作者目录") + head + pills + tools + `<div class="person-chronology">${works}</div>` + connections("合作创作者", d.peers || d.co?.filter(r => r[0].startsWith("agent:person:")), "person") + section("外部档案", references(d.ext));
 }

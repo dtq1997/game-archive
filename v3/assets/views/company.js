@@ -70,11 +70,17 @@ export async function render(ctx) {
   const note = w => mask ? duties[p.get("duty")] : line(...["开发", "发行", "移植", "本地化"].filter((v, i) => roles.get(w.id) & (1 << i)));
   const { parent, child, from, into } = c.rel || {};
   const active = child?.filter(([k]) => !index.byId.get(k)?.[6]);
-  const family = connections("母公司", parent) + connections("旗下子公司", active) + connections("合并自", from) + connections("并入", into);
+  const lineageRows = connections("母公司", parent, "company", true, "↑")
+    + connections("旗下子公司", active, "company", true, "↓")
+    + connections("合并自", from, "company", true, "←")
+    + connections("并入", into, "company", true, "→");
+  const family = lineageRows ? `<div class="lineage-band">${lineageRows}</div>` : "";
   const facts = [companyCountry(c.cc), c.fy && c.fy + " 年成立", c.cy && c.cy + " 年停业", all.length && `已拥有 <b>${owned} / ${all.length}</b> 部`,
     c.qid && external("https://www.wikidata.org/wiki/" + c.qid, "Wikidata")];
   const media = entityMediaSlot(c.img, c.imgk || "l", c.zh || c.n);
-  const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, entityBio(c.bio, c.bio_l) + family, media) + connections("合作创作者", c.ppl, "person");
+  const era = c.fy ? (c.cy ? `${c.fy}–${c.cy}` : `${c.fy} 至今`) : (c.cy ? `至 ${c.cy}` : "");
+  const eyebrow = line("厂商年鉴", companyCountry(c.cc), era);
+  const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, entityBio(c.bio, c.bio_l) + family, media, { eyebrow, cls: "profile-company" }) + connections("合作创作者", c.ppl, "person");
   const reset = mask || p.has("own") ? `<a href="${esc(change(ctx, { duty: null, own: null }))}">全部作品</a>` : "";
   const links = `<div class="section-heading"><h2>历代作品</h2>${reset}<a href="${esc(change(ctx, { own: "unowned", deal: "sale" }))}">未拥有打折作品 ↗</a>
     ${select("duty", "全部职责", duties, p.get("duty"))}</div>`;

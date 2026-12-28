@@ -3,6 +3,7 @@ import { detailPrices, EDGE } from "../core/regional.js";
 import { to, change } from "../core/router.js";
 import { esc, line, shortPlatforms, REL_LABELS, OFFER_KIND_LABELS, unique, external, fmtNum } from "../core/format.js";
 import { cover, ownedMark } from "../components/work_card.js";
+import { coverUrl } from "../core/cdn.js";
 import { section, missing, detailBack } from "../components/ui.js";
 import { renderRichProse } from "../components/profile.js";
 import { creditsPanel } from "../components/credits_panel.js";
@@ -40,10 +41,22 @@ function workHeader(w, d, offer) {
   const ownership = stores.length ? ownedMark("owned") + " " + esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭借入" : "未拥有";
   const price = offer ? `<span>${esc(CATALOG.stores[offer.store])} · ${priceCell(offer)}</span>` :
     `<span data-best="${esc(w.id)}">${lowest(w)}</span>`;
-  return `<header class="hero">${cover(w.cov, w.title, true)}<div class="hero-body">
+  const devLead = (d.companies || []).find(r => r[2] & 1)?.[1] || d.devs?.[0] || w.dev || "";
+  const eyebrow = line("作品档案", w.year, devLead);
+  const heroBgUrl = w.cov && !/^st:([0-9]+)$/.test(w.cov) ? coverUrl(w.cov, "hero") : "";
+  const backdrop = heroBgUrl && /^https:\/\//.test(heroBgUrl)
+    ? `<div class="hero-backdrop" aria-hidden="true"><img src="${esc(heroBgUrl)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"></div>`
+    : "";
+  const repItems = [
+    media && `<span>${esc(media)}</span>`,
+    players && `<span>${esc(players)}</span>`,
+    prizes && `<span class="${w.wins ? "rep-honor" : ""}">${esc(prizes)}</span>`,
+  ].filter(Boolean).join("");
+  return `<header class="hero${backdrop ? " has-backdrop" : ""}">${backdrop}${cover(w.cov, w.title, true)}<div class="hero-body">
+    <p class="eyebrow">${esc(eyebrow)}</p>
     <h1>${esc(w.title)}</h1><p class="original">${esc(line(original, w.year, shortPlatforms(platforms)))}</p>
     <div class="hero-tags">${links.join("")}</div>
-    <div class="reputation">${[media, players, prizes].filter(Boolean).map(v => `<span>${esc(v)}</span>`).join("")}</div>
+    <div class="reputation">${repItems}</div>
     <div class="status"><span>${ownership}</span>${price}</div>
     </div></header>`;
 }

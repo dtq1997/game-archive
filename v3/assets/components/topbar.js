@@ -1,13 +1,23 @@
 import { icon, tabs } from "./ui.js";
-import { CATALOG, LIVE, mainWorks } from "../core/data.js";
+import { CATALOG, LIVE, MULTISTORE_PRICES, ALL_WORKS, WORK_BY_ID, mainWorks } from "../core/data.js";
 import { getSyncSeq } from "../core/sync.js";
-import { getSteamRegionInfo } from "../core/prices.js";
+import { filterWorks } from "../core/filter.js";
+import { getSteamRegionInfo, getMultiStoreOfferInfo } from "../core/prices.js";
 import { path } from "../core/router.js";
 import {
   activeRegion, GLOBAL_REGIONS_LIST, REGION_META, QUICK_REGION_KEYS, REGION_KEYS,
   STEAM_NATIVE_REGS, SWITCH_NATIVE_REGS
 } from "../core/regions.js";
 import { esc, fmtNum, normSearch } from "../core/format.js";
+import {
+  defaultSavedViews,
+  isDefaultScope,
+  normalizeStoreKey,
+  computeCollectionScopeIds,
+  computeSavedViewProgress,
+  computeWatchedSales,
+} from "../core/saved_views.js";
+import { renderTopbarStatsWithViews } from "./customize_modal.js";
 
 const NAV_KEY_BY_VIEW = {
   works: "works", releases: "works", work: "works", release: "works",
@@ -30,6 +40,7 @@ const PRIMARY_NAV = [
 ];
 
 let saleCache = { key: "", val: null };
+let statsCache = { key: "", html: "" };
 
 function countUnownedAwardedSale() {
   if (!CATALOG || !LIVE?.steam || !mainWorks.length || !REGION_KEYS.includes(activeRegion)) return null;
@@ -45,20 +56,109 @@ function countUnownedAwardedSale() {
   return cnt;
 }
 
+function ownedIdSet() {
+  const out = new Set();
+  for (const w of ALL_WORKS) {
+    if (w.ownVers?.length) out.add(w.id);
+  }
+  return out;
+}
+
+function runViewFilter(pool, params) {
+  return filterWorks(pool, params, { catalog: true }).items;
+}
+
 function statsStrip() {
   const s = CATALOG?.stats;
   if (!s) return "";
-  const saleCnt = countUnownedAwardedSale();
+  const prefs = defaultSavedViews.getPrefs();
   const regName = REGION_META[activeRegion]?.name || "";
-  const regParam = activeRegion !== "cn" ? { reg: activeRegion } : {};
-  const collHref = path("collection", regParam);
-  const ownedAwHref = path("works", { award: "any_award", store: "steam", own: "owned", ...regParam });
-  const saleHref = path("works", { award: "any_award", store: "steam", deal: "sale", own: "unowned", sort: "disc_desc", ...regParam });
-  return `<div class="topbar-stats-bar"><div class="wrap topbar-stats" id="topbar-stats">
-    <a href="${esc(collHref)}" title="查看全部已收藏作品">总收藏 <b>${fmtNum(s.owned_works)}</b> 部</a>
-    <a href="${esc(ownedAwHref)}" title="有正式奖项或提名记录的 Steam 作品收藏进度">重点收藏 <b>${fmtNum(s.awarded_steam_owned)} / ${fmtNum(s.awarded_steam_works)}</b></a>
-    <a class="stat-sale" href="${esc(saleHref)}" title="查看${esc(regName)}当前打折的未拥有重点收藏作品">折扣数目${saleCnt != null ? ` <b>${fmtNum(saleCnt)}</b>` : ""}</a>
-  </div></div>`;
+  const regParam = activeRegion !== "cn" ? activeRegion : "";
+  const msSig = `${Object.keys(MULTISTORE_PRICES?.gog || {}).length}:${Object.keys(MULTISTORE_PRICES?.switch || {}).length}`;
+  const cacheKey = `${activeRegion}:${getSyncSeq()}:${defaultSavedViews.getRevision()}:${prefs.updated_ts}:${s.owned_works}:${ALL_WORKS.length}:${mainWorks.length}:${LIVE?.updated_at || ""}:${msSig}`;
+  if (statsCache.key === cacheKey) return statsCache.html;
+
+  const scope = prefs.collection_scope;
+  const pinnedViews = prefs.saved_views.filter(v => v.pin_topbar).slice(0, 2);
+  const watchedViews = prefs.saved_views.filter(v => v.watch_sales);
+  const useDefaultPresetFast = isDefaultScope(scope)
+    && pinnedViews.length === 1
+    && pinnedViews[0].query === "award=any_award&store=steam"
+    && watchedViews.length === 1
+    && watchedViews[0].query === "award=any_award&store=steam";
+
+  let html = "";
+  if (useDefaultPresetFast || !mainWorks.length) {
+    const saleCnt = countUnownedAwardedSale();
+    const pinnedProgress = pinnedViews.map(v => (
+      v.query === "award=any_award&store=steam"
+        ? { id: v.id, name: v.name, query: v.query, ownedCount: s.awarded_steam_owned, totalCount: s.awarded_steam_works }
+        : { id: v.id, name: v.name, query: v.query, ownedCount: 0, totalCount: 0 }
+    ));
+    html = renderTopbarStatsWithViews({
+      scopeLabel: scope.label || "总收藏",
+      scopedOwnedCount: s.owned_works,
+      pinnedProgress,
+      watchedSalesCount: saleCnt,
+      watchedViews,
+      regionName: regName,
+      regParam,
+    });
+  } else {
+    const ownedIds = ownedIdSet();
+    const priceSources = { live: LIVE, multistorePrices: MULTISTORE_PRICES, region: activeRegion };
+    const scopeRes = isDefaultScope(scope)
+      ? { label: scope.label || "总收藏", scopedOwnedIds: ownedIds, totalOwnedCount: s.owned_works }
+      : computeCollectionScopeIds(WORK_BY_ID, ownedIds, scope, priceSources);
+    const scopedOwnedCount = isDefaultScope(scope) ? s.owned_works : scopeRes.scopedOwnedIds.size;
+    const pinnedProgress = pinnedViews.map(v => {
+      if (v.query === "award=any_award&store=steam" && isDefaultScope(scope)) {
+        return { id: v.id, name: v.name, query: v.query, ownedCount: s.awarded_steam_owned, totalCount: s.awarded_steam_works };
+      }
+      return computeSavedViewProgress(v, mainWorks, scopeRes.scopedOwnedIds, runViewFilter);
+    });
+    let watchedSalesCount = null;
+    if (watchedViews.length && LIVE?.steam && REGION_KEYS.includes(activeRegion)) {
+      if (watchedViews.length === 1 && watchedViews[0].query === "award=any_award&store=steam" && isDefaultScope(scope)) {
+        watchedSalesCount = countUnownedAwardedSale();
+      } else {
+        const res = computeWatchedSales(
+          watchedViews,
+          mainWorks,
+          ownedIds,
+          (w, params) => {
+            const stores = params.get("store") ? new Set(params.get("store").split(",").map(normalizeStoreKey).filter(Boolean)) : null;
+            if (!stores || stores.has("steam")) {
+              if (w.stAll.some(st => st[5] !== 2 && st[5] !== 4 && getSteamRegionInfo(st[0], activeRegion, st[1])?.priceKind === "sale")) {
+                return true;
+              }
+            }
+            for (const m of w.msAll || []) {
+              if (m[5] === 2 || m[5] === 4) continue;
+              const msStore = normalizeStoreKey(m[0]);
+              if (stores && !stores.has(msStore)) continue;
+              if (getMultiStoreOfferInfo(m[0], m[1], activeRegion, m[2])?.priceKind === "sale") return true;
+            }
+            return false;
+          },
+          runViewFilter,
+        );
+        watchedSalesCount = res.totalSaleCount;
+      }
+    }
+    html = renderTopbarStatsWithViews({
+      scopeLabel: scopeRes.label,
+      scopedOwnedCount,
+      pinnedProgress,
+      watchedSalesCount,
+      watchedViews,
+      regionName: regName,
+      regParam,
+    });
+  }
+
+  statsCache = { key: cacheKey, html };
+  return html;
 }
 
 let activeStoreTab = "";
@@ -103,7 +203,10 @@ export function topbar({ view }) {
   const cur = REGION_META[activeRegion] || REGION_META.cn;
   const lists = regionListsHtml("", activeStoreTab);
   return `<div class="wrap mast">
-    <a class="brand" href="#works" aria-label="游戏档案首页"><svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M1 3h7v26H1zM11 3h5v26h-5zM18 6l6-2 7 23-6 2z"/><path d="M3 7h3M3 10h3m10 14h-5" stroke="white"/></svg><strong>游戏档案</strong></a>
+    <a class="brand" href="#works" aria-label="游典 Ludex 首页">
+      <img class="brand-mark" src="./assets/brand_nav.svg" width="35" height="35" alt="" decoding="async">
+      <span class="brand-wordmark"><strong>游典</strong><span class="brand-en" aria-hidden="true"><i>·</i>LUDEX</span></span>
+    </a>
     ${tabs(PRIMARY_NAV, key, "primary")}
     <div class="mast-tools">
       <button id="open-search" type="button" aria-label="全站搜索">${icon("search")}<span>全站搜索</span><kbd>⌘ K</kbd></button>
