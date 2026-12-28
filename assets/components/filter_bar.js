@@ -48,7 +48,7 @@ function groups(ctx) {
     year: { "decade:classic": "1990 年前", ...optionMap([1990, 2000, 2010, 2020], y => ["decade:" + y + "s", y + " 年代"]), ...optionMap(CATALOG.years, y => [y, y + " 年"]) },
     mp: labs.mp, dur: labs.dur, award: labs.award, qual: labs.qual, reach: labs.reach, prod: labs.prod, dom: labs.dom,
     series: optionMap(CATALOG.award_series_list, s => [s.id, s.name]), res: { ...labs.res, ...optionMap(CATALOG.res_series, s => [s.id, s.short]) },
-    ...(view === "works" && { vn: { 1: "包含视觉小说专库" } })
+    ...(view === "works" && { vn: { 1: "包含视觉小说库" } })
   };
   if (coll && p.get("mode") === "low") {
     delete values.own;
@@ -111,7 +111,7 @@ function tagField(p) {
     return `<div class="tag-facet-group" data-tag-group><span class="tag-sub-title">${esc(fMeta?.name_zh || fid)}</span><div class="tag-sub-btns">${nodes.map(n => btn(n)).join("")}</div></div>`;
   }).join("");
   return `<fieldset class="tag-facet-box" data-key="tag">
-    <div class="tag-facet-head"><legend>分类</legend><input class="tag-filter-q" type="search" placeholder="快搜 140 个分类标签…" aria-label="快搜分类标签" autocomplete="off"></div>
+    <div class="tag-facet-head"><legend>分类</legend><input class="tag-filter-q" type="search" placeholder="搜索 140 个分类标签…" aria-label="搜索分类标签" autocomplete="off"></div>
     <div class="tag-facet-body">
       <div class="tag-facet-group" data-tag-group><span class="tag-sub-title">游戏类型 (选大类自动含细分)</span><div class="tag-l1-list">${gpRows}</div></div>
       ${flatFacets}
@@ -144,7 +144,7 @@ function activeChips(ctx, labs, p) {
     }
   }
   const url = change(ctx, applyAliases(ctx, clear));
-  return { count: chips.length, html: chips.length ? `<nav class="active-chips" aria-label="生效筛选">${chips.join("")}<a href="${esc(url)}">清空</a></nav>` : "" };
+  return { count: chips.length, html: chips.length ? `<nav class="active-chips" aria-label="当前筛选">${chips.join("")}<a href="${esc(url)}">清空</a></nav>` : "" };
 }
 
 function drawer(ctx, labs, p, active) {
@@ -160,7 +160,7 @@ function drawer(ctx, labs, p, active) {
     <p class="muted">多选项点一次选中, 再点排除, 第三次清除. DRM, 分类, 游玩方式和口碑须同时满足所选条件.</p>
     <form data-facets><div class="facet-scroll">${fieldsHtml}
     ${!id && !["releases", "collection"].includes(view) ? seriesField(p) : ""}
-    </div><div class="drawer-end"><button class="action">应用筛选</button></div></form></div></details>`;
+    </div><div class="drawer-end"><button class="action">确认筛选</button></div></form></div></details>`;
 }
 
 export function filterBar(ctx, total, options = {}) {

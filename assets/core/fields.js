@@ -117,7 +117,7 @@ export const FACET_CHIP_LABELS = {
     dlc: "作为 DLC 发售",
     comp: "收录于合集",
   },
-  lang: { hans: "官方简中", hant: "官方繁中", audio: "中文配音", zh: "含中文" },
+  lang: { hans: "官方简体中文", hant: "官方繁体中文", audio: "中文配音", zh: "含中文" },
   drm: {
     free: "提供无 DRM 版",
     no_denuvo: "排除已知 Denuvo",

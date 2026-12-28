@@ -148,8 +148,7 @@ export async function render(ctx) {
   const more = aliases.length ? `<details class="personal"><summary>其他署名</summary><p>${esc(aliases.join(", "))}</p></details>` : "";
   const owned = d.w.filter(r => WORK_BY_ID.get(r[0])?.ownVers.length || r[5]).length;
   const media = entityMediaSlot(d.img, d.imgk || "p", label);
-  const life = d.by ? (d.dy ? `${d.by}–${d.dy}` : `${d.by} 年生`) : "";
-  const eyebrow = line("创作者志", companyCountry(d.cc), life);
+  const eyebrow = line("创作者", companyCountry(d.cc));
   const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", d.w.length + " 部作品", owned && "已拥有 " + owned + " 部"],
     entityBio(d.bio, d.bio_l) + connections("合作厂商", studios) + more + awards(d.aw), media, { eyebrow, cls: "profile-person" });
   const { pills, rows } = timeline(ctx, index, d.w);

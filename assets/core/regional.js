@@ -67,7 +67,7 @@ async function refresh(ctx,batches,reg,batch) {
   }
   ctx.coverage = available
     ? name+"商店已返回 "+available+" / "+requested+" 项查询结果."
-    : name+"商店报价未取得"+(error?" ("+error.message+")":"")+". 该区价格覆盖不完整.";
+    : name+"暂未获取到商店报价"+(error?" ("+error.message+")":"")+". 该区价格覆盖不完整.";
 }
 
 export async function detailPrices(ctx,offers) {
@@ -79,7 +79,7 @@ export async function detailPrices(ctx,offers) {
     ids.add(rid?.startsWith("steam:bundle:") ? "b:"+rid.slice(13) : String(ext));
   }
   await Promise.all([refresh(ctx,batches,region),offers.some(o=>o.store==="steam") &&
-    priceLows().catch(()=>{ctx.historyError="史低记录未取得."})]);
+    priceLows().catch(()=>{ctx.historyError="暂无史低记录."})]);
 }
 
 // Keep progress for paging and returning from details, within the quote lifetime.
@@ -121,7 +121,7 @@ export async function cataloguePrices(ctx,f,candidates) {
   }
   if (!requested) return;
   ctx.coverage = REGION_META[region].name+"商店"+(returned ? "已返回 "+fmtNum(returned)+" 项报价." :
-    "报价未取得"+(ctx.priceError ? " ("+ctx.priceError+")" : "")+".");
+    "暂无报价"+(ctx.priceError ? " ("+ctx.priceError+")" : "")+".");
   ctx.retryPrices = returned < requested;
 }
 

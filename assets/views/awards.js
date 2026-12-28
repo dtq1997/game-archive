@@ -244,7 +244,7 @@ function ceremony(d, ed, rows, ctx) {
   const sources = groupBy(rows, r => r[12] !== url && r[12]);
   const shared = [...sources].filter(([, items]) => items.length >= 4);
   const reference = shared.length === 1 ? shared[0][0] : "";
-  const eyebrow = line("典藏奖项", year && `${year} 年度`, completeness[status] || status);
+  const eyebrow = line("历届奖项", year && `${year} 年度`, completeness[status] || status);
   const banner = `<header class="ceremony">
     <p class="eyebrow">${esc(eyebrow)}</p>
     <div class="section-heading"><h2>${esc(title)}</h2>${external(url, url?.includes("wikipedia.org") ? "参考来源" : "来源页面")}${external(reference, "补充来源")}</div>

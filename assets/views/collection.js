@@ -85,7 +85,7 @@ export async function render(ctx) {
     <div class="stats"><strong>${fmtNum(owned.length)}</strong> 部已拥有作品 <i></i><strong>${fmtNum(offers.length)}</strong> 条入库内容
     <span class="stats-end"><small>快照 ${esc(stamp)}</small>${syncBtn}</span></div>
     ${storeGrid}
-    ${tabs([["works", "按作品", "#collection"], ["offers", "按入库内容", "#collection?mode=offers"], ["low", "待购史低", "#collection?mode=low"]], mode, "group")}`;
+    ${tabs([["works", "按作品", "#collection"], ["offers", "按入库内容", "#collection?mode=offers"], ["low", "未拥有史低", "#collection?mode=low"]], mode, "group")}`;
   if (mode === "offers") return header + await content(ctx, offers);
   if (mode === "low") {
     const p = new URLSearchParams(ctx.p);

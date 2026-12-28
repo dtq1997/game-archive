@@ -91,7 +91,7 @@ function normalizeViewItem(raw, idx) {
   const query = cleanQueryString(raw.query);
   if (!query) return null;
   const id = String(raw.id || `view_${idx + 1}`).trim().slice(0, 64);
-  const name = String(raw.name || "自定义视图").trim().slice(0, 28) || "自定义视图";
+  const name = String(raw.name || "自定义筛选").trim().slice(0, 28) || "自定义筛选";
   return {
     id,
     name,
@@ -394,7 +394,7 @@ export function createSavedViewsStore(config = {}) {
   function persistLocal() {
     const json = JSON.stringify(prefs);
     if (utf8ByteLength(json) > MAX_PREFS_BYTES) {
-      throw new Error("偏好配置体积超出 16 KB 上限, 请精简保存视图数量.");
+      throw new Error("已保存的筛选过多, 请先删减后再保存.");
     }
     storage.set(PREFS_STORAGE_KEY, json);
   }
@@ -418,7 +418,7 @@ export function createSavedViewsStore(config = {}) {
     const normalized = normalizePrefs({ ...nextPrefs, updated_ts: Math.floor(Date.now() / 1000) });
     const serialized = JSON.stringify(normalized);
     if (utf8ByteLength(serialized) > MAX_PREFS_BYTES) {
-      throw new Error("偏好配置体积超出 16 KB 上限, 请删减部分视图.");
+      throw new Error("已保存的筛选过多, 请先删减后再保存.");
     }
     prefs = normalized;
     rev += 1;
@@ -449,11 +449,11 @@ export function createSavedViewsStore(config = {}) {
     const cleanedQuery = cleanQueryString(query);
     if (!cleanedQuery) throw new Error("当前没有可保存的筛选条件.");
     if (prefs.saved_views.length >= MAX_SAVED_VIEWS) {
-      throw new Error(`最多可保存 ${MAX_SAVED_VIEWS} 个筛选视图.`);
+      throw new Error(`最多可保存 ${MAX_SAVED_VIEWS} 项筛选.`);
     }
     const pinnedCount = prefs.saved_views.filter(v => v.pin_topbar).length;
     if (pin_topbar && pinnedCount >= MAX_TOPBAR_PINS) {
-      throw new Error(`顶栏最多钉选 ${MAX_TOPBAR_PINS} 个视图, 请先取消一项再钉选.`);
+      throw new Error(`顶栏最多显示 ${MAX_TOPBAR_PINS} 项, 请先取消一项.`);
     }
     const id = `sv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const nextItem = {
@@ -470,12 +470,12 @@ export function createSavedViewsStore(config = {}) {
 
   function updateSavedView(id, patch = {}) {
     const idx = prefs.saved_views.findIndex(v => v.id === id);
-    if (idx < 0) throw new Error("未找到指定的保存视图.");
+    if (idx < 0) throw new Error("未找到指定的已保存筛选.");
     const cur = prefs.saved_views[idx];
     if (patch.pin_topbar === true && !cur.pin_topbar) {
       const pinnedCount = prefs.saved_views.filter(v => v.pin_topbar).length;
       if (pinnedCount >= MAX_TOPBAR_PINS) {
-        throw new Error(`顶栏最多钉选 ${MAX_TOPBAR_PINS} 个视图, 请先取消一项.`);
+        throw new Error(`顶栏最多显示 ${MAX_TOPBAR_PINS} 项, 请先取消一项.`);
       }
     }
     const nextViews = prefs.saved_views.slice();

@@ -33,7 +33,7 @@ export const validCompanyName = name => typeof name === "string"
 
 export const languageNames = new Intl.DisplayNames(["zh-CN"], { type: "language", fallback: "none" });
 export const languageLabels = {
-  "zh-hans": "简中", "zh-hant": "繁中", zh: "中文", ja: "日语", en: "英语",
+  "zh-hans": "简体中文", "zh-hant": "繁体中文", zh: "中文", ja: "日语", en: "英语",
   "pt-br": "巴西葡萄牙语", "pt-pt": "欧洲葡萄牙语",
   "es-419": "拉美西班牙语", "es-mx": "拉美西班牙语",
   "en-us": "美式英语", "en-gb": "英式英语", "fr-ca": "加拿大法语",

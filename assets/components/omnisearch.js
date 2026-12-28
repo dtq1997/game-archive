@@ -107,7 +107,7 @@ function group(key,rows,q,expanded) {
 
 export function initSearch() {
   const dialog = document.querySelector("#search");
-  dialog.innerHTML = `<div class="dialog-search">${icon("search")}<input type="search" placeholder="搜索游戏档案" aria-label="搜索游戏档案" autocomplete="off" autofocus><button aria-label="关闭搜索">Esc</button></div><div role="listbox" id="hits"></div><div class="keys">↑ ↓　选择　　 ↵　打开</div>`;
+  dialog.innerHTML = `<div class="dialog-search">${icon("search")}<input type="search" placeholder="搜索游典" aria-label="搜索游典" autocomplete="off" autofocus><button aria-label="关闭搜索">Esc</button></div><div role="listbox" id="hits"></div><div class="keys">↑ ↓　选择　　 ↵　打开</div>`;
   const input = dialog.querySelector("input"), hits = dialog.querySelector("#hits");
   let selected = 0, options = [], linked, lastQuery, expanded=false, allEntries, loading=false, failed=false;
   function mark(scroll=false) {
@@ -147,7 +147,7 @@ export function initSearch() {
     const html = groups.map(([key,items])=>group(key,!items.length && linked?.key===q && linked[key] || items,q,expanded)).join("");
     if (expanded) return html || '<p class="notice">全库未找到结果</p>';
     if (!html && !failed && !loading) includeNovels();
-    const hint = failed ? "视觉小说专库读取失败, 点击重试" : loading ? "正在检索视觉小说专库…" : "包含视觉小说专库";
+    const hint = failed ? "视觉小说库读取失败, 点击重试" : loading ? "正在检索视觉小说库…" : "包含视觉小说库";
     return html+`<button class="vn-search" ${loading?"disabled":""}>${hint}</button>`;
   }
   function update() {

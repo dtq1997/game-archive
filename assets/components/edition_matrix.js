@@ -177,7 +177,7 @@ function quickFourRegions(offers) {
     if (!cells) return "";
     return `<div class="q4-row"><span class="q4-store">${esc(CATALOG.stores[o.store] || o.store)}</span><div class="q4-cells">${cells}</div></div>`;
   }).filter(Boolean).join("");
-  return rows ? `<div class="quick-4reg" aria-label="四区快捷比价"><span class="q4-title">四区快价</span><div class="q4-rows">${rows}</div></div>` : "";
+  return rows ? `<div class="quick-4reg" aria-label="四区价格"><span class="q4-title">四区价格</span><div class="q4-rows">${rows}</div></div>` : "";
 }
 
 export function editionMatrix(d, currentId = "") {
@@ -247,7 +247,7 @@ async function populate(el) {
     if (rows) rememberMarkets(store, ext, rows, rows.url);
     updatePrices(offer);
     table.innerHTML = regionalTable(offer, true);
-    info.textContent = !rows || rows.allOk ? "商店报价已更新. 空白表示未取得该区报价." : "部分地区未返回报价. 标注目录的价格来自本站记录, 重新展开可重试.";
+    info.textContent = !rows || rows.allOk ? "商店报价已更新. 空白表示该区暂无报价." : "部分地区未返回报价. 标注「目录」的价格为本站历史记录, 重新展开可刷新.";
   } catch (e) {
     if (version === el.sequence) info.textContent = e.message + ". 当前显示本站记录, 重新展开可重试.";
   }

@@ -665,7 +665,7 @@ export async function fetchJson(url, timeout = 15000) {
   } finally { clearTimeout(timer); }
 }
 
-export const json = name => cached(name, () => fetchJson(new URL(`../../../data/${name}.json`, import.meta.url), 30000));
+export const json = name => cached(name, () => fetchJson(new URL(`../../data/${name}.json`, import.meta.url), 30000));
 export const mainWorks = [];
 export const releaseById = new Map();
 export const bootstrap = () => cached("init", async () => {

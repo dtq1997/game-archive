@@ -30,7 +30,7 @@ export function select(key, label, values, active, all = true) {
 }
 export const searchInput = (p, label) => `<form class="find" data-search>${icon("search")}<input type="search" autocomplete="off" name="q" aria-label="${label}" placeholder="${label}" value="${esc(p.get("q"))}"></form>`;
 export function page(ctx, items, render, cls="rows", n=30) {
-  if (!items.length && ctx.partial) return `<p class="notice">尚未确认有符合条件的记录. ${ctx.retryPrices ? '<button id="retry">重新查询</button>' : ""}</p>`;
+  if (!items.length && ctx.partial) return `<p class="notice">暂未找到符合条件的记录. ${ctx.retryPrices ? '<button id="retry">重新查询</button>' : ""}</p>`;
   if (!items.length) return '<p class="notice">没有符合条件的记录. <a href="' + path(ctx.view,ctx.id ? {id:ctx.id} : {}) + '">清除筛选</a></p>';
   const max = Math.ceil(items.length/n);
   const i = Math.max(1,Math.min(max,parseInt(ctx.p.get("page"),10)||1));

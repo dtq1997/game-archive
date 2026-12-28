@@ -32,7 +32,6 @@ async function render(priceAction) {
   };
   context = next;
   bar.innerHTML = topbar(next);
-  document.querySelector("#classic").href = "../" + location.hash.replace(/^#(pools|resources)\??/, "#awards?mode=$1&");
   main.setAttribute("aria-busy", "true");
   if (!same) main.innerHTML = '<p class="notice">正在读取档案…</p>';
   try {
@@ -46,6 +45,7 @@ async function render(priceAction) {
     priceNote(main, next);
     void loadHeaders(main);
     if (next.view === "work" && module.loadWorkCcu) void module.loadWorkCcu(main);
+    if (next.view === "works" && module.loadFrontispieceExcerpt) void module.loadFrontispieceExcerpt(main);
     main.dataset.view = next.view;
     main.dataset.hash = location.hash;
     const isHome = next.view === "works" && !location.hash.includes("?");
@@ -69,6 +69,7 @@ document.addEventListener("click", e => {
   if (e.target.closest("#retry")) render("retry");
   else if (e.target.closest("[data-prices]")) render(e.target.closest("[data-prices]").dataset.prices);
   else if (e.target.closest("[data-live-sync]")) void triggerSync(() => render());
+  else if (e.target.closest("#btn-front-next")) void import("./views/catalog.js").then(m => m.cycleFrontispiece?.(main));
 });
 document.addEventListener("change", e => {
   if (!e.target.matches("[data-select]")) return;

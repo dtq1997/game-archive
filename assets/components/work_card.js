@@ -58,7 +58,7 @@ function playtimeBadge(w) {
   if (w.ptMode === 4 && w.ptBucket > 0) {
     return ["", "<2h", "2–10h", "10–30h", "30–50h", "50h+"][w.ptBucket] || "";
   }
-  if (w.ptMode === 5) return "长线";
+  if (w.ptMode === 5) return "无固定时长";
   return "";
 }
 

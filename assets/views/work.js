@@ -42,7 +42,7 @@ function workHeader(w, d, offer) {
   const price = offer ? `<span>${esc(CATALOG.stores[offer.store])} · ${priceCell(offer)}</span>` :
     `<span data-best="${esc(w.id)}">${lowest(w)}</span>`;
   const devLead = (d.companies || []).find(r => r[2] & 1)?.[1] || d.devs?.[0] || w.dev || "";
-  const eyebrow = line("作品档案", w.year, devLead);
+  const eyebrow = line("游戏作品", w.year, devLead);
   const heroBgUrl = w.cov && !/^st:([0-9]+)$/.test(w.cov) ? coverUrl(w.cov, "hero") : "";
   const backdrop = heroBgUrl && /^https:\/\//.test(heroBgUrl)
     ? `<div class="hero-backdrop" aria-hidden="true"><img src="${esc(heroBgUrl)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"></div>`

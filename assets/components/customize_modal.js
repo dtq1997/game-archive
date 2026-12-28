@@ -1,10 +1,10 @@
 /**
- * Editorial UI components for Collection Scope & Saved Views customization:
+ * Editorial UI components for Collection Scope & Saved Filter customization:
  *   - Topbar quiet `定制` trigger & customizable 3-metric stats strip
- *   - Filter-bar `保存筛选` trigger + 3-line save dialog + `已保存视图 ▾` menu
- *   - Topbar `定制` modal (scope toggles, saved-view rename/pin/delete, reset)
+ *   - Filter-bar `保存筛选` trigger + save dialog + `已保存筛选 ▾` menu
+ *   - Topbar `定制` modal (scope toggles, saved-filter rename/pin/delete, reset)
  *
- * Strictly Mainland zh-Hans, zero telegraphic Chinese, zero `(?<!参)与` in controls.
+ * Strictly Mainland zh-Hans, zero telegraphic Chinese, zero backend jargon.
  */
 
 import {
@@ -25,12 +25,12 @@ function buildWorksHref(query, extra = {}) {
 }
 
 export function renderTopbarCustomizeTrigger() {
-  return `<button type="button" class="topbar-cust-btn" data-cust-open="customize" aria-haspopup="dialog" title="定制收藏统计口径或顶栏追踪指标">定制</button>`;
+  return `<button type="button" class="topbar-cust-btn" data-cust-open="customize" aria-haspopup="dialog" title="定制收藏统计范围或顶栏追踪指标">定制</button>`;
 }
 
 function describeViewScope(view) {
   if (view?.query === "award=any_award&store=steam") return "有正式奖项或提名记录的 Steam 作品";
-  return view?.query ? `筛选条件 ${view.query}` : "当前收藏口径";
+  return view?.query ? `筛选条件 ${view.query}` : "当前统计范围";
 }
 
 export function renderTopbarStatsWithViews({
@@ -46,7 +46,7 @@ export function renderTopbarStatsWithViews({
   const collHref = `#collection${regParam ? `?reg=${encodeURIComponent(regParam)}` : ""}`;
   const pinnedHtml = pinnedProgress.slice(0, MAX_TOPBAR_PINS).map(v => {
     const href = buildWorksHref(v.query, { own: "owned", ...regExtra });
-    const tip = `${v.name} (当前口径: ${describeViewScope(v)})`;
+    const tip = `${v.name} (当前范围: ${describeViewScope(v)})`;
     return `<a href="${esc(href)}" title="${esc(tip)}">${esc(v.name)} <b>${fmtNum(v.ownedCount)} / ${fmtNum(v.totalCount)}</b></a>`;
   }).join("");
 
@@ -57,14 +57,14 @@ export function renderTopbarStatsWithViews({
     : buildWorksHref("award=any_award&store=steam", { deal: "sale", own: "unowned", sort: "disc_desc", ...regExtra });
   const scopeNames = watchedViews.map(v => v.name).filter(Boolean).join(" / ") || "重点收藏";
   const saleTitle = regionName
-    ? `${regionName}当前打折、尚未拥有的作品 (口径: ${scopeNames})`
-    : `当前打折、尚未拥有的作品 (口径: ${scopeNames})`;
+    ? `${regionName}当前打折、尚未拥有的作品 (范围: ${scopeNames})`
+    : `当前打折、尚未拥有的作品 (范围: ${scopeNames})`;
   const saleHtml = watchedViews.length
     ? `<a class="stat-sale" href="${esc(saleHref)}" title="${esc(saleTitle)}">${esc(saleLabel)}${watchedSalesCount != null ? ` <b>${fmtNum(watchedSalesCount)}</b>` : ""}</a>`
     : "";
 
   return `<div class="topbar-stats-bar"><div class="wrap topbar-stats" id="topbar-stats">
-    <a href="${esc(collHref)}" title="查看当前口径下的全部个人收藏">${esc(scopeLabel)} <b>${fmtNum(scopedOwnedCount)}</b> 部</a>
+    <a href="${esc(collHref)}" title="查看当前统计范围内的全部个人收藏">${esc(scopeLabel)} <b>${fmtNum(scopedOwnedCount)}</b> 部</a>
     ${pinnedHtml}
     ${saleHtml}
     ${renderTopbarCustomizeTrigger()}
@@ -87,16 +87,16 @@ export function renderFilterSavedViewControls(currentQuery = "", savedViews = []
           ${badges ? `<small>${esc(badges)}</small>` : ""}
         </a>`;
       }).join("")
-    : `<p class="sv-menu-empty">暂无保存的筛选视图</p>`;
+    : `<p class="sv-menu-empty">暂无已保存筛选</p>`;
 
   return `<div class="sv-controls" id="sv-controls">
     ${saveBtn}
     <div class="sv-picker">
-      <button type="button" class="sv-btn" id="btn-sv-menu" aria-haspopup="menu" aria-expanded="false">已保存视图 ▾</button>
+      <button type="button" class="sv-btn" id="btn-sv-menu" aria-haspopup="menu" aria-expanded="false">已保存筛选 ▾</button>
       <div class="sv-menu" id="sv-menu" role="menu" hidden>
         ${listHtml}
         <hr class="sv-menu-sep">
-        <button type="button" class="sv-menu-manage" data-cust-open="customize">管理视图及口径…</button>
+        <button type="button" class="sv-menu-manage" data-cust-open="customize">管理已保存筛选…</button>
       </div>
     </div>
   </div>`;
@@ -105,10 +105,7 @@ export function renderFilterSavedViewControls(currentQuery = "", savedViews = []
 export function renderSaveFilterDialog(currentQuery = "", errorMsg = "") {
   return `<dialog id="cust-save-dialog" class="cust-dialog cust-mini-dialog" aria-labelledby="cust-save-title">
     <div class="cust-dialog-head">
-      <div>
-        <p class="cust-dialog-kicker">SAVED VIEW · 保存筛选</p>
-        <h2 id="cust-save-title">保存当前筛选视图</h2>
-      </div>
+      <h2 id="cust-save-title">保存当前筛选</h2>
       <button type="button" class="cust-close-btn" data-cust-close aria-label="关闭窗口">✕</button>
     </div>
     <div class="cust-dialog-body">
@@ -116,21 +113,21 @@ export function renderSaveFilterDialog(currentQuery = "", errorMsg = "") {
       <form class="cust-profile-form" data-cust-form="save-filter">
         <input type="hidden" name="query" value="${esc(currentQuery)}">
         <label class="cust-field">
-          <span>视图名称</span>
+          <span>名称</span>
           <input type="text" name="name" id="cust-save-name" maxlength="28" placeholder="例如 日式解谜精选、Switch 独立佳作" required autocomplete="off">
           <small>筛选条件: <code>${esc(currentQuery)}</code></small>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" name="track_progress" checked>
-          <span><strong>追踪收集进度</strong><small>统计该筛选池内已拥有作品的完成比例.</small></span>
+          <span><strong>追踪收集进度</strong><small>统计该筛选条件下已拥有作品的完成比例.</small></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" name="watch_sales" checked>
-          <span><strong>追踪折扣数目</strong><small>在顶栏「折扣数目」中汇总该筛选池内尚未拥有的打折作品.</small></span>
+          <span><strong>追踪折扣数目</strong><small>在顶栏「折扣数目」中汇总该筛选条件下尚未拥有的打折作品.</small></span>
         </label>
         <div class="cust-foot">
           <small class="muted" id="cust-save-status">仅保存在当前浏览器本地</small>
-          <button type="submit" class="cust-btn-primary">保存视图</button>
+          <button type="submit" class="cust-btn-primary">保存</button>
         </div>
       </form>
     </div>
@@ -150,50 +147,47 @@ export function renderCustomizeModal(prefs, options = {}) {
         const pinDisabled = !v.pin_topbar && pinnedCount >= MAX_TOPBAR_PINS;
         return `<article class="cust-view-row" data-cust-view="${esc(v.id)}">
           <div class="cust-view-top">
-            <input type="text" class="cust-view-name" data-cust-rename="${esc(v.id)}" value="${esc(v.name)}" maxlength="28" aria-label="视图名称">
-            <button type="button" class="cust-view-del" data-cust-delete="${esc(v.id)}" title="删除此视图">删除</button>
+            <input type="text" class="cust-view-name" data-cust-rename="${esc(v.id)}" value="${esc(v.name)}" maxlength="28" aria-label="名称">
+            <button type="button" class="cust-view-del" data-cust-delete="${esc(v.id)}" title="删除此筛选">删除</button>
           </div>
           <code class="cust-view-query">${esc(v.query)}</code>
           <div class="cust-view-flags">
-            <label><input type="checkbox" data-cust-flag="pin_topbar" data-cust-id="${esc(v.id)}" ${v.pin_topbar ? "checked" : ""}${pinDisabled ? " disabled" : ""}> 顶栏钉选</label>
+            <label><input type="checkbox" data-cust-flag="pin_topbar" data-cust-id="${esc(v.id)}" ${v.pin_topbar ? "checked" : ""}${pinDisabled ? " disabled" : ""}> 显示在顶栏</label>
             <label><input type="checkbox" data-cust-flag="track_progress" data-cust-id="${esc(v.id)}" ${v.track_progress ? "checked" : ""}> 追踪进度</label>
             <label><input type="checkbox" data-cust-flag="watch_sales" data-cust-id="${esc(v.id)}" ${v.watch_sales ? "checked" : ""}> 追踪折扣</label>
           </div>
         </article>`;
       }).join("")
-    : `<p class="muted">当前没有已保存的筛选视图, 可在作品目录筛选后点击「保存筛选」添加.</p>`;
+    : `<p class="muted">当前没有已保存筛选, 可在作品目录筛选后点击「保存筛选」添加.</p>`;
 
   return `<dialog id="cust-dialog" class="cust-dialog" aria-labelledby="cust-dialog-title">
     <div class="cust-dialog-head">
-      <div>
-        <p class="cust-dialog-kicker">CUSTOMIZE · 顶栏指标定制</p>
-        <h2 id="cust-dialog-title">收藏口径及保存视图</h2>
-      </div>
+      <h2 id="cust-dialog-title">顶栏定制</h2>
       <button type="button" class="cust-close-btn" data-cust-close aria-label="关闭窗口">✕</button>
     </div>
     <div class="cust-dialog-body">
       ${errHtml}
       <section class="cust-subblock">
-        <h3>收藏统计口径</h3>
+        <h3>收藏统计范围</h3>
         <p>控制顶栏第一项数字「<strong>${esc(resolvedLabel)}</strong>」的统计范围, 不影响实际拥有记录.</p>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="exclude_free_games" ${scope.exclude_free_games ? "checked" : ""}>
-          <span><strong>排除免费游戏</strong><small>基于公开商店价格排除仅拥有免费版的作品, 切换为「付费收藏」口径.</small></span>
+          <span><strong>排除免费游戏</strong><small>基于公开商店价格排除仅拥有免费版的作品, 切换为「付费收藏」.</small></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="exclude_free_acquisition" ${scope.exclude_free_acquisition ? "checked" : ""}${supportsAcq ? "" : " disabled"}>
-          <span><strong>排除免费领取途径${supportsAcq ? "" : " (登录云端账本后开放)"}</strong><small>按获取途径排除限时免费领取或赠品记录.</small></span>
+          <span><strong>排除免费领取途径${supportsAcq ? "" : " (登录后可用)"}</strong><small>按获取途径排除限时免费领取或赠品记录.</small></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="mainstream_only" ${scope.mainstream_only ? "checked" : ""}>
-          <span><strong>仅统计主流作品</strong><small>排除视觉小说专库条目, 仅统计主目录作品.</small></span>
+          <span><strong>仅统计主流作品</strong><small>排除视觉小说库条目, 仅统计主目录作品.</small></span>
         </label>
       </section>
 
       <section class="cust-subblock">
         <div class="cust-sec-head">
-          <h3>已保存筛选视图 (${views.length})</h3>
-          <small class="muted">顶栏最多钉选 ${MAX_TOPBAR_PINS} 项 (当前 ${pinnedCount}/${MAX_TOPBAR_PINS})</small>
+          <h3>已保存筛选 (${views.length})</h3>
+          <small class="muted">顶栏最多显示 ${MAX_TOPBAR_PINS} 项 (当前 ${pinnedCount}/${MAX_TOPBAR_PINS})</small>
         </div>
         <div class="cust-view-list">${viewRows}</div>
       </section>

@@ -47,7 +47,7 @@ function langFacts(d) {
   const text = cn.map(modes).join("<br>");
   const voice = unique(langs.filter(l=>l.audio).map(l=>l.code.startsWith("zh")?"中文":l.label));
   const others = langs.filter(l=>!cn.includes(l)).map(modes).join("<br>");
-  return factGroup("语言规格",[["中文",text],["配音",esc(voice.join("、"))],["其他",others && `<details><summary>${langs.length-cn.length} 种语言</summary>${others}</details>`]]);
+  return factGroup("支持语言",[["中文",text],["配音",esc(voice.join("、"))],["其他",others && `<details><summary>${langs.length-cn.length} 种语言</summary>${others}</details>`]]);
 }
 export const playModes = bits=>["单人","同屏","本地合作","本地对抗","局域网","在线多人","在线合作","在线对战","分屏","远程同乐 / 游戏分享","强制合作","跨平台"].filter((n,i)=>bits&(1<<i)).join("、");
 function playFacts(d) {
@@ -64,7 +64,7 @@ function playFacts(d) {
       bits & MP_BITS.LOCAL_COOP && "本地合作", bits & MP_BITS.LOCAL_VS && "本地对抗",
       extra & 2 && "主线可合作", extra & 1 && "随时加入",systems.join("、")));
   });
-  return factGroup("游玩规格",[...hours,["时长",rules],["模式",playModes(mp.m)],["分平台",unique(players).join("<br>")]]);
+  return factGroup("游玩信息",[...hours,["时长",rules],["模式",playModes(mp.m)],["分平台",unique(players).join("<br>")]]);
 }
 function techFacts(d,w) {
   const tech = d.tech || {};
@@ -75,7 +75,7 @@ function techFacts(d,w) {
     const name = line(["","Switch Online","Switch Online 扩充包","Switch 2 扩充包"][kind],console,["","欧美服","日服"][area]);
     return external(url,name)||esc(name);
   });
-  return factGroup("技术规格",[["引擎",esc(tech.e)],["DRM",drm],["联网",(tech.o || tech.d==="always_online_drm") && "需全程联网"],
+  return factGroup("技术信息",[["引擎",esc(tech.e)],["DRM",drm],["联网",(tech.o || tech.d==="always_online_drm") && "需全程联网"],
     ["Steam Deck",({verified:"已验证",playable:"可玩",unsupported:"不支持"})[w.deck || d.offers?.find(o=>o.store==="steam")?.deck]],["macOS",w.plats.includes("macOS") && "原生支持"],["订阅库",subs.join("<br>")]]);
 }
 export function infobox(d,w,index) {
@@ -84,7 +84,7 @@ export function infobox(d,w,index) {
   const links = unique((d.channels||[]).map(([,label,url])=>external(url,label)));
   const reach = d.rch||{};
   const aliases = unique([d.ja,d.en,d.zh,...d.aliases||[]]).filter(n=>![d.orig,w.title,w.subtitle].includes(n));
-  const misc = factGroup("档案信息",[["发行日",esc(d.date)],["发行平台",esc(d.plats?.join("、"))],["创作背景",d.desc && esc(d.origin)],["别名",esc(aliases.join("、"))],
+  const misc = factGroup("档案信息",[["发售日期",esc(d.date)],["支持平台",esc(d.plats?.join("、"))],["创作背景",d.desc && esc(d.origin)],["别名",esc(aliases.join("、"))],
     ["精选",(d.thinky || w.thinky) && "Thinky Games"],["Steam 评测",w.scnt&&fmtNum(w.scnt)+" 篇"],["IGDB 评分",reach.ig&&fmtNum(reach.ig)+" 人"],["VNDB 投票",d.vndb_v&&fmtNum(d.vndb_v)+" 人"]]);
   return `<aside class="infobox">${companyFacts(d,index)}${langFacts(d)}${playFacts(d)}${techFacts(d,w)}${misc}
     ${factGroup("外部档案",[["资料库",refs],["商店",links.join("、")]])}</aside>`;

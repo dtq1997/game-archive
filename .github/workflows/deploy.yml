@@ -248,7 +248,10 @@ jobs:
           import json, os, pathlib, re, sys
           required_files = [
               pathlib.Path("_site/index.html"),
-              pathlib.Path("_site/assets/app.js"),
+              pathlib.Path("_site/assets/main.js"),
+              pathlib.Path("_site/assets/style.css"),
+              pathlib.Path("_site/assets/core/data.js"),
+              pathlib.Path("_site/v3/index.html"),
               pathlib.Path("_site/data/catalog.json"),
               pathlib.Path("_site/data/releases.json"),
               pathlib.Path("_site/data/steam/manifest.json"),
