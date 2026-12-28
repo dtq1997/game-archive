@@ -1,8 +1,11 @@
 import { CATALOG, confirmedOffers, resolveWorks, WORK_BY_ID, entity, companies, json, fetchJson, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId } from "../core/data.js";
 import { detailPrices, EDGE } from "../core/regional.js";
+import { activeRegion } from "../core/regions.js";
+import { getSteamRegionInfo, getMultiStoreOfferInfo, low } from "../core/prices.js";
 import { to, change } from "../core/router.js";
 import { esc, line, shortPlatforms, REL_LABELS, OFFER_KIND_LABELS, unique, external, fmtNum } from "../core/format.js";
 import { cover, ownedMark } from "../components/work_card.js";
+import { renderPrice, storeOfferUrl } from "../components/price.js";
 import { coverUrl } from "../core/cdn.js";
 import { section, missing, detailBack } from "../components/ui.js";
 import { renderRichProse } from "../components/profile.js";
@@ -29,6 +32,18 @@ function firstPlatforms(w, d) {
   return unique(systems);
 }
 
+function extUrl(d, ...types) {
+  for (const t of types) {
+    const hit = (d.ext || []).find(r => r[0] === t && /^https?:\/\//i.test(r[2] || ""));
+    if (hit) return hit[2];
+  }
+  return "";
+}
+function repLink(text, url) {
+  if (!text) return "";
+  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text);
+}
+
 function workHeader(w, d, offer) {
   const original = [d.orig, d.en, w.subtitle].find(n => n && n !== w.title);
   const platforms = firstPlatforms(w, d);
@@ -36,28 +51,39 @@ function workHeader(w, d, offer) {
   allTags.sort((a, b) => Number(Boolean(b[1])) - Number(Boolean(a[1])));
   const leafTags = allTags.map(([n]) => n).filter(t => !allTags.some(([n]) => n.parentId === t.id));
   const links = unique(leafTags).slice(0, 3).map(n => `<a href="${to("tag", n.id)}">${esc(n.shortZh)}</a>`);
-  const media = line(w.mc && "Metacritic " + w.mc, w.oc && "OpenCritic " + w.oc);
-  const players = line(w.spct != null && "Steam " + w.spct + "% 好评", w.vndb && "VNDB " + (w.vndb / 100).toFixed(2));
+  const steamAid = w.stAll.find(s => /^\d+$/.test(String(s[0])))?.[0];
+  const steamUrl = extUrl(d, "steam_app") || (steamAid ? `https://store.steampowered.com/app/${steamAid}/` : "");
+  const mediaParts = [
+    w.mc && repLink("Metacritic " + w.mc, extUrl(d, "metacritic")),
+    w.oc && repLink("OpenCritic " + w.oc, extUrl(d, "opencritic")),
+  ].filter(Boolean).join(" · ");
+  const playerParts = [
+    w.spct != null && repLink("Steam " + w.spct + "% 好评", steamUrl),
+    w.vndb && repLink("VNDB " + (w.vndb / 100).toFixed(2), extUrl(d, "vndb")),
+  ].filter(Boolean).join(" · ");
   const prizes = line(w.wins && w.wins + " 次获奖", w.noms && w.noms + " 条荣誉记录");
   const guest = isGuest();
   const stores = unique(w.ownVers.map(v => CATALOG.stores[v[0]] || (v[0] === "physical" ? "实体版" : v[0])));
   const ownership = guest ? "" : (stores.length ? ownedMark("owned") + " " + esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭共享借入" : "未拥有");
-  const price = offer ? `<span>${esc(CATALOG.stores[offer.store])} · ${priceCell(offer)}</span>` :
-    `<span data-best="${esc(w.id)}">${lowest(w)}</span>`;
-  const devLead = (d.companies || []).find(r => r[2] & 1)?.[1] || d.devs?.[0] || w.dev || "";
-  const eyebrow = line("游戏作品", w.year, devLead);
+  const price = offer ? `<span>${priceCell(offer, undefined, { showStore: true, hero: true })}</span>` :
+    `<span class="hero-best" data-best="${esc(w.id)}">${lowest(w, d.offers)}</span>`;
+  const devRec = (d.companies || []).find(r => r[2] & 1);
+  const devLead = devRec
+    ? `<a href="${to("company", devRec[0])}">${esc(devRec[1])}</a>`
+    : esc(d.devs?.[0] || w.dev || "");
+  const eyebrow = ["游戏作品", w.year && esc(String(w.year)), devLead].filter(Boolean).join(" · ");
   const heroBgUrl = w.cov && !/^st:([0-9]+)$/.test(w.cov) ? coverUrl(w.cov, "hero") : "";
   const backdrop = heroBgUrl && /^https:\/\//.test(heroBgUrl)
     ? `<div class="hero-backdrop" aria-hidden="true"><img src="${esc(heroBgUrl)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"></div>`
     : "";
   const repItems = [
-    media && `<span>${esc(media)}</span>`,
-    players && `<span>${esc(players)}</span>`,
+    mediaParts && `<span>${mediaParts}</span>`,
+    playerParts && `<span>${playerParts}</span>`,
     prizes && `<span class="${w.wins ? "rep-honor" : ""}">${esc(prizes)}</span>`,
   ].filter(Boolean).join("");
   const collBar = renderWorkCollectionBar(w.id, defaultSession, { ownedVers: w.ownVers });
   return `<header class="hero${backdrop ? " has-backdrop" : ""}">${backdrop}${cover(w.cov, w.title, true)}<div class="hero-body">
-    <p class="eyebrow">${esc(eyebrow)}</p>
+    <p class="eyebrow">${eyebrow}</p>
     <h1>${esc(w.title)}</h1><p class="original">${esc(line(original, w.year, shortPlatforms(platforms)))}</p>
     <div class="hero-tags">${links.join("")}</div>
     <div class="reputation">${repItems}</div>
@@ -87,14 +113,28 @@ export function related(d) {
   return section("系列脉络", series.join("") + rels.join(""));
 }
 
-function addonRow([id, store, kind, name, year, , status, acq, url]) {
+function addonRow([id, store, kind, name, year, saleCode, status, acq, url]) {
   const rid = makeReleaseId(store, id);
   const storeLbl = CATALOG.stores[store] || store;
   const kindLbl = OFFER_KIND_LABELS[kind] || "";
   const showOwn = isOwner();
   const meta = line(year, storeLbl, kind !== "soundtrack" && kind !== "dlc_substantive" && kindLbl, showOwn ? acq : null);
-  const ext = url ? external(url, "商店") : "";
-  return `<div class="addon-row"><a class="addon-link" href="${to("release", rid)}"><strong>${esc(name)}</strong><small>${esc(meta)}</small></a><span class="addon-end">${showOwn ? ownedMark(status) : ""}${ext}</span></div>`;
+  const p = store === "steam"
+    ? getSteamRegionInfo(id, activeRegion, saleCode || 1)
+    : ["gog", "nintendo_eshop"].includes(store)
+      ? getMultiStoreOfferInfo(store, id, activeRegion, saleCode || 1)
+      : null;
+  const href = storeOfferUrl(store, id, p, { fallbackUrl: url, searchTitle: name });
+  const hist = p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
+  const priceHtml = renderPrice(p, {
+    url: href,
+    showOrig: true,
+    histLow: Boolean(hist && p.finalVal <= hist[0]),
+    compact: true,
+    className: "price addon-price",
+  });
+  const endLink = priceHtml || (href ? external(href, "商店") : "");
+  return `<div class="addon-row"><a class="addon-link" href="${to("release", rid)}"><strong>${esc(name)}</strong><small>${esc(meta)}</small></a><span class="addon-end">${showOwn ? ownedMark(status) : ""}${endLink}</span></div>`;
 }
 
 export function addons(d, currentId = "") {

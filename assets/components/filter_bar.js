@@ -116,7 +116,7 @@ function tagField(p) {
   return `<fieldset class="tag-facet-box" data-key="tag">
     <div class="tag-facet-head"><legend>分类</legend><input class="tag-filter-q" type="search" placeholder="搜索 140 个分类标签…" aria-label="搜索分类标签" autocomplete="off"></div>
     <div class="tag-facet-body">
-      <div class="tag-facet-group" data-tag-group><span class="tag-sub-title">游戏类型 (选大类自动包含细分)</span><div class="tag-l1-list">${gpRows}</div></div>
+      <div class="tag-facet-group" data-tag-group><span class="tag-sub-title">游戏类型</span><div class="tag-l1-list">${gpRows}</div></div>
       ${flatFacets}
     </div>
   </fieldset>`;
@@ -160,7 +160,7 @@ function drawer(ctx, labs, p, active) {
   return `<details class="drawer"><summary>${icon("filter")}筛选${active ? " (" + active + ")" : ""}</summary>
     <div class="drawer-body"><div class="drawer-head">${searchInput(p, "在结果中搜索")}<a href="${esc(reset)}">重置</a></div>
     <div class="mobile-region">商店地区 ${select("reg", "商店地区", optionMap(GLOBAL_REGIONS_LIST, r => [r.code, r.name]), activeRegion, false)}</div>
-    <p class="muted">多选项点一次选中, 再点排除, 第三次清除. DRM、分类、游玩方式和口碑须同时满足所选条件.</p>
+    <p class="muted">单击选中, 再点排除, 第三次清除.</p>
     <form data-facets><div class="facet-scroll">${fieldsHtml}
     ${!id && !["releases", "collection"].includes(view) ? seriesField(p) : ""}
     </div><div class="drawer-end"><button class="action">确认筛选</button></div></form></div></details>`;
@@ -184,7 +184,8 @@ export function filterBar(ctx, total, options = {}) {
     if (ctx.view === "collection" && key === "own") return "";
     return `<a class="pill" aria-pressed="${on}" href="${esc(change(ctx, applyAliases(ctx, update)))}">${name}</a>`;
   });
-  const order = options.source ? { source: options.source, ...sorts } : sorts;
+  const order = { ...(options.source ? { source: options.source } : {}), ...sorts };
+  if (guest) { delete order.acq_desc; delete order.acq_asc; }
   const sort = select("sort", "排序", order, p.get("sort") || options.sort || "prestige", false);
   const partial = ctx.partial;
   const matched = options.seriesTotal != null && (chips.count || p.get("q") || total !== options.seriesTotal);

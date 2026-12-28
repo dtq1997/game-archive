@@ -184,7 +184,7 @@ export async function render(ctx) {
   const { view, p } = ctx;
   const { f } = parseFacetsFromParams(view, p);
   const vnToggle = view === "works"
-    ? `<a class="vn-toggle-pill" aria-pressed="${f.incVn}" href="${esc(change(ctx, { vn: f.incVn ? null : "1", scope: null, kind: null }))}" title="切换是否将 5.8 万部视觉小说库纳入当前列表">含视觉小说</a>`
+    ? `<a class="vn-toggle-pill" aria-pressed="${f.incVn}" href="${esc(change(ctx, { vn: f.incVn ? null : "1", scope: null, kind: null }))}" title="包含视觉小说库">含视觉小说</a>`
     : "";
   const title = `<div class="catalog-title"><h1>${view === "works" ? "作品目录" : "发行版本"}</h1>
     ${tabs([["works", "作品"], ["releases", "发行版本"]], view, "switch")}

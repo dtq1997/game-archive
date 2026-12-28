@@ -1,12 +1,13 @@
 import { CATALOG, LIVE, WORK_BY_ID, MULTISTORE_PRICES, PRICE_LOWS, STORE_MIN_LAUNCH_YEAR, fetchJson } from "../core/data.js";
 import { activeRegion, GLOBAL_REGIONS_LIST, REGION_META, REGION_KEYS, AMERICAS_SWITCH_CC, PAL_SWITCH_MKTS, switchNsuidForMarket, STEAM_NATIVE_REGS, SWITCH_NATIVE_REGS } from "../core/regions.js";
 import { getSteamRegionInfo, getMultiStoreOfferInfo, low, bestPrice, rememberMarkets, recentMarkets } from "../core/prices.js";
-import { esc, line, shortPlatforms, languages, unique, fmtRegPrice, external, displayPrice, acquisition, SHARE_LABELS } from "../core/format.js";
+import { esc, line, shortPlatforms, languages, unique, fmtRegPrice, external, acquisition, SHARE_LABELS } from "../core/format.js";
 import { EDGE } from "../core/regional.js";
 import { to } from "../core/router.js";
 import { section } from "./ui.js";
 import { renderRichInline } from "./profile.js";
 import { ownedMark } from "./work_card.js";
+import { renderPrice, storeOfferUrl, switchShopUrl, priceAmountParts } from "./price.js";
 
 const states = { locked: "锁区", delisted: "已下架", upcoming: "即将发行", retail_only: "仅实体版", unindexed: "未收录" };
 const statusCode = { live: 1, delisted: 2, upcoming: 3, cn_locked: 4, retail_only: 5 };
@@ -17,26 +18,73 @@ function quote(o, reg = activeRegion) {
   return o.store === "steam" ? getSteamRegionInfo(ext(o), reg, code) : getMultiStoreOfferInfo(o.store, ext(o), reg, code);
 }
 
-function amount(p) {
-  return displayPrice(p) || states[p?.status] || (p?.priceKind === "noprice" ? "未标价" : "");
+function offerUrl(o, p, reg = null) {
+  return storeOfferUrl(o.store, ext(o), p, {
+    fallbackUrl: o.url,
+    nsuids: o.nsuids,
+    reg: reg || p?.priceReg || p?.reg || activeRegion,
+    ccParam: o.store === "steam" && reg ? reg : "",
+  });
 }
-export function priceCell(o, p = quote(o)) {
-  return `<span data-quote="${esc(o.store + ":" + ext(o))}">${esc(amount(p))}</span>`;
+function quickValHtml(p) {
+  const parts = priceAmountParts(p, { statusFallback: true });
+  if (!parts) return "";
+  if (!parts.priced) return `<span class="price-status">${esc(parts.label)}</span>`;
+  return `${parts.isSale ? `<span class="price-disc">−${parts.discPct}%</span>` : ""}<span class="price-amt${parts.isFree ? " is-free" : ""}">${esc(parts.finalStr)}</span>`;
 }
-export function lowest(w) {
+export function priceCell(o, p = quote(o), opts = {}) {
+  const hist = !opts.hideLow && p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
+  const isLow = Boolean(hist && p.finalVal <= hist[0]);
+  const html = renderPrice(p, {
+    url: offerUrl(o, p),
+    showStore: Boolean(opts.showStore),
+    showOrig: true,
+    histLow: isLow,
+    statusFallback: true,
+    hero: Boolean(opts.hero),
+  });
+  return `<span data-quote="${esc(o.store + ":" + ext(o))}"${opts.hero ? ' data-quote-hero="1"' : ""}${opts.showStore ? ' data-quote-store="1"' : ""}${opts.hideLow ? ' data-quote-nolow="1"' : ""}>${html}</span>`;
+}
+export function lowest(w, offers = null) {
   const p = bestPrice(w);
-  return p ? `最低价　<b>${esc(line(CATALOG.stores[p.store], displayPrice(p)))}</b>` : "";
+  if (!p) return "";
+  const matched = Array.isArray(offers) ? offers.find(o => o.store === p.store && String(ext(o)) === String(p.offerId || p.steamId || "")) : null;
+  const hist = p.discPct > 0 && p.finalVal > 0 ? low(p) : null;
+  const isLow = Boolean(hist && p.finalVal <= hist[0]);
+  const pill = renderPrice(p, {
+    url: matched ? offerUrl(matched, p) : "",
+    showStore: true,
+    showOrig: true,
+    histLow: isLow,
+    hero: true,
+    searchTitle: w.subtitle || w.title,
+  });
+  return `最低价 ${pill}`;
 }
 function updatePrices(o) {
   const selected = o.store + ":" + ext(o);
   for (const el of document.querySelectorAll("[data-quote]")) {
-    if (el.dataset.quote === selected) el.textContent = amount(quote(o));
+    if (el.dataset.quote !== selected) continue;
+    const p = quote(o);
+    const hist = el.dataset.quoteNolow !== "1" && p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
+    el.innerHTML = renderPrice(p, {
+      url: offerUrl(o, p),
+      showStore: el.dataset.quoteStore === "1",
+      showOrig: true,
+      histLow: Boolean(hist && p.finalVal <= hist[0]),
+      statusFallback: true,
+      hero: el.dataset.quoteHero === "1",
+    });
   }
   for (const el of document.querySelectorAll("[data-q4]")) {
     if (el.dataset.q4.startsWith(selected + ":")) {
       const reg = el.dataset.q4.slice(selected.length + 1);
-      const val = amount(quote(o, reg));
-      if (val) el.textContent = val;
+      const p = quote(o, reg);
+      const html = quickValHtml(p);
+      if (html) {
+        el.innerHTML = html;
+        el.closest(".q4-cell")?.classList.toggle("is-sale", Boolean(p?.discPct > 0));
+      }
     }
   }
   const header = document.querySelector("[data-best]");
@@ -45,14 +93,7 @@ function updatePrices(o) {
 }
 
 const shopLabels = { hk: "港服 eShop", tw: "台服 eShop", jp: "日服商店", us: "美服 eShop", eu: "欧服 eShop", kr: "韩服商店" };
-function shopUrl(reg, id) {
-  if (reg === "jp") return `https://store-jp.nintendo.com/item/software/D${id}`;
-  if (reg === "kr") return `https://store.nintendo.co.kr/${id}`;
-  if (AMERICAS_SWITCH_CC[reg]) return `https://www.nintendo.com/us/pos-redirect/${id}/?c=${AMERICAS_SWITCH_CC[reg]}&l=en`;
-  const { cc, lang } = PAL_SWITCH_MKTS[reg] || { cc: reg.toUpperCase(), lang: "zh" };
-  const path = id.startsWith("7005") ? "aocs" : id.startsWith("7007") ? "bundles" : "titles";
-  return `https://ec.nintendo.com/${cc}/${lang}/${path}/${id}`;
-}
+const shopUrl = switchShopUrl;
 export function storefronts(o, label = "商店页面") {
   if (o.store !== "nintendo_eshop") return external(o.url, label);
   const row = MULTISTORE_PRICES?.switch?.[o.ext];
@@ -138,7 +179,7 @@ function row(o, ed, date, currentId) {
   const acq = acquisition(o?.acq, o?.ord);
   const cells = [
     name + (diff ? `<small class="ver-diff-note">${renderRichInline(diff, diffLinks)}</small>` : "") + directMeta,
-    meta, esc(cn), esc(voice), o ? priceCell(o, q) : "", hist ? fmtRegPrice(q.reg, hist[0], false) : "",
+    meta, esc(cn), esc(voice), o ? priceCell(o, q, { hideLow: true }) : "", hist ? fmtRegPrice(q.reg, hist[0], false) : "",
     ownedMark(o?.status) + (acq ? `<small>${esc(acq)}</small>` : "")
   ];
   const attrs = { 4: ' class="price"', 5: hist ? ` title="${esc(hist[2])}"` : "" };
@@ -167,12 +208,18 @@ function quickFourRegions(offers) {
     const regs = o.store === "steam" ? REGION_KEYS : o.store === "nintendo_eshop" ? ["hk", "jp", "us"] : ["cn", "us"];
     const cells = regs.map(reg => {
       const p = quote(o, reg);
-      const val = amount(p);
-      if (!val) return "";
+      const valHtml = quickValHtml(p);
+      if (!valHtml) return "";
       const hist = p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
       const isLow = Boolean(hist && p.finalVal <= hist[0]);
       const isCur = reg === activeRegion;
-      return `<span class="q4-cell${isCur ? " is-active" : ""}"><em>${QUICK_FOUR_LABELS[reg]}</em><b data-q4="${esc(o.store + ":" + ext(o) + ":" + reg)}">${esc(val)}</b>${isLow ? `<i class="badge-low">史低</i>` : ""}</span>`;
+      const isSale = Boolean(p?.discPct > 0);
+      const href = offerUrl(o, p, reg);
+      const cls = `q4-cell${isCur ? " is-active" : ""}${isSale ? " is-sale" : ""}`;
+      const body = `<em>${QUICK_FOUR_LABELS[reg]}</em><span class="q4-val" data-q4="${esc(o.store + ":" + ext(o) + ":" + reg)}">${valHtml}</span>${isLow ? `<i class="badge-low">史低</i>` : ""}`;
+      return href
+        ? `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(CATALOG.stores[o.store] || o.store)} ${QUICK_FOUR_LABELS[reg]}">${body}<span class="price-ext" aria-hidden="true">↗</span></a>`
+        : `<span class="${cls}">${body}</span>`;
     }).filter(Boolean).join("");
     if (!cells) return "";
     return `<div class="q4-row"><span class="q4-store">${esc(CATALOG.stores[o.store] || o.store)}</span><div class="q4-cells">${cells}</div></div>`;
@@ -190,15 +237,14 @@ export function editionMatrix(d, currentId = "") {
   dated.sort((a, b) => (a[2] || "9999").localeCompare(b[2] || "9999"));
   const body = dated.map(([o, e, date]) => row(o, e, date, currentId)).join("");
   const hasSteam = offers.some(o => o.store === "steam");
-  const history = hasSteam && PRICE_LOWS?.since ? `史低按本站自 ${esc(PRICE_LOWS.since)} 起的同区记录.` : "";
   const snapshots = line(
-    hasSteam && LIVE?.updated_at && "Steam 记录于 " + LIVE.updated_at.slice(0, 10),
-    offers.some(o => ["nintendo_eshop", "gog"].includes(o.store)) && MULTISTORE_PRICES?.updated && "GOG 和 Switch 记录于 " + MULTISTORE_PRICES.updated
+    hasSteam && LIVE?.updated_at && "Steam " + LIVE.updated_at.slice(0, 10),
+    offers.some(o => ["nintendo_eshop", "gog"].includes(o.store)) && MULTISTORE_PRICES?.updated && "GOG / Switch " + MULTISTORE_PRICES.updated
   );
-  const note = snapshots ? `${REGION_META[activeRegion].name} · ${esc(snapshots)}. ${history}` : "";
+  const note = snapshots ? `${REGION_META[activeRegion].name} · ${esc(snapshots)}${hasSteam && PRICE_LOWS?.since ? ` · 史低自 ${esc(PRICE_LOWS.since)} 起` : ""}` : "";
   const heading = columns.map(c => `<th scope="col">${c}</th>`).join("");
   return section("各平台版本", `<table class="matrix"><thead><tr>${heading}</tr></thead><tbody>${body}</tbody></table>
-    <p class="muted">${note} 空白表示版本未注明.</p>${currentId ? "" : quickFourRegions(offers) + markets(offers)}`);
+    ${note ? `<p class="muted">${note}</p>` : ""}${currentId ? "" : quickFourRegions(offers) + markets(offers)}`);
 }
 export const releaseMarkets = (r, offer) => markets([{ store: r.store, ext: r.extId, rid: r.id, saleCode: r.saleCode, edition: r.name, nsuids: offer?.nsuids }]);
 
@@ -226,10 +272,18 @@ function regionalTable(o, requested = false) {
   const body = GLOBAL_REGIONS_LIST.map(({ code, name, cur }) => {
     const local = quote(o, code);
     const supportedHere = o.store === "steam" ? STEAM_NATIVE_REGS.has(code) : o.store === "gog" || SWITCH_NATIVE_REGS.has(code);
-    const price = supportedHere ? amount(local) : "该区无商店";
-    const fallback = requested && supportedHere && !local.quoted && price;
+    const fallback = requested && supportedHere && !local.quoted && (local.finalVal != null || states[local.status]);
+    const priceHtml = !supportedHere
+      ? `<span class="muted">该区无商店</span>`
+      : renderPrice(local, {
+          url: offerUrl(o, local, code),
+          showOrig: true,
+          statusFallback: true,
+          compact: true,
+          suffixHtml: fallback ? `<small class="reg-fb">目录</small>` : "",
+        });
     const record = low(local);
-    return `<tr><td>${name}</td><td>${esc(supportedHere && local.curCode || cur)}</td><td>${esc(price)}${fallback ? " (目录)" : ""}</td><td>${record ? fmtRegPrice(code, record[0], false) : ""}</td></tr>`;
+    return `<tr><td>${name}</td><td>${esc(supportedHere && local.curCode || cur)}</td><td>${priceHtml}</td><td>${record ? fmtRegPrice(code, record[0], false) : ""}</td></tr>`;
   }).join("");
   return `<table><thead><tr><th>地区</th><th>货币</th><th>现价</th><th>史低</th></tr></thead><tbody>${body}</tbody></table>`;
 }
@@ -240,16 +294,16 @@ async function populate(el) {
   const table = el.querySelector(".market-table"), info = el.querySelector(".market-info");
   const version = el.sequence = (el.sequence || 0) + 1;
   table.innerHTML = regionalTable(offer);
-  info.textContent = "已列出本站记录, 正在查询商店报价…";
+  info.textContent = "正在查询各区实时报价…";
   try {
     const rows = await allRegions(offer);
     if (!el.isConnected || version !== el.sequence) return;
     if (rows) rememberMarkets(store, ext, rows, rows.url);
     updatePrices(offer);
     table.innerHTML = regionalTable(offer, true);
-    info.textContent = !rows || rows.allOk ? "商店报价已更新. 空白表示该区暂无报价." : "部分地区未返回报价. 标注「目录」的价格为本站历史记录, 重新展开可刷新.";
+    info.textContent = !rows || rows.allOk ? "报价已更新." : "部分地区未返回实时报价, 标注「目录」为近期记录.";
   } catch (e) {
-    if (version === el.sequence) info.textContent = e.message + ". 当前显示本站记录, 重新展开可重试.";
+    if (version === el.sequence) info.textContent = e.message + ", 当前显示近期记录.";
   }
 }
 document.addEventListener("toggle", e => { if (e.target.matches(".markets[open]")) populate(e.target); }, true);

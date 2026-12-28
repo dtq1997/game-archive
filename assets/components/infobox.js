@@ -81,11 +81,17 @@ function techFacts(d,w) {
 export function infobox(d,w,index) {
   const steam = w.stAll.find(s=>/^\d+$/.test(s[0]));
   const refs = references(d.ext,steam?[["steamdb",steam[0],`https://steamdb.info/app/${steam[0]}/`]]:[],"、");
+  const extBy = type => (d.ext || []).find(r => r[0] === type && /^https?:\/\//i.test(r[2] || ""))?.[2] || "";
+  const linkVal = (txt, url) => !txt ? "" : url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(txt)}</a>` : esc(txt);
   const links = unique((d.channels||[]).map(([,label,url])=>external(url,label)));
   const reach = d.rch||{};
   const aliases = unique([d.ja,d.en,d.zh,...d.aliases||[]]).filter(n=>![d.orig,w.title,w.subtitle].includes(n));
+  const steamUrl = extBy("steam_app") || (steam ? `https://store.steampowered.com/app/${steam[0]}/` : "");
   const misc = factGroup("档案信息",[["发售日期",esc(d.date)],["支持平台",esc(d.plats?.join("、"))],["创作背景",d.desc && esc(d.origin)],["别名",esc(aliases.join("、"))],
-    ["精选",(d.thinky || w.thinky) && "Thinky Games"],["Steam 评测",w.scnt&&fmtNum(w.scnt)+" 篇"],["IGDB 评分",reach.ig&&fmtNum(reach.ig)+" 人"],["VNDB 评分",d.vndb_v&&fmtNum(d.vndb_v)+" 人"]]);
+    ["精选",(d.thinky || w.thinky) && linkVal("Thinky Games", extBy("thinky") || "https://thinkygames.com/")],
+    ["Steam 评测",w.scnt && linkVal(fmtNum(w.scnt)+" 篇", steamUrl)],
+    ["IGDB 评分",reach.ig && linkVal(fmtNum(reach.ig)+" 人", extBy("igdb"))],
+    ["VNDB 评分",d.vndb_v && linkVal(fmtNum(d.vndb_v)+" 人", extBy("vndb"))]]);
   return `<aside class="infobox">${companyFacts(d,index)}${langFacts(d)}${playFacts(d)}${techFacts(d,w)}${misc}
     ${factGroup("外部档案",[["资料库",refs],["商店",links.join("、")]])}</aside>`;
 }

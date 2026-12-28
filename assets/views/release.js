@@ -1,13 +1,14 @@
 import { CATALOG, release, entity, resolveWorks, confirmedOffers, MULTISTORE_PRICES, makeReleaseId, releasePrimaryId } from "../core/data.js";
 import { detailPrices } from "../core/regional.js";
 import { to } from "../core/router.js";
-import { esc, line, unique, languages, shortPlatforms, SHARE_LABELS, EDITION_KIND_LABELS, OFFER_KIND_LABELS, acquisition, fmtRegPrice } from "../core/format.js";
+import { esc, line, unique, languages, shortPlatforms, SHARE_LABELS, EDITION_KIND_LABELS, OFFER_KIND_LABELS, acquisition, fmtRegPrice, external } from "../core/format.js";
 import { low, releasePriceInfo } from "../core/prices.js";
 import { computeReleaseRatingScore } from "../core/scoring.js";
 import { section, missing, detailBack } from "../components/ui.js";
 import { renderRichInline } from "../components/profile.js";
 import { releaseMarkets, editionMatrix, editionDate, storefronts, priceCell } from "../components/edition_matrix.js";
 import { cover, ownedMark } from "../components/work_card.js";
+import { storeOfferUrl } from "../components/price.js";
 import { factGroup, companyLink, playModes } from "../components/infobox.js";
 import { related, addons } from "./work.js";
 import { honors } from "./awards.js";
@@ -88,9 +89,13 @@ function releaseHeader(r,d,offer,date) {
   const rating = line(score>0&&"综合口碑 "+score.toFixed(1),r.spct!=null&&"Steam "+r.spct+"% 好评");
   const subtitle = unique([offer?.sec,r.secName,offer?.edition]).filter(s=>s!==r.name);
   const meta = line(...subtitle,date,shortPlatforms(r.systems));
-  const shop = storefronts({store:r.store,ext:r.extId,saleCode:r.saleCode,nsuids:offer?.nsuids,url:r.url||offer?.url});
+  const p = releasePriceInfo(r);
+  const offerObj = {store:r.store,ext:r.extId,saleCode:r.saleCode,nsuids:offer?.nsuids,url:r.url||offer?.url};
+  const heroPrice = priceCell(offerObj, p, { showStore: true, hero: true });
+  const hasPriceHtml = heroPrice.includes("price-link") || heroPrice.includes("price-amt");
+  const shop = r.store === "nintendo_eshop" || !hasPriceHtml ? storefronts(offerObj) : "";
   const status = line(acquisition(r.acqAt,r.acqOrd),SHARE_LABELS[r.shareMode]);
-  const actions = [ownedMark(r.ownSt),esc(status),shop].filter(Boolean).join(" ");
+  const actions = [ownedMark(r.ownSt), status && `<span>${esc(status)}</span>`, hasPriceHtml && heroPrice, shop].filter(Boolean).join(" ");
   return `<header class="hero">${cover(r.cov,r.name,true)}<div class="hero-body">
     <h1>${esc(r.name)}</h1><p class="original">${esc(meta)}</p><p class="hero-tags">${esc(kind)}</p>
     ${rating?`<p>${esc(rating)}</p>`:""}${actions?`<div class="status">${actions}</div>`:""}
@@ -99,9 +104,17 @@ function releaseHeader(r,d,offer,date) {
 
 function releaseFacts(r,d,offer,ed) {
   const p = releasePriceInfo(r), hist=low(p);
-  const price = priceCell({store:r.store,ext:r.extId},p);
+  const offerObj = {store:r.store,ext:r.extId,saleCode:r.saleCode,nsuids:offer?.nsuids,url:r.url||offer?.url};
+  const price = priceCell(offerObj, p);
   const history = hist && esc(line(fmtRegPrice(p.reg,hist[0]),hist[2]));
-  const shop = factGroup("发行信息",[["商店",esc(CATALOG.stores[r.store])],["现价",price],["史低",history],["商店编号",esc(r.extId)]]);
+  const storeHref = storeOfferUrl(r.store, r.extId, p, { fallbackUrl: r.url || offer?.url, nsuids: offer?.nsuids, searchTitle: r.name });
+  const storeDisp = storeHref ? external(storeHref, CATALOG.stores[r.store] || r.store) : esc(CATALOG.stores[r.store]);
+  const extStr = String(r.extId || "");
+  const steamDbUrl = r.store === "steam"
+    ? (extStr.startsWith("b:") ? `https://steamdb.info/bundle/${extStr.slice(2)}/` : /^\d+$/.test(extStr) ? `https://steamdb.info/app/${extStr}/` : "")
+    : "";
+  const extDisp = steamDbUrl ? `${esc(extStr)} · ${external(steamDbUrl, "SteamDB")}` : esc(extStr);
+  const shop = factGroup("发行信息",[["商店",storeDisp],["现价",price],["史低",history],["商店编号",extDisp]]);
   const langs = languages(offer?.langs).map(l=>l.label).join("、") || (offer?.lcode===1 ? "支持中文" : offer?.lcode>1 ? "不支持中文" : "");
   const modes = playModes(offer?.mp || r.mpPacked);
   const counts = line(offer?.mp_c?.[1]>1 && "同屏最多 "+offer.mp_c[1]+" 人",

@@ -267,8 +267,8 @@ function renderAtlasBody(qRaw, facetFilter = "") {
     return `<p class="notice">没有找到匹配「${esc(qRaw)}」的分类标签或别称.</p>`;
   }
   return `
-    ${playBlock ? `<div class="tax-group-banner"><h2>一、玩法相关分类</h2><span>按游戏类型、视角、结构划分, 可在作品目录中组合筛选</span></div>${playBlock}` : ""}
-    ${natureBlock ? `<div class="tax-group-banner"><h2>二、题材 / 游玩方式 / 版本形态</h2><span>按时代背景、游玩人数、外设及衍生版本形态划分</span></div>${natureBlock}` : ""}
+    ${playBlock ? `<div class="tax-group-banner"><h2>一、玩法相关分类</h2><span>游戏类型 · 视角 · 结构</span></div>${playBlock}` : ""}
+    ${natureBlock ? `<div class="tax-group-banner"><h2>二、题材 / 游玩方式 / 版本形态</h2><span>题材风格 · 游玩方式 · 版本形态</span></div>${natureBlock}` : ""}
   `;
 }
 
@@ -332,7 +332,6 @@ export async function render(ctx) {
   const playPct = totalGames ? ((cov.gameplay_classified * 100) / totalGames).toFixed(1) : "0.0";
   const mainPlayPct = cov.main_total ? ((cov.main_gameplay_classified * 100) / cov.main_total).toFixed(1) : "0.0";
   const anyPct = totalGames ? (((cov.any_intrinsic_tagged || 0) * 100) / totalGames).toFixed(1) : "0.0";
-  const noPlayCnt = cov.unclassified_gameplay ?? Math.max(0, totalGames - (cov.gameplay_classified || 0));
   const facets = [...FACET_BY_ID.values()];
   const initQ = p.get("q") || "";
   const activeFacet = p.get("facet") || "";
@@ -341,14 +340,11 @@ export async function render(ctx) {
 
   return `<div class="tax-atlas-header">
     ${heading("游戏分类目录", TAXON_BY_ID.size, `<div class="tax-head-tools">${sel}${searchBox}</div>`)}
-    <p class="tax-atlas-lead">本目录设 <strong>${TAXON_BY_ID.size}</strong> 个标签, 按游戏类型、视角、结构、题材风格、游玩方式、版本形态梳理. 选择任一标签可查看完整定义及收录作品.</p>
+    <p class="tax-atlas-lead">共 <strong>${TAXON_BY_ID.size}</strong> 个标签, 按游戏类型、视角、结构、题材风格、游玩方式及版本形态梳理.</p>
     <div class="tax-cov-bar">
       <span>收录游戏：<b>${fmtNum(totalGames)}</b> 部</span>
       <span>已有玩法分类：<b>${fmtNum(cov.gameplay_classified || 0)}</b> 部 (全库 ${playPct}% · 主目录 ${mainPlayPct}%)</span>
       <span>已有任一标签：<b>${fmtNum(cov.any_intrinsic_tagged || 0)}</b> 部 (${anyPct}%)</span>
-      <span>尚无玩法分类：<b>${fmtNum(noPlayCnt)}</b> 部</span>
-      <span>暂无任何标签：<b>${fmtNum(cov.unclassified_games || 0)}</b> 部</span>
-      <span>非游戏软硬件：<b>${fmtNum(cov.non_game_entries || 0)}</b> 项</span>
     </div>
   </div>
   <div id="tax-atlas-body" class="taxonomy-atlas">${renderAtlasBody(initQ, activeFacet)}</div>`;

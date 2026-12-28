@@ -373,7 +373,7 @@ export function renderPublicProfileBanner(sessionOrState) {
     const name = st.publicProfile?.display_name || st.publicProfile?.handle || "用户";
     return `<div class="acct-mode-banner is-public" role="region" aria-label="公开收藏浏览提示">
       <div class="wrap acct-mode-banner-inner">
-        <span>正在浏览「<strong>${esc(name)}</strong>」的公开收藏 <small>(共 ${fmtNum(st.userOwnedWorkIds.size)} 部 · 只读)</small></span>
+        <span>正在浏览「<strong>${esc(name)}</strong>」的公开收藏 <small>(${fmtNum(st.userOwnedWorkIds.size)} 部)</small></span>
         <button type="button" class="acct-banner-btn" data-acct-action="exit-public">${st.hasSavedBaseSession ? "返回我的收藏" : "返回公共目录"}</button>
       </div>
     </div>`;
@@ -382,9 +382,9 @@ export function renderPublicProfileBanner(sessionOrState) {
     const name = st.previewSteam?.displayName || st.previewSteam?.steamId || "Steam";
     return `<div class="acct-mode-banner is-preview" role="region" aria-label="Steam 试用提示">
       <div class="wrap acct-mode-banner-inner">
-        <span>正在免登录试用「<strong>${esc(name)}</strong>」的公开 Steam 库 <small>(匹配 ${fmtNum(st.userOwnedWorkIds.size)} 部)</small></span>
+        <span>正在试用「<strong>${esc(name)}</strong>」的 Steam 库 <small>(${fmtNum(st.userOwnedWorkIds.size)} 部)</small></span>
         <span class="acct-banner-actions">
-          <button type="button" class="acct-banner-link" data-acct-open="auth">登录永久保存</button>
+          <button type="button" class="acct-banner-link" data-acct-open="auth">登录保存</button>
           <button type="button" class="acct-banner-btn" data-acct-action="exit-preview">退出试用</button>
         </span>
       </div>
@@ -395,25 +395,24 @@ export function renderPublicProfileBanner(sessionOrState) {
 
 export function renderCollectionGuestView(stats = {}) {
   const totalWorks = stats?.total_works ? fmtNum(stats.total_works) : "140,000+";
-  const awardWorks = stats?.awarded_steam_works ? fmtNum(stats.awarded_steam_works) : "3,800+";
   return `<section class="coll-guest-card" aria-label="个人收藏引导">
     <p class="eyebrow">个人收藏</p>
     <h1>建立你的跨平台游戏收藏</h1>
-    <p class="coll-guest-lead">在全站 ${esc(totalWorks)} 部作品中记录你的 Steam、Nintendo Switch (含虚拟游戏卡、实体卡带)、PlayStation、Xbox、GOG、Epic 及实体版收藏, 追踪 ${esc(awardWorks)} 部获奖作品的收藏进度及未拥有史低优惠, 并管理个人游玩清单.</p>
+    <p class="coll-guest-lead">在 ${esc(totalWorks)} 部作品中记录各平台持有、游玩进度, 追踪获奖作品及未拥有史低.</p>
     <div class="coll-guest-grid">
       <article class="coll-guest-tier is-primary">
         <h2>Steam 一键登录</h2>
-        <p>通过 Steam 官方 OpenID 安全登录, 跨设备同步 Steam 游戏库、各主机手动标记及游玩清单.</p>
+        <p>同步 Steam 游戏库, 跨设备保存各平台收藏及游玩清单.</p>
         <button type="button" class="acct-btn-primary" data-acct-action="login-steam">用 Steam 账号登录</button>
       </article>
       <article class="coll-guest-tier">
-        <h2>免登录 3 秒试用</h2>
-        <p>输入公开 Steam 主页链接或 17 位 Steam ID, 仅在当前浏览器点亮全站已拥有标记, 无需注册.</p>
+        <h2>免登录试用</h2>
+        <p>输入公开 Steam 主页链接或 Steam ID, 在当前浏览器预览收藏.</p>
         <button type="button" class="acct-btn-outline" data-acct-open="auth" data-acct-focus="steam-preview">输入公开 Steam ID</button>
       </article>
       <article class="coll-guest-tier">
         <h2>Switch 等多平台记录</h2>
-        <p>登录后可在任意作品页一键勾选 Switch 虚拟游戏卡、实体卡带及其他主机平台, 或导入 Playnite / Deku Deals / CSV / JSON 清单. 本站绝不索要任天堂账号密码或 Cookie.</p>
+        <p>登录后可在作品页标记 Switch、主机及实体版, 或导入 Playnite / Deku Deals / CSV / JSON 清单.</p>
         <button type="button" class="acct-btn-outline" data-acct-open="auth">登录后导入清单</button>
       </article>
     </div>
@@ -441,7 +440,7 @@ export function renderWorkCollectionBar(workId, sessionOrState, options = {}) {
   if (st.mode === "guest") {
     return `<div class="work-coll-bar is-guest" data-work-coll="${esc(workId)}">
       <button type="button" class="work-coll-cta" data-acct-open="auth">+ 加入收藏 / 标记想玩</button>
-      <span class="work-coll-hint">登录后可标记各平台拥有记录 (含 Switch 虚拟游戏卡、实体卡带) 及游玩进度</span>
+      <span class="work-coll-hint">登录后记录持有平台及游玩进度</span>
     </div>`;
   }
   if (st.isReadOnlyProfile) {
@@ -489,7 +488,7 @@ export function renderAuthModal(sessionOrState, options = {}) {
       ${errHtml}
       <section class="acct-tier is-featured">
         <h3>1. Steam 一键登录</h3>
-        <p>使用 Steam 官方 OpenID 登录, 自动保存你的 Steam 游戏库、各主机手动收藏及游玩进度.</p>
+        <p>同步 Steam 游戏库, 并保存各平台收藏及游玩进度.</p>
         <div class="acct-provider-row">
           <button type="button" class="acct-btn-primary" data-acct-action="login-steam" ${st.busy ? "disabled" : ""}>用 Steam 账号登录</button>
           ${providers.google ? `<button type="button" class="acct-btn-outline" data-acct-action="login-google" ${st.busy ? "disabled" : ""}>Google 登录</button>` : ""}
@@ -497,14 +496,13 @@ export function renderAuthModal(sessionOrState, options = {}) {
         </div>
       </section>
       <section class="acct-tier">
-        <h3>2. 免登录 3 秒试用 (公开 Steam ID)</h3>
-        <p>输入公开 Steam 个人主页链接、自定义 ID 或 17 位 Steam ID, 仅在当前浏览器暂存, 无需登录.</p>
+        <h3>2. 免登录试用</h3>
+        <p>输入公开 Steam 主页链接或 Steam ID, 无需登录.</p>
         <form class="acct-inline-form" data-acct-form="steam-preview">
           <input type="text" name="steam_id" id="acct-steam-preview-input" placeholder="例如：76561198… 或 steamcommunity.com/id/…" autocomplete="off" required>
           <button type="submit" class="acct-btn-outline" ${st.busy ? "disabled" : ""}>${st.pendingAction === "preview_steam" ? "读取中…" : "开始试用"}</button>
         </form>
       </section>
-      <p class="muted acct-privacy-note">隐私说明：未登录时全站仅展示公开游戏资料. 本站绝不索要任何 Steam、任天堂或其他主机账号密码及 Cookie.</p>
     </div>
   </dialog>`;
 }
@@ -528,21 +526,21 @@ export function renderManageModal(sessionOrState, activeTab = "import") {
       <div class="acct-tab-panel" data-tab-panel="import"${activeTab === "import" ? "" : " hidden"}>
         <div class="acct-subblock">
           <h3>导出当前收藏</h3>
-          <p>将你的跨平台收藏清单、游玩状态、评分及短评导出为本地备份文件.</p>
+          <p>导出收藏清单、游玩状态及评分.</p>
           <div class="acct-btn-row">
             <button type="button" class="acct-btn-outline" data-acct-action="export-json">导出 JSON</button>
             <button type="button" class="acct-btn-outline" data-acct-action="export-csv">导出 CSV</button>
           </div>
         </div>
         <div class="acct-subblock">
-          <h3>导入外部清单 (Playnite / Deku Deals / JSON / CSV)</h3>
-          <p>支持 Playnite 导出的 JSON、Deku Deals 导出的 Switch 清单、本站备份 JSON 或标准 CSV 表格 (单次上限 ${fmtNum(MAX_IMPORT_ITEMS)} 条). 仅含游戏名的清单会在本地自动匹配对应条目.</p>
+          <h3>导入外部清单</h3>
+          <p>支持 Playnite、Deku Deals、JSON 或 CSV 表格 (单次上限 ${fmtNum(MAX_IMPORT_ITEMS)} 条), 仅含游戏名时自动匹配.</p>
           <details class="acct-switch-guide">
-            <summary>Nintendo Switch 纯本地离线导表指引 (绝不索要密码或 Cookie)</summary>
+            <summary>Switch 清单导入说明</summary>
             <ol>
-              <li>方式一 (推荐)：在 Deku Deals 或 Playnite 中整理 Switch 游戏后导出 CSV / JSON, 直接在本页选择文件导入. 若 CSV 含 <code>Platform=Nintendo Switch</code> 及 <code>Format=Digital/Physical</code>, 会自动区分虚拟游戏卡和实体卡带.</li>
-              <li>方式二 (单作顺手勾选)：打开任意作品页, 直接点击「Switch 数字版 · 虚拟游戏卡」或「Switch 实体卡带」按钮即可实时保存.</li>
-              <li>方式三 (纯本地自备表格)：在自己电脑上新建 CSV, 首行写 <code>title,platform,format,play_state</code> (如 <code>塞尔达传说 旷野之息,Nintendo Switch,Physical,completed</code>), 离线保存后在本页选择导入.</li>
+              <li>从 Deku Deals 或 Playnite 导出 CSV / JSON 直接导入, 含 <code>Format=Digital/Physical</code> 时自动区分虚拟游戏卡和实体卡带.</li>
+              <li>单部作品可在作品页直接勾选「Switch 数字版 · 虚拟游戏卡」或「Switch 实体卡带」.</li>
+              <li>自建 CSV 首行写 <code>title,platform,format,play_state</code> (如 <code>塞尔达传说 旷野之息,Nintendo Switch,Physical,completed</code>).</li>
             </ol>
           </details>
           <form class="acct-import-form" data-acct-form="import">
@@ -565,7 +563,7 @@ export function renderManageModal(sessionOrState, activeTab = "import") {
         <form class="acct-profile-form" data-acct-form="profile">
           <label class="acct-check-row">
             <input type="checkbox" name="is_public_profile" ${user.is_public_profile ? "checked" : ""}>
-            <span><strong>开启公开收藏主页</strong><small>默认关闭. 开启后他人可通过分享链接只读浏览你的公开收藏, 绝不公开入库时间、获取方式或个人短评.</small></span>
+            <span><strong>公开收藏主页</strong><small>开启后他人可通过分享链接浏览你的收藏列表.</small></span>
           </label>
           <label class="acct-field">
             <span>公开主页短址</span>

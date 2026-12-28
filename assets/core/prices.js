@@ -150,6 +150,7 @@ function steamSnapshot(aid, reg, fallback) {
   const code = bundle?.stCode || fallback;
   const info = base("steam", reg, code === 4 && reg !== "cn" ? 1 : code);
   info.steamId = key;
+  info.offerId = key;
   const ifBundle = () => {
     const price = bundle && (reg === "cn" ? bundle.cn : reg === "us" ? bundle.us : null);
     return price > 0 ? priced(info, price, null, bundle.disc) : info;
@@ -179,6 +180,7 @@ function storeSnapshot(store, extId, reg, fallback) {
   const row = sw ? switchCatalogRow(extId) : store === "gog" ? MULTISTORE_PRICES?.gog?.[extId] : null;
   const status = row?.[0] ?? fallback;
   const info = base(store, reg, status === 4 && reg !== "cn" ? 1 : status);
+  info.offerId = String(extId ?? "");
   if (status === 5) return info;
   if (!row) return info.status === "live" ? {...info,localStatus:"unknown"} : info;
   const local = sw && MULTISTORE_PRICES.switchRegion?.[reg]?.[switchNsuidForMarket(row,reg)]?.[0];

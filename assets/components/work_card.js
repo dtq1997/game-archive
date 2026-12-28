@@ -1,8 +1,9 @@
 import { EDGE } from "../core/regional.js";
 import { CATALOG, fetchJson } from "../core/data.js";
 import { coverUrl, isPortraitHint, monogramText } from "../core/cdn.js";
-import { esc, line, acquisition, displayPrice, shortPlatforms, OFFER_KIND_LABELS, SHARE_LABELS } from "../core/format.js";
+import { esc, line, acquisition, shortPlatforms, OFFER_KIND_LABELS, SHARE_LABELS } from "../core/format.js";
 import { releasePriceInfo, low } from "../core/prices.js";
+import { renderPrice, renderNsoPill, storeOfferUrl } from "./price.js";
 import { getWorkRatingScore } from "../core/scoring.js";
 import { versionAcqSortTuple } from "../core/sort.js";
 import { workResults } from "../core/filter.js";
@@ -94,6 +95,21 @@ function specsRow(w) {
   return parts.length ? `<span class="card-specs">${parts.join("")}</span>` : "";
 }
 
+function primaryStoreShortcut(w) {
+  const st = w.stAll?.find(s => s[5] !== 2 && s[5] !== 4) || w.stAll?.[0];
+  if (st) {
+    const u = storeOfferUrl("steam", st[0]);
+    if (u) return `<a class="card-store-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="打开 Steam 商店页">Steam <span class="price-ext" aria-hidden="true">↗</span></a>`;
+  }
+  const ms = w.msAll?.find(m => ["nintendo_eshop", "gog"].includes(m[0])) || w.msAll?.[0];
+  if (ms) {
+    const u = storeOfferUrl(ms[0], ms[1], null, { searchTitle: w.subtitle || w.title });
+    const lbl = CATALOG.stores[ms[0]] || ms[0];
+    if (u) return `<a class="card-store-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="打开 ${esc(lbl)} 商店页">${esc(lbl)} <span class="price-ext" aria-hidden="true">↗</span></a>`;
+  }
+  return "";
+}
+
 export function workCard(w, result, options = {}) {
   const own = w.ownVers.length > 0;
   const mark = ownedMark(own ? "owned" : w.borrowedVers.length ? "borrowed_family" : "");
@@ -119,26 +135,39 @@ export function workCard(w, result, options = {}) {
   const extra = options.note?.(w);
   const selection = { ...result.selection };
   if (scoped && price) Object.assign(selection, { store: price.store, offer: price.offerId, reg: price.reg });
-  const amount = price && line(scoped && CATALOG.stores[price.store], displayPrice(price));
   const hist = price?.discPct > 0 && price?.finalVal > 0 ? low(price) : null;
   const isHistLow = Boolean(hist && price.finalVal <= hist[0]);
-  return `<a class="card" href="${esc(path("work", { id: w.id, ...selection }))}" data-wid="${esc(w.id)}">
+  const priceHtml = showPrice && price
+    ? renderPrice(price, { showStore: Boolean(scoped), showOrig: true, histLow: isHistLow, searchTitle: w.subtitle || w.title })
+    : (w.nso?.length ? renderNsoPill(w) : primaryStoreShortcut(w));
+  const href = path("work", { id: w.id, ...selection });
+  return `<article class="card" data-wid="${esc(w.id)}">
     ${cover(w.cov, w.title)}
     <span class="caption">
-      <span class="card-name"><strong>${esc(w.title)}</strong>${w.year || awardBadge ? `<span class="card-head-meta">${w.year ? `<span class="card-yr">${w.year}</span>` : ""}${awardBadge}</span>` : ""}</span>
+      <span class="card-name"><strong><a class="card-main-link" href="${esc(href)}">${esc(w.title)}</a></strong>${w.year || awardBadge ? `<span class="card-head-meta">${w.year ? `<span class="card-yr">${w.year}</span>` : ""}${awardBadge}</span>` : ""}</span>
       ${genresTxt || platsTxt ? `<span class="card-meta">${genresTxt ? `<span class="card-genre">${esc(genresTxt)}</span>` : ""}${platsTxt ? `<span class="card-plats">${esc(platsTxt)}</span>` : ""}</span>` : ""}
       ${specsRow(w)}
       ${extra ? `<span class="credit-note">${esc(extra)}</span>` : ""}
     </span>
-    <span class="card-foot">${status}${showPrice && price ? `<span class="price-wrap"><span class="price" title="${esc(CATALOG.stores[price.store])}">${esc(amount)}</span>${isHistLow ? `<span class="badge-low">史低</span>` : ""}</span>` : ""}</span></a>`;
+    <span class="card-foot">${status}${priceHtml ? `<span class="price-wrap">${priceHtml}</span>` : ""}</span></article>`;
 }
 
 export function releaseCard(r, batch) {
   const meta = line(CATALOG.stores[r.store], r.year, OFFER_KIND_LABELS[r.kind]);
-  return `<a class="card" href="${to("release", r.id)}">
-    ${cover(r.cov, r.name)}<span class="caption"><strong>${esc(r.name)}</strong><span class="card-meta">${esc(meta)}</span>
-    <small>${esc(line(shortPlatforms(r.systems), SHARE_LABELS[r.shareMode]))}</small></span>
-    <span class="card-foot">${ownedMark(r.ownSt)} ${esc(acquisition(r.acqAt, r.acqOrd))}<span class="price">${esc(displayPrice(releasePriceInfo(r, batch)))}</span></span></a>`;
+  const p = releasePriceInfo(r, batch);
+  const url = storeOfferUrl(r.store, r.extId, p, { fallbackUrl: r.url, searchTitle: r.primaryWork?.subtitle || r.name });
+  const hist = p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
+  const isHistLow = Boolean(hist && p.finalVal <= hist[0]);
+  const priceHtml = renderPrice(p, { url, showOrig: true, histLow: isHistLow })
+    || (url ? `<a class="card-store-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(CATALOG.stores[r.store] || "商店")} <span class="price-ext" aria-hidden="true">↗</span></a>` : "");
+  const parent = r.primaryWork && r.primaryWork.title !== r.name
+    ? `<a class="card-parent-link" href="${to("work", r.primaryWork.id)}">所属：${esc(r.primaryWork.title)}</a>`
+    : "";
+  const sub = line(shortPlatforms(r.systems), SHARE_LABELS[r.shareMode]);
+  return `<article class="card">
+    ${cover(r.cov, r.name)}<span class="caption"><strong><a class="card-main-link" href="${to("release", r.id)}">${esc(r.name)}</a></strong><span class="card-meta">${esc(meta)}</span>
+    ${sub ? `<small>${esc(sub)}</small>` : ""}${parent}</span>
+    <span class="card-foot"><span class="card-own-line">${ownedMark(r.ownSt)} ${esc(acquisition(r.acqAt, r.acqOrd))}</span>${priceHtml ? `<span class="price-wrap">${priceHtml}</span>` : ""}</span></article>`;
 }
 
 export async function workList(ctx, pool, options = {}) {

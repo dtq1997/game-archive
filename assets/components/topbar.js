@@ -175,10 +175,10 @@ function statsStrip() {
 let activeStoreTab = "";
 
 const STORE_NOTES = {
-  "": "全部 45 个地区; 切换后全站同步展示当地货币及优惠",
-  steam: "Steam 设有 41 个独立定价区 (北欧、中欧部分地区按欧元计价)",
-  switch: "Nintendo eShop 支持 25 个地区 (中国大陆等地区参考港、日、美服)",
-  gog: "GOG 支持全部 45 个地区 (以当地货币或美元标价)",
+  "": "切换后全站按当地货币展示价格",
+  steam: "Steam 41 个独立定价区",
+  switch: "Nintendo eShop 25 个地区 (无本区时参考港、日、美服)",
+  gog: "GOG 支持全部 45 个地区",
 };
 
 function regionAllowed(code, store) {

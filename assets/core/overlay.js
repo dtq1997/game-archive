@@ -756,14 +756,14 @@ export function reconcileWorkOffersWithWork(offers, work) {
     const exactOwn = ownVers.find(v => v[0] === store && (v[10] ? String(v[10]) === ext : !ext));
     const storeOwn = exactOwn || ownVers.find(v => v[0] === store && !v[10]);
     if (storeOwn) {
-      return { ...o, status: "owned", share: storeOwn[2] || "none" };
+      return { ...o, status: "owned", share: storeOwn[2] || "none", acq: storeOwn[4] ?? null, ord: storeOwn[5] ?? null };
     }
     const exactBorrow = borrowedVers.find(v => v[0] === store && (v[10] ? String(v[10]) === ext : !ext));
     if (exactBorrow) {
-      return { ...o, status: "borrowed_family", share: exactBorrow[2] || "none" };
+      return { ...o, status: "borrowed_family", share: exactBorrow[2] || "none", acq: exactBorrow[4] ?? null, ord: exactBorrow[5] ?? null };
     }
-    if (o.status === "owned" || o.status === "borrowed_family") {
-      return { ...o, status: null, share: "none" };
+    if (o.status === "owned" || o.status === "borrowed_family" || o.acq != null || o.ord != null) {
+      return { ...o, status: null, share: "none", acq: null, ord: null };
     }
     return o;
   });

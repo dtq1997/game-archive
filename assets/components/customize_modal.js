@@ -178,14 +178,14 @@ export function renderSaveFilterDialog(currentQuery = "", errorMsg = "") {
         </label>
         <label class="cust-check-row">
           <input type="checkbox" name="track_progress" checked>
-          <span><strong>追踪收集进度</strong><small>统计该筛选条件下的收集进度.</small></span>
+          <span><strong>追踪收集进度</strong></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" name="watch_sales" checked>
-          <span><strong>追踪折扣数目</strong><small>在顶栏「折扣数目」中汇总该筛选条件下尚未拥有的打折作品.</small></span>
+          <span><strong>追踪折扣数目</strong><small>在顶栏汇总未拥有打折作品.</small></span>
         </label>
         <div class="cust-foot">
-          <small class="muted" id="cust-save-status">仅保存在当前浏览器本地</small>
+          <small class="muted" id="cust-save-status"></small>
           <button type="submit" class="cust-btn-primary">保存</button>
         </div>
       </form>
@@ -228,18 +228,18 @@ export function renderCustomizeModal(prefs, options = {}) {
       ${errHtml}
       <section class="cust-subblock">
         <h3>收藏统计范围</h3>
-        <p>控制顶栏第一项数字「<strong>${esc(resolvedLabel)}</strong>」的统计范围, 不影响实际拥有记录.</p>
+        <p>调整顶栏「<strong>${esc(resolvedLabel)}</strong>」的统计范围.</p>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="exclude_free_games" ${scope.exclude_free_games ? "checked" : ""}>
-          <span><strong>排除免费游戏</strong><small>按公开商店价格排除仅拥有免费版的作品, 切换为「付费收藏」.</small></span>
+          <span><strong>排除免费游戏</strong><small>切换为「付费收藏」.</small></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="exclude_free_acquisition" ${scope.exclude_free_acquisition ? "checked" : ""}${supportsAcq ? "" : " disabled"}>
-          <span><strong>排除免费领取${supportsAcq ? "" : " (登录后可用)"}</strong><small>按获取途径排除限时免费领取或赠品记录.</small></span>
+          <span><strong>排除免费领取${supportsAcq ? "" : " (登录后可用)"}</strong><small>排除限时免费领取及赠品.</small></span>
         </label>
         <label class="cust-check-row">
           <input type="checkbox" data-cust-scope="mainstream_only" ${scope.mainstream_only ? "checked" : ""}>
-          <span><strong>仅统计主目录作品</strong><small>排除视觉小说库条目, 仅统计主目录作品.</small></span>
+          <span><strong>仅统计主目录作品</strong><small>不包含视觉小说库.</small></span>
         </label>
       </section>
 
