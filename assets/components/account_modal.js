@@ -146,6 +146,13 @@ function normalizePlayniteItem(obj) {
   };
 }
 
+const firstArray = (...vals) => vals.find(Array.isArray) || [];
+const normRating = v => {
+  if (v == null || v === "") return null;
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= 1 && n <= 10 ? n : null;
+};
+
 function parseJsonImport(parsed) {
   const items = [];
   if (Array.isArray(parsed)) {
@@ -175,11 +182,11 @@ function parseJsonImport(parsed) {
     return { format: "json", items, warnings: [] };
   }
   if (!parsed || typeof parsed !== "object") throw new Error("JSON 内容格式无法识别.");
-  for (const aid of parsed.owned_steam || []) {
+  for (const aid of firstArray(parsed.owned_steam)) {
     const n = Number(Array.isArray(aid) ? aid[0] : aid);
     if (Number.isFinite(n) && n > 0) items.push({ store: "steam", ext_id: String(n), work_id: "", title: "", status: "owned" });
   }
-  for (const ms of parsed.owned_ms || []) {
+  for (const ms of firstArray(parsed.owned_ms)) {
     if (Array.isArray(ms) && ms.length >= 2) {
       items.push({ store: normalizeStoreKey(ms[0]), ext_id: String(ms[1]), work_id: "", title: "", status: "owned" });
     } else if (ms && typeof ms === "object") {
@@ -190,14 +197,14 @@ function parseJsonImport(parsed) {
     for (const mw of parsed.manual_works) {
       if (mw && mw.work_id) items.push({ store: normalizeStoreKey(mw.store), ext_id: String(mw.ext_id || ""), work_id: String(mw.work_id), share_mode: mw.share_mode || null, title: "", status: "manual_owned" });
     }
-  } else {
-    for (const [wid, stores] of Object.entries(parsed.manual_works || {})) {
+  } else if (parsed.manual_works && typeof parsed.manual_works === "object") {
+    for (const [wid, stores] of Object.entries(parsed.manual_works)) {
       for (const st of Array.isArray(stores) ? stores : [stores]) {
         items.push({ store: normalizeStoreKey(st), ext_id: "", work_id: wid, title: "", status: "manual_owned" });
       }
     }
   }
-  for (const w of parsed.works || parsed.items || parsed.entitlements || []) {
+  for (const w of firstArray(parsed.works, parsed.items, parsed.entitlements)) {
     if (!w || typeof w !== "object") continue;
     const stores = Array.isArray(w.stores) && w.stores.length ? w.stores : [w.store || w.platform || "other"];
     for (const st of stores) {
@@ -250,7 +257,7 @@ function parseCsvImport(text) {
         extPrefix: media.extPrefix,
         play_state: iState >= 0 ? mapPlayState(cols[iState]) : null,
         rating_10: rawRating != null && Number.isFinite(rawRating) ? rawRating : null,
-        note_short: iNote >= 0 ? String(cols[iNote] || "").slice(0, 280) : "",
+        note_short: iNote >= 0 ? String(cols[iNote] || "").replace(/^'(?=[=+\-@])/, "").slice(0, 280) : "",
         status: "owned",
       });
     }
@@ -293,10 +300,13 @@ export function parseImportText(rawText, formatHint = "auto") {
       work_id: wid || null,
       share_mode: it.share_mode || null,
       play_state: it.play_state || null,
-      rating_10: it.rating_10 ?? null,
+      rating_10: normRating(it.rating_10),
       note_short: it.note_short || "",
       status: wid && !it.ext_id ? "manual_owned" : (it.status || "owned"),
     });
+  }
+  if (!resolved.length) {
+    throw new Error("未识别到可导入的记录, 请检查文件格式或表头列名.");
   }
   if (resolved.length > MAX_IMPORT_ITEMS) {
     throw new Error(`共读取到 ${fmtNum(resolved.length)} 条记录, 超出单次 ${fmtNum(MAX_IMPORT_ITEMS)} 条上限, 请分批导入.`);
@@ -305,7 +315,8 @@ export function parseImportText(rawText, formatHint = "auto") {
 }
 
 function csvCell(val) {
-  const s = String(val ?? "");
+  let s = String(val ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
@@ -352,15 +363,15 @@ export function renderAccountTrigger(sessionOrState) {
     : st.mode === "viewing_public_profile"
       ? `<button type="button" class="acct-menu-item" data-acct-action="exit-public">${st.hasSavedBaseSession ? "返回我的收藏" : "返回公共目录"}</button>
          <button type="button" class="acct-menu-item" data-acct-open="auth">登录账号</button>`
-      : `<a class="acct-menu-item" href="#collection" data-acct-close-menu>查看试用收藏 <b>${fmtNum(st.userOwnedWorkIds.size)}</b></a>
-         <button type="button" class="acct-menu-item" data-acct-open="auth">登录保存记录</button>
+      : `<a class="acct-menu-item" href="#collection" data-acct-close-menu>查看预览收藏 <b>${fmtNum(st.userOwnedWorkIds.size)}</b></a>
+         <button type="button" class="acct-menu-item" data-acct-open="auth">登录后保存</button>
          <hr class="acct-menu-sep">
-         <button type="button" class="acct-menu-item" data-acct-action="exit-preview">退出试用</button>`;
+         <button type="button" class="acct-menu-item" data-acct-action="exit-preview">退出预览</button>`;
   return `<div class="acct-slot" id="account-slot">
-    <button type="button" class="acct-chip is-${esc(badge.tone)}" id="btn-acct-menu" aria-haspopup="menu" aria-expanded="false">
+    <button type="button" class="acct-chip is-${esc(badge.tone)}" id="btn-acct-menu" aria-controls="acct-menu" aria-expanded="false">
       ${avatar}<span class="acct-chip-name">${esc(badge.label)}</span><span class="acct-chip-caret" aria-hidden="true">▾</span>
     </button>
-    <div class="acct-menu" id="acct-menu" role="menu" hidden>
+    <div class="acct-menu" id="acct-menu" hidden>
       <div class="acct-menu-head"><strong>${esc(badge.label)}</strong><small>${esc(badge.sublabel)} · 已拥有 ${fmtNum(st.userOwnedWorkIds.size)} 部</small></div>
       ${menuItems}
     </div>
@@ -380,12 +391,12 @@ export function renderPublicProfileBanner(sessionOrState) {
   }
   if (st.mode === "preview_steam") {
     const name = st.previewSteam?.displayName || st.previewSteam?.steamId || "Steam";
-    return `<div class="acct-mode-banner is-preview" role="region" aria-label="Steam 试用提示">
+    return `<div class="acct-mode-banner is-preview" role="region" aria-label="Steam 预览提示">
       <div class="wrap acct-mode-banner-inner">
-        <span>正在试用「<strong>${esc(name)}</strong>」的 Steam 库 <small>(${fmtNum(st.userOwnedWorkIds.size)} 部)</small></span>
+        <span>正在预览「<strong>${esc(name)}</strong>」的 Steam 库 <small>(${fmtNum(st.userOwnedWorkIds.size)} 部)</small></span>
         <span class="acct-banner-actions">
-          <button type="button" class="acct-banner-link" data-acct-open="auth">登录保存</button>
-          <button type="button" class="acct-banner-btn" data-acct-action="exit-preview">退出试用</button>
+          <button type="button" class="acct-banner-link" data-acct-open="auth">登录后保存</button>
+          <button type="button" class="acct-banner-btn" data-acct-action="exit-preview">退出预览</button>
         </span>
       </div>
     </div>`;
@@ -398,15 +409,15 @@ export function renderCollectionGuestView(stats = {}) {
   return `<section class="coll-guest-card" aria-label="个人收藏引导">
     <p class="eyebrow">个人收藏</p>
     <h1>建立你的跨平台游戏收藏</h1>
-    <p class="coll-guest-lead">在 ${esc(totalWorks)} 部作品中记录各平台持有、游玩进度, 追踪获奖作品及未拥有史低.</p>
+    <p class="coll-guest-lead">在 ${esc(totalWorks)} 部作品中记录各平台的持有情况和游玩进度, 并追踪获奖作品和未拥有作品的历史最低价.</p>
     <div class="coll-guest-grid">
       <article class="coll-guest-tier is-primary">
-        <h2>Steam 一键登录</h2>
+        <h2>通过 Steam 登录</h2>
         <p>同步 Steam 游戏库, 跨设备保存各平台收藏及游玩清单.</p>
         <button type="button" class="acct-btn-primary" data-acct-action="login-steam">用 Steam 账号登录</button>
       </article>
       <article class="coll-guest-tier">
-        <h2>免登录试用</h2>
+        <h2>免登录预览</h2>
         <p>输入公开 Steam 主页链接或 Steam ID, 在当前浏览器预览收藏.</p>
         <button type="button" class="acct-btn-outline" data-acct-open="auth" data-acct-focus="steam-preview">输入公开 Steam ID</button>
       </article>
@@ -481,13 +492,13 @@ export function renderAuthModal(sessionOrState, options = {}) {
   const errHtml = st.error ? `<p class="acct-alert" role="alert">${esc(st.error)}</p>` : "";
   return `<dialog id="acct-auth-dialog" class="acct-dialog" aria-labelledby="acct-auth-title">
     <div class="acct-dialog-head">
-      <h2 id="acct-auth-title">登录或试用个人收藏</h2>
+      <h2 id="acct-auth-title">登录或预览个人收藏</h2>
       <button type="button" class="acct-close-btn" data-acct-close aria-label="关闭窗口">✕</button>
     </div>
     <div class="acct-dialog-body">
       ${errHtml}
       <section class="acct-tier is-featured">
-        <h3>1. Steam 一键登录</h3>
+        <h3>1. 通过 Steam 登录</h3>
         <p>同步 Steam 游戏库, 并保存各平台收藏及游玩进度.</p>
         <div class="acct-provider-row">
           <button type="button" class="acct-btn-primary" data-acct-action="login-steam" ${st.busy ? "disabled" : ""}>用 Steam 账号登录</button>
@@ -496,11 +507,11 @@ export function renderAuthModal(sessionOrState, options = {}) {
         </div>
       </section>
       <section class="acct-tier">
-        <h3>2. 免登录试用</h3>
+        <h3>2. 免登录预览</h3>
         <p>输入公开 Steam 主页链接或 Steam ID, 无需登录.</p>
         <form class="acct-inline-form" data-acct-form="steam-preview">
-          <input type="text" name="steam_id" id="acct-steam-preview-input" placeholder="例如：76561198… 或 steamcommunity.com/id/…" autocomplete="off" required>
-          <button type="submit" class="acct-btn-outline" ${st.busy ? "disabled" : ""}>${st.pendingAction === "preview_steam" ? "读取中…" : "开始试用"}</button>
+          <input type="text" name="steam_id" id="acct-steam-preview-input" value="${esc(options.steamId || "")}" placeholder="例如：76561198… 或 steamcommunity.com/id/…" autocomplete="off" required>
+          <button type="submit" class="acct-btn-outline" ${st.busy ? "disabled" : ""}>${st.pendingAction === "preview_steam" ? "读取中…" : "开始预览"}</button>
         </form>
       </section>
     </div>
@@ -518,12 +529,12 @@ export function renderManageModal(sessionOrState, activeTab = "import") {
       <button type="button" class="acct-close-btn" data-acct-close aria-label="关闭窗口">✕</button>
     </div>
     <div class="acct-dialog-tabs" role="tablist">
-      <button type="button" role="tab" data-acct-switch-tab="import" aria-selected="${activeTab === "import"}">导入 / 导出</button>
-      <button type="button" role="tab" data-acct-switch-tab="profile" aria-selected="${activeTab === "profile"}">公开收藏设置</button>
+      <button type="button" role="tab" id="acct-tab-import" aria-controls="acct-panel-import" data-acct-switch-tab="import" aria-selected="${activeTab === "import"}">导入 / 导出</button>
+      <button type="button" role="tab" id="acct-tab-profile" aria-controls="acct-panel-profile" data-acct-switch-tab="profile" aria-selected="${activeTab === "profile"}">公开收藏设置</button>
     </div>
     <div class="acct-dialog-body">
       ${errHtml}
-      <div class="acct-tab-panel" data-tab-panel="import"${activeTab === "import" ? "" : " hidden"}>
+      <div class="acct-tab-panel" role="tabpanel" id="acct-panel-import" aria-labelledby="acct-tab-import" data-tab-panel="import"${activeTab === "import" ? "" : " hidden"}>
         <div class="acct-subblock">
           <h3>导出当前收藏</h3>
           <p>导出收藏清单、游玩状态及评分.</p>
@@ -534,18 +545,18 @@ export function renderManageModal(sessionOrState, activeTab = "import") {
         </div>
         <div class="acct-subblock">
           <h3>导入外部清单</h3>
-          <p>支持 Playnite、Deku Deals、JSON 或 CSV 表格 (单次上限 ${fmtNum(MAX_IMPORT_ITEMS)} 条), 仅含游戏名时自动匹配.</p>
+          <p>支持 Playnite、Deku Deals、JSON 或 CSV 表格 (单次上限 ${fmtNum(MAX_IMPORT_ITEMS)} 条), 只有游戏名的条目会按名称自动匹配作品.</p>
           <details class="acct-switch-guide">
             <summary>Switch 清单导入说明</summary>
             <ol>
-              <li>从 Deku Deals 或 Playnite 导出 CSV / JSON 直接导入, 含 <code>Format=Digital/Physical</code> 时自动区分虚拟游戏卡和实体卡带.</li>
+              <li>从 Deku Deals 或 Playnite 导出的 CSV / JSON 可直接导入. 若含 <code>Format=Digital/Physical</code> 列, 会自动区分虚拟游戏卡和实体卡带.</li>
               <li>单部作品可在作品页直接勾选「Switch 数字版 · 虚拟游戏卡」或「Switch 实体卡带」.</li>
-              <li>自建 CSV 首行写 <code>title,platform,format,play_state</code> (如 <code>塞尔达传说 旷野之息,Nintendo Switch,Physical,completed</code>).</li>
+              <li>自制 CSV 的第一行写表头 <code>title,platform,format,play_state</code> (如 <code>塞尔达传说 旷野之息,Nintendo Switch,Physical,completed</code>).</li>
             </ol>
           </details>
           <form class="acct-import-form" data-acct-form="import">
             <div class="acct-file-row">
-              <input type="file" id="acct-import-file" accept=".json,.csv,application/json,text/csv">
+              <input type="file" id="acct-import-file" aria-label="选择要导入的文件" accept=".json,.csv,application/json,text/csv">
               <select name="format" aria-label="导入格式">
                 <option value="auto">自动识别格式</option><option value="playnite">Playnite JSON</option>
                 <option value="json">通用 JSON</option><option value="csv">CSV 表格 (含 Deku Deals)</option>
@@ -553,13 +564,13 @@ export function renderManageModal(sessionOrState, activeTab = "import") {
             </div>
             <textarea name="payload" id="acct-import-text" rows="5" placeholder="可直接粘贴 JSON / CSV 内容, 或通过上方按钮选择文件…"></textarea>
             <div class="acct-import-foot">
-              <small id="acct-import-preview" class="muted">尚未读取文件</small>
+              <small id="acct-import-preview" class="muted" role="status">尚未读取文件</small>
               <button type="submit" class="acct-btn-primary" ${st.busy ? "disabled" : ""}>${st.pendingAction === "import_collection" ? "导入中…" : "确认导入"}</button>
             </div>
           </form>
         </div>
       </div>
-      <div class="acct-tab-panel" data-tab-panel="profile"${activeTab === "profile" ? "" : " hidden"}>
+      <div class="acct-tab-panel" role="tabpanel" id="acct-panel-profile" aria-labelledby="acct-tab-profile" data-tab-panel="profile"${activeTab === "profile" ? "" : " hidden"}>
         <form class="acct-profile-form" data-acct-form="profile">
           <label class="acct-check-row">
             <input type="checkbox" name="is_public_profile" ${user.is_public_profile ? "checked" : ""}>
@@ -567,7 +578,7 @@ export function renderManageModal(sessionOrState, activeTab = "import") {
           </label>
           <label class="acct-field">
             <span>公开主页短址</span>
-            <input type="text" name="handle" value="${esc(handle)}" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{2,29}" placeholder="例如：alice-games" autocomplete="off">
+            <input type="text" name="handle" value="${esc(handle)}" pattern="[a-zA-Z0-9][a-zA-Z0-9_\\-]{2,29}" placeholder="例如：alice-games" autocomplete="off">
             <small>主页链接：<code id="acct-handle-preview">${esc(handle ? `#u/${handle}` : "#u/<你的短址>")}</code></small>
           </label>
           <label class="acct-field">
@@ -575,7 +586,7 @@ export function renderManageModal(sessionOrState, activeTab = "import") {
             <input type="text" name="display_name" value="${esc(user.display_name || "")}" maxlength="60" placeholder="用于公开收藏页标题">
           </label>
           <div class="acct-import-foot">
-            <small class="muted" id="acct-profile-status"></small>
+            <small class="muted" id="acct-profile-status" role="status"></small>
             <button type="submit" class="acct-btn-primary" ${st.busy ? "disabled" : ""}>保存设置</button>
           </div>
         </form>
@@ -654,7 +665,7 @@ async function handleAccountAction(action, session, callbacks) {
   } else if (action === "sync") {
     try { await session.syncLibrary(); refresh(); } catch { openAuthModal(session, { providers: callbacks.providers }); }
   } else if (action === "logout") {
-    await session.logout();
+    try { await session.logout(); } catch { /* local state cleared in logout finally */ }
     closeAccountModals();
     refresh();
   } else if (action === "export-json" || action === "export-csv") {
@@ -662,8 +673,23 @@ async function handleAccountAction(action, session, callbacks) {
     const data = callbacks.getExportData?.() || { works: [], userWorkStatus: session.getActiveUserWorkStatus() };
     const text = serializeCollectionExport(data.works, data.userWorkStatus, fmt);
     const mime = fmt === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
-    triggerFileDownload(text, `ludex-collection-${new Date().toISOString().slice(0, 10)}.${fmt}`, mime);
+    const d = new Date();
+    const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    triggerFileDownload(text, `ludex-collection-${ymd}.${fmt}`, mime);
   }
+}
+
+function showBarError(el, err) {
+  const bar = el.closest("[data-work-coll]");
+  if (!bar) return;
+  let msg = bar.querySelector(".work-coll-err");
+  if (!msg) {
+    msg = document.createElement("p");
+    msg.className = "work-coll-err";
+    msg.setAttribute("role", "alert");
+    bar.append(msg);
+  }
+  msg.textContent = err?.message || "保存失败, 请稍后重试.";
 }
 
 async function handleWorkBarClick(target, session, callbacks) {
@@ -681,7 +707,7 @@ async function handleWorkBarClick(target, session, callbacks) {
         revoked: storeBtn.dataset.wcOwned === "1",
       });
       callbacks.onRouteRefresh?.();
-    } finally { storeBtn.disabled = false; }
+    } catch (err) { showBarError(storeBtn, err); } finally { storeBtn.disabled = false; }
     return true;
   }
   const stateBtn = target.closest("[data-wc-state]");
@@ -694,20 +720,35 @@ async function handleWorkBarClick(target, session, callbacks) {
     try {
       await session.setWorkStatus(wid, { play_state: nextState, rating_10: cur?.rating_10 ?? null, note_short: cur?.note_short || "" });
       callbacks.onRouteRefresh?.();
-    } finally { stateBtn.disabled = false; }
+    } catch (err) { showBarError(stateBtn, err); } finally { stateBtn.disabled = false; }
     return true;
   }
   return false;
 }
 
 async function handleAccountFormSubmit(form, session, callbacks) {
+  if (form.dataset.pending === "1") return;
+  const btn = form.querySelector('button[type="submit"]');
+  form.dataset.pending = "1";
+  if (btn) btn.disabled = true;
+  try {
+    await runAccountForm(form, session, callbacks);
+  } finally {
+    delete form.dataset.pending;
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function runAccountForm(form, session, callbacks) {
   const kind = form.dataset.acctForm;
   if (kind === "steam-preview") {
     try {
       await session.previewSteamLibrary(form.elements.steam_id?.value || "");
       closeAccountModals();
       callbacks.onRouteRefresh?.();
-    } catch { openAuthModal(session, { focus: "steam-preview", providers: callbacks.providers }); }
+    } catch {
+      openAuthModal(session, { focus: "steam-preview", providers: callbacks.providers, steamId: form.elements.steam_id?.value || "" });
+    }
   } else if (kind === "import") {
     const preview = document.getElementById("acct-import-preview");
     try {
@@ -721,8 +762,8 @@ async function handleAccountFormSubmit(form, session, callbacks) {
     try {
       await session.updateProfileSettings({
         is_public_profile: Boolean(form.elements.is_public_profile?.checked),
-        handle: form.elements.handle?.value || "",
-        display_name: form.elements.display_name?.value || "",
+        handle: (form.elements.handle?.value || "").trim().toLowerCase(),
+        display_name: (form.elements.display_name?.value || "").trim(),
       });
       if (statusEl) statusEl.textContent = "已保存设置.";
       callbacks.onRouteRefresh?.();
@@ -778,12 +819,16 @@ export function bindAccountModal(sessionOrNull = defaultSession, callbacks = {})
     if (e.target.matches("#acct-import-file")) {
       const file = e.target.files?.[0];
       if (!file) return;
-      const text = await file.text();
+      const preview = document.getElementById("acct-import-preview");
+      let text = "";
+      try { text = await file.text(); } catch {
+        if (preview) preview.textContent = "文件读取失败, 请重新选择.";
+        return;
+      }
       const area = document.getElementById("acct-import-text");
       if (area) area.value = text;
-      const preview = document.getElementById("acct-import-preview");
       try {
-        const parsed = parseImportText(text, "auto");
+        const parsed = parseImportText(text, e.target.form?.elements.format?.value || "auto");
         const titleHint = parsed.matchedByTitle ? ` (含 ${fmtNum(parsed.matchedByTitle)} 条按游戏名匹配)` : "";
         if (preview) preview.textContent = `已识别 ${parsed.format.toUpperCase()} 格式, 共 ${fmtNum(parsed.totalParsed)} 条可导入记录${titleHint}.`;
       } catch (err) { if (preview) preview.textContent = err.message; }
@@ -795,7 +840,7 @@ export function bindAccountModal(sessionOrNull = defaultSession, callbacks = {})
       try {
         await session.setWorkStatus(wid, { play_state: cur?.play_state || null, rating_10: e.target.value ? Number(e.target.value) : null, note_short: cur?.note_short || "" });
         callbacks.onRouteRefresh?.();
-      } finally { e.target.disabled = false; }
+      } catch (err) { showBarError(e.target, err); } finally { e.target.disabled = false; }
     }
   });
 

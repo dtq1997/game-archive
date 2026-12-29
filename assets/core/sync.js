@@ -3,6 +3,7 @@ import {
   mainWorks, releaseById, bootstrap, makeReleaseId, setOwnershipHook
 } from "./data.js";
 import { EDGE } from "./regional.js";
+import { defaultSession, canMutateCollection, onSessionChange } from "./session.js";
 
 const NON_BASE_KINDS = new Set(["demo", "soundtrack", "dlc", "dlc_minor", "dlc_substantive", "other"]);
 
@@ -11,6 +12,10 @@ let syncStamp = "";
 let syncSeq = 0;
 let resetTimer = null;
 let latestDelta = null;
+
+// Only apply sync delta while authenticated as self; drop on logout so lazy loads stay clean.
+const activeDelta = () => (canMutateCollection() ? latestDelta : null);
+onSessionChange(s => { if (!s.user) latestDelta = null; });
 
 export const getSyncStamp = () => syncStamp;
 export const getSyncSeq = () => syncSeq;
@@ -78,7 +83,8 @@ function applyWorksDelta(delta) {
       const hadAny = w.ownVers.length > 0;
       const hadSteam = w.ownVers.some(v => v[0] === "steam");
       const before = w.vers.length;
-      w.vers = w.vers.filter(v => !(v[0] === "steam" && v[8] === "owned" && (!v[10] || String(v[10]) === String(aid))));
+      w.vers = w.vers.filter(v => !(v[0] === "steam" && v[8] === "owned"
+        && (String(v[10] || "") === String(aid) || (!v[10] && w.stAll.length <= 1))));
       if (w.vers.length !== before) {
         w.ownVers = w.vers.filter(v => v[8] === "owned");
         w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
@@ -171,7 +177,7 @@ function applyWorksDelta(delta) {
   return changed;
 }
 
-function reconcileReleases(delta = latestDelta) {
+function reconcileReleases(delta = activeDelta()) {
   if (!delta || !releaseById.size) return;
   for (const aid of delta.steamRevoked) {
     const rel = releaseById.get(`steam:app:${aid}`);
@@ -204,7 +210,7 @@ function reconcileReleases(delta = latestDelta) {
   }
 }
 
-function reconcileCollection(delta = latestDelta) {
+function reconcileCollection(delta = activeDelta()) {
   if (!delta || !COLLECTION?.offers) return;
   const revokedRids = new Set();
   for (const aid of delta.steamRevoked) revokedRids.add(`steam:app:${aid}`);
@@ -259,7 +265,7 @@ function reconcileCollection(delta = latestDelta) {
   }
 }
 
-function reconcileWorkOffers(offers, delta = latestDelta) {
+function reconcileWorkOffers(offers, delta = activeDelta()) {
   if (!delta || !Array.isArray(offers)) return offers;
   return offers.map(o => {
     if (o.store === "steam" && o.ext && !String(o.ext).startsWith("b:")) {
@@ -281,6 +287,13 @@ setOwnershipHook({ reconcileCollection, reconcileReleases, reconcileWorkOffers }
 
 export async function triggerSync(onRefresh) {
   if (syncing) return;
+  const authToken = defaultSession.getAuthToken() || "";
+  if (!authToken || !canMutateCollection()) {
+    if (resetTimer) clearTimeout(resetTimer);
+    updateButtons("err", "请先登录");
+    resetTimer = setTimeout(() => { resetTimer = null; updateButtons("idle"); }, 2800);
+    return;
+  }
   syncing = true;
   if (resetTimer) {
     clearTimeout(resetTimer);
@@ -288,10 +301,7 @@ export async function triggerSync(onRefresh) {
   }
   updateButtons("busy", "正在同步…");
   try {
-    let authToken = "";
-    try { authToken = localStorage.getItem("ga_v3_auth_token") || ""; } catch {}
-    const headers = { "Content-Type": "application/json" };
-    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` };
     const resp = await fetch(`${EDGE}sync-owned`, {
       method: "POST",
       headers,
@@ -305,6 +315,10 @@ export async function triggerSync(onRefresh) {
     if (data?.ok === false && !steamOk && !gogOk) throw new Error("sync incomplete");
     if (data.synced_at) syncStamp = String(data.synced_at).slice(0, 16).replace("T", " ");
     await bootstrap();
+    if (defaultSession.getAuthToken() !== authToken || !canMutateCollection()) {
+      updateButtons("idle");
+      return;
+    }
     latestDelta = parseDelta(data);
     applyWorksDelta(latestDelta);
     reconcileReleases(latestDelta);
@@ -313,7 +327,7 @@ export async function triggerSync(onRefresh) {
     const addedCnt = (data.newly_added || []).length;
     if (typeof onRefresh === "function") await onRefresh();
     const msg = data?.ok === false
-      ? (addedCnt > 0 ? `✓ 新增 ${addedCnt} 项 (部分)` : (!steamOk ? "✓ GOG 已同步" : "✓ Steam 已同步"))
+      ? (addedCnt > 0 ? `✓ 新增 ${addedCnt} 项, 部分未同步` : (!steamOk ? "✓ 仅 GOG 已同步" : "✓ 仅 Steam 已同步"))
       : (addedCnt > 0 ? `✓ 新增 ${addedCnt} 项` : "✓ 已是最新");
     updateButtons("ok", msg);
     resetTimer = setTimeout(() => { resetTimer = null; updateButtons("idle"); }, 2800);

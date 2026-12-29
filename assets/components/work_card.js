@@ -36,7 +36,7 @@ export async function loadHeaders(main) {
   }
   for (const node of nodes) {
     const url = headers.get(node.dataset.steamCover);
-    if (!url || !node.isConnected) continue;
+    if (!url || !node.isConnected || node.querySelector("img")) continue;
     const img = new Image();
     img.alt = "";
     img.loading = "lazy";
@@ -49,7 +49,7 @@ document.addEventListener("error", e => {
   if (e.target.matches?.(".cover img, .series-thumb img")) e.target.remove();
 }, true);
 
-export const ownedMark = (status) => status === "owned" ? `<span class="owned">${icon("check")}已拥有</span>` : status === "borrowed_family" ? "家庭借入" : "";
+export const ownedMark = (status) => status === "owned" ? `<span class="owned">${icon("check")}已拥有</span>` : status === "borrowed_family" ? "家庭共享借入" : "";
 
 function playtimeBadge(w) {
   if ((w.ptMode === 1 || w.ptMode === 2 || w.ptMode === 3) && w.ptMain > 0) {
@@ -126,15 +126,15 @@ export function workCard(w, result, options = {}) {
     ? `<span class="card-own-line">${esc(line(CATALOG.stores[selected[0]], acquisition(selected[4], selected[5])))}${shareTag}</span>`
     : `<span class="card-own-line">${mark}${shareTag}</span>`;
   const awardBadge = w.wins > 0
-    ? `<span class="badge-win" title="${w.wins} 次获奖 · ${w.noms} 条荣誉记录">🏆 ${w.wins}</span>`
+    ? `<span class="badge-win" title="获奖 ${w.wins} 次 · 共 ${w.noms} 条荣誉记录">🏆 ${w.wins}</span>`
     : w.noms > 0
-      ? `<span class="badge-nom" title="${w.noms} 条荣誉记录">提名</span>`
+      ? `<span class="badge-nom" title="共 ${w.noms} 条荣誉记录">入围</span>`
       : "";
   const genresTxt = w.genres.slice(0, 2).join(" / ");
   const platsTxt = shortPlatforms(w.plats.slice(0, 3));
   const extra = options.note?.(w);
   const selection = { ...result.selection };
-  if (scoped && price) Object.assign(selection, { store: price.store, offer: price.offerId, reg: price.reg });
+  if (scoped && price) Object.assign(selection, { store: price.store, offer: price.offerId ?? price.steamId, reg: price.reg });
   const hist = price?.discPct > 0 && price?.finalVal > 0 ? low(price) : null;
   const isHistLow = Boolean(hist && price.finalVal <= hist[0]);
   const priceHtml = showPrice && price
@@ -161,7 +161,7 @@ export function releaseCard(r, batch) {
   const priceHtml = renderPrice(p, { url, showOrig: true, histLow: isHistLow })
     || (url ? `<a class="card-store-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(CATALOG.stores[r.store] || "商店")} <span class="price-ext" aria-hidden="true">↗</span></a>` : "");
   const parent = r.primaryWork && r.primaryWork.title !== r.name
-    ? `<a class="card-parent-link" href="${to("work", r.primaryWork.id)}">所属：${esc(r.primaryWork.title)}</a>`
+    ? `<a class="card-parent-link" href="${to("work", r.primaryWork.id)}">所属作品: ${esc(r.primaryWork.title)}</a>`
     : "";
   const sub = line(shortPlatforms(r.systems), SHARE_LABELS[r.shareMode]);
   return `<article class="card">

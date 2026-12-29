@@ -6,6 +6,7 @@ import { releasePriceInfo } from "./prices.js";
 import { commercialPrices, releaseSearchText, resolveTaxonFilterKey } from "./data.js";
 import { firstSetVal, hasAnyNegWorkFilter, priceMatch, matchesMpSets, matchesNegWorkVeto, matchesSingleWorkPreds, matchesYearFilter } from "./predicates.js";
 import { hasObtainableStore, isSteamUnavailableInReg } from "./offers.js";
+import { normalizeStoreKey } from "./overlay.js";
 
 export const VALID_RKINDS = ["game", "dlc_substantive", "dlc", "soundtrack", "bundle", "dlc_minor", "demo", "other"];
 
@@ -67,6 +68,8 @@ export function parseFacetsFromParams(viewName, params) {
     xdurs: splitCsvSet(params.get("xdur")),
     reaches: splitCsvSet(params.get("reach")),
     xreaches: splitCsvSet(params.get("xreach")),
+    scales: splitCsvSet(params.get("scale")),
+    xscales: splitCsvSet(params.get("xscale")),
 
     stores: splitCsvSet(params.get("store")),
     xstores: splitCsvSet(params.get("xstore")),
@@ -155,7 +158,7 @@ export function parseFacetsFromParams(viewName, params) {
   // Ensure disjoint positive vs negative within each facet (negative wins if both supplied)
   for (const [pos, neg] of [
     [f.rkinds, f.xrkinds], [f.awards, f.xawards], [f.seriesSet, f.xseries], [f.gseriesSet, f.xgseries], [f.doms, f.xdoms],
-    [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.durs, f.xdurs], [f.reaches, f.xreaches], [f.stores, f.xstores],
+    [f.quals, f.xquals], [f.resSet, f.xres], [f.genres, f.xgenres], [f.years, f.xyears], [f.durs, f.xdurs], [f.reaches, f.xreaches], [f.scales, f.xscales], [f.stores, f.xstores],
     [f.langs, f.xlangs], [f.drms, f.xdrms], [f.prods, f.xprods], [f.avails, f.xavails], [f.deals, f.xdeals], [f.owns, f.xowns], [f.mps, f.xmps], [f.systems, f.xsystems],
   ]) {
     for (const x of neg) pos.delete(x);
@@ -175,6 +178,7 @@ export function syncSingleFacetMirrors(f) {
   f.year = firstSetVal(f.years);
   f.dur = firstSetVal(f.durs);
   f.reach = firstSetVal(f.reaches);
+  f.scale = firstSetVal(f.scales);
   f.store = firstSetVal(f.stores);
   f.prod = firstSetVal(f.prods);
   f.avail = firstSetVal(f.avails);
@@ -191,7 +195,7 @@ export function releaseFilter(f) {
     if (om === "owned") return rel.ownSt === "owned";
     if (om === "unowned") return rel.ownSt !== "owned";
     if (om === "borrowed") return rel.ownSt === "borrowed_family";
-    if (om === "share_any") return rel.ownSt === "owned" && rel.shareMode !== "none";
+    if (om === "share_any") return rel.ownSt === "owned" && ["steam_family", "switch_virtual_card", "gog_drm_free"].includes(rel.shareMode);
     if (om === "steam_family") return rel.ownSt === "owned" && rel.shareMode === "steam_family";
     if (om === "switch_card") return rel.ownSt === "owned" && rel.shareMode === "switch_virtual_card";
     if (om === "gog_drm_free") return rel.ownSt === "owned" && rel.shareMode === "gog_drm_free";
@@ -226,9 +230,9 @@ export function releaseFilter(f) {
   const xRelNatureTags = [...f.xgenres].filter(t => t.startsWith("rel."));
   const workOnlyGenres = new Set([...f.genres].filter(t => !t.startsWith("rel.")));
   const workOnlyXGenres = new Set([...f.xgenres].filter(t => !t.startsWith("rel.")));
-  const hasPosWorkFilter = Boolean(f.drms.size || f.langs.size || f.awards.size || f.seriesSet.size || f.gseriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size || f.durs.size || f.reaches.size);
+  const hasPosWorkFilter = Boolean(f.drms.size || f.langs.size || f.awards.size || f.seriesSet.size || f.gseriesSet.size || f.doms.size || f.quals.size || f.resSet.size || workOnlyGenres.size || f.durs.size || f.reaches.size || f.scales.size);
   const posWorkOnly = hasPosWorkFilter
-    ? { ...f, xdrms:new Set(), xlangs:new Set(), genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xgseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set(), xdurs: new Set(), xreaches: new Set() }
+    ? { ...f, xdrms:new Set(), xlangs:new Set(), genres: workOnlyGenres, xawards: new Set(), xseries: new Set(), xgseries: new Set(), xdoms: new Set(), xquals: new Set(), xres: new Set(), xgenres: new Set(), xdurs: new Set(), xreaches: new Set(), xscales: new Set() }
     : null;
   const negWorkOnly = { ...f, xgenres: workOnlyXGenres };
   const hasNegWork = hasAnyNegWorkFilter(negWorkOnly);
@@ -343,8 +347,8 @@ import { sortWorks, workPriceLookup, rebuildSwitchOrdAnchors } from "./sort.js";
 
 function purchasesForOffers(versions,offers) {
   return versions.filter(v => v[0]==="steam"
-    ? offers.stAll.some(([id])=>String(id)===v[10])
-    : offers.msAll.some(([store,id])=>store===v[0] && String(id)===v[10]));
+    ? offers.stAll.some(([id])=>String(id)===String(v[10] ?? ""))
+    : offers.msAll.some(([store,id])=>normalizeStoreKey(store)===normalizeStoreKey(v[0]) && String(id)===String(v[10] ?? "")));
 }
 
 export function withoutPrices(p) {

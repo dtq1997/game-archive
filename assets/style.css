@@ -1541,3 +1541,74 @@ footer.colophon {
   .addon-row {flex-wrap:wrap}
   .addon-end {margin-left:auto}
 }
+
+/* Round 47: Work Spectrum Profile (4 Parallel Axes), 6-Axis Honor Hexagon & Entity Honors */
+.spectrum-panel {
+  display:grid;
+  grid-template-columns:repeat(2, minmax(0, 1fr));
+  gap:12px 20px;
+  padding:14px 16px;
+  background:var(--surface, #fffefa);
+  border:1px solid var(--line);
+  border-radius:8px;
+}
+.spec-row {display:flex;flex-direction:column;gap:6px;min-width:0}
+.spec-row.is-missing {opacity:.62}
+.spec-head {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px}
+.spec-name {font-weight:600;color:var(--ink)}
+.spec-val-link {font-size:12.5px;font-weight:600;color:var(--green);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spec-val-link:hover {text-decoration:underline;text-underline-offset:3px}
+.spec-val-muted {font-size:12px;color:var(--soft)}
+.spec-track {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px}
+.spec-track.is-open {display:flex;align-items:center}
+.spec-open-pill {display:inline-block;padding:2px 9px;border-radius:10px;background:var(--paper);border:1px solid var(--line);font-size:11.5px;color:var(--soft)}
+.spec-pole {font-size:11px;color:var(--soft);white-space:nowrap}
+.spec-rail {position:relative;height:14px;display:flex;align-items:center}
+.spec-rail-line {width:100%;height:2px;background:var(--line);border-radius:2px}
+.spec-tick {position:absolute;top:50%;width:6px;height:6px;border-radius:50%;background:var(--paper);border:1.5px solid #c9c3b6;transform:translate(-50%,-50%)}
+.spec-tick.is-active {border-color:var(--green);background:var(--green)}
+.spec-dot {position:absolute;top:50%;width:11px;height:11px;border-radius:50%;background:var(--green);border:2px solid var(--surface, #fffefa);box-shadow:0 0 0 1.5px var(--green);transform:translate(-50%,-50%)}
+
+.honor-hex-wrap {
+  display:flex;
+  align-items:center;
+  gap:18px;
+  padding:14px 16px;
+  margin-bottom:18px;
+  background:var(--surface, #fffefa);
+  border:1px solid var(--gold-line);
+  border-radius:8px;
+}
+.honor-hex-svg {flex:0 0 auto;max-width:100%;height:auto}
+.hex-ring {fill:none;stroke:#e5decb;stroke-width:1}
+.hex-spoke {stroke:#ebe5d5;stroke-width:1}
+.hex-poly-nom {fill:rgba(140,98,27,.13);stroke:#b89249;stroke-width:1.4;stroke-linejoin:round}
+.hex-poly-win {fill:rgba(140,98,27,.30);stroke:var(--gold);stroke-width:2;stroke-linejoin:round}
+.hex-dot-nom {fill:#b89249}
+.hex-dot-win {fill:var(--gold);stroke:#fffefa;stroke-width:1}
+.hex-lbl {font-size:11px;fill:#7b756b;font-family:var(--sans)}
+.hex-lbl.is-hit {fill:var(--ink);font-weight:600}
+.honor-hex-meta {flex:1 1 200px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.honor-hex-title {font-size:14px;font-weight:700;color:var(--ink)}
+.honor-hex-title small {font-weight:400;color:var(--soft);margin-left:6px;font-size:12px}
+.honor-hex-legend {display:flex;flex-wrap:wrap;gap:12px;font-size:11.5px;color:var(--soft)}
+.honor-hex-legend span {display:inline-flex;align-items:center;gap:5px}
+.hex-sw-win, .hex-sw-nom {display:inline-block;width:10px;height:10px;border-radius:2px}
+.hex-sw-win {background:rgba(140,98,27,.42);border:1.5px solid var(--gold)}
+.hex-sw-nom {background:rgba(140,98,27,.15);border:1.5px solid #b89249}
+.honor-hex-stats {display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:5px 12px;font-size:12px}
+.hex-stat-item {display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-bottom:1px dashed var(--line)}
+.hex-stat-item span {color:var(--soft)}
+.hex-stat-item strong {color:var(--ink);font-weight:600;white-space:nowrap}
+.spectrum-note, .honor-hex-note {margin:8px 0 0;font-size:11.5px;color:var(--soft);line-height:1.5}
+
+.nominee-ent-link {font-size:12px;color:var(--green);margin-left:5px;white-space:nowrap}
+.nominee-ent-link:hover {text-decoration:underline;text-underline-offset:2px}
+.entity-honors .record {padding:8px 0}
+
+@media(max-width:720px){
+  .spectrum-panel {grid-template-columns:1fr;gap:12px;padding:12px}
+  .honor-hex-wrap {flex-direction:column;align-items:stretch;gap:10px;padding:12px}
+  .honor-hex-svg {align-self:center;width:236px;height:200px}
+  .honor-hex-stats {grid-template-columns:1fr}
+}

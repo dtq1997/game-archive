@@ -5,6 +5,7 @@ import { path, to, change } from "../core/router.js";
 import { parseFacetsFromParams, priceFilter, workResults } from "../core/filter.js";
 import { page, tabs, tokens, section, select, searchInput, heading } from "../components/ui.js";
 import { renderRichInline } from "../components/profile.js";
+import { honorHexagon } from "../components/spectrum.js";
 import { countOwnedForIds } from "../core/overlay.js";
 import { getActiveOwnedWorkIds, isGuest } from "../core/session.js";
 
@@ -12,7 +13,7 @@ const names = { awards: "历届奖项", pools: "展映选集", resources: "典�
 const seriesKeys = { awards: "series", pools: "pool", resources: "rseries" };
 const results = { win_only: ["winner", "inductee"], top3: ["winner", "inductee", "runner_up", "third_place"], finalist: ["finalist"], mention: ["honorable_mention", "jury_selection"], ranked: ["ranked"] };
 const completeness = { complete: "名单完整", winners_complete: "获奖名单完整", partial: "收录部分奖项", upcoming: "已公布入围 · 待颁奖" };
-const tracks = { "Compo 单人组": "Compo 单人组 (48 小时独立创作)", "Jam 团队组": "Jam 团队组 (72 小时开放创作)", "Extra 扩展组": "Extra 扩展组", other: "其他组别" };
+const tracks = { "Compo 单人组": "Compo 单人组 (48 小时独立创作)", "Jam 团队组": "Jam 组 (72 小时, 可单人或组队)", "Extra 扩展组": "Extra 扩展组", other: "其他组别" };
 const otherChannels = ["itch", "gog", "epic", "nintendo_eshop", "playstation_store", "xbox_store", "web_free", "mobile", "vn_store", "ea_app", "ubisoft_store"]
   .reduce((mask, k) => mask | ACQ_STORE_BITS[k], 0);
 
@@ -38,21 +39,76 @@ function sourceOf(view, d, row) {
   if (view !== "awards") return d.series[row[0]];
   return d.byId.get(d.editions[row[0]][1]);
 }
+function entityRoute(entId) {
+  if (!entId) return "";
+  if (entId.startsWith("agent:person:")) return to("person", entId);
+  if (entId.startsWith("agent:studio:") || entId.startsWith("agent:publisher:")) return to("company", entId);
+  if (entId.startsWith("series:")) return to("series", entId);
+  return "";
+}
+
+function entityLinkLabel(entId, kind, note) {
+  if (!entId) return "";
+  if (entId.startsWith("agent:person:")) {
+    const m = /^([^()（）：:]+?)(?:\s+(?:as|for|in)\b|\s*[(（：:]|$)/i.exec(note || "");
+    const cand = m?.[1]?.trim();
+    return cand && cand.length >= 2 && cand.length <= 40 ? cand : "创作者档案";
+  }
+  if (entId.startsWith("agent:studio:") || entId.startsWith("agent:publisher:")) {
+    return kind === "hardware" ? "厂商档案" : "公司档案";
+  }
+  if (entId.startsWith("series:")) return "系列档案";
+  return "";
+}
+
+export function entityHonors(headingTitle, rows) {
+  if (!Array.isArray(rows) || !rows.length) return "";
+  const serName = new Map((CATALOG?.award_series_list || []).map(s => [s.id, s.short || s.name]));
+  const winCnt = rows.filter(r => !r[7] && results.win_only.includes(r[4])).length;
+  const sub = winCnt ? `${rows.length} 条 · 获奖 ${winCnt}` : `${rows.length} 条`;
+  const renderRow = r => {
+    const [eid, sid, yr, catZh, res, place, tied, revoked, url, note, wid, wtitle] = r;
+    const isWin = !revoked && results.win_only.includes(res);
+    const info = line(catZh, place && "第 " + place + " 名", RESULT_LABELS[res] || res, revoked && "已撤销");
+    const remark = line(note, tied && "并列");
+    const target = path("awards", { series: sid, edition: eid });
+    const wLink = !wid || !wtitle ? "" : /^work:(proj|ost)-/.test(wid) ? ` · ${esc(wtitle)}` : ` · <a href="${to("work", wid)}">${esc(wtitle)}</a>`;
+    return `<article class="record${isWin ? " is-win" : ""}"><div><a href="${esc(target)}">${esc(line(serName.get(sid) || sid, yr))}</a></div>
+      <div>${isWin ? `<b class="rec-win">${esc(info)}</b>` : esc(info)}${wLink}${remark ? `<small>${esc(remark)}</small>` : ""}</div>${external(url, "来源")}</article>`;
+  };
+  const sortedRows = [...rows].sort((a, b) => {
+    const ra = a[7] ? 9 : (RESULT_RANK[a[4]] ?? 5);
+    const rb = b[7] ? 9 : (RESULT_RANK[b[4]] ?? 5);
+    return ra - rb || (b[2] || 0) - (a[2] || 0);
+  });
+  const items = sortedRows.map(renderRow);
+  const visible = items.slice(0, 10).join("");
+  const tail = items.length > 10
+    ? `<details class="honor-more"><summary>展开其余 ${items.length - 10} 条记录</summary>${items.slice(10).join("")}</details>`
+    : "";
+  return section(`${headingTitle} <small>${sub}</small>`, `<div class="entity-honors">${visible}${tail}</div>`);
+}
+
 function record(view, d, r, compact = false, releaseId = "", ctx = null) {
   const source = sourceOf(view, d, r);
   const ed = view === "awards" && d.editions[r[0]];
+  const entId = ed ? r[16] : "";
+  const entHref = entityRoute(entId);
   const [wid, title, year, info, remark, url] = ed ?
     [r[5], r[6], ed[2], line(r[1], r[9] && "第 " + r[9] + " 名", RESULT_LABELS[r[8]], r[15] && "已撤销"), line(r[7], r[11], r[10] && "并列"), r[12] || ed[9]] :
     view === "pools" ? [r[6], r[4], r[1], line(r[2], r[3] && "第 " + r[3] + " 名", r[5]), r[7], r[8]] :
     [r[9], r[10], r[5], line(RES_GROUP_LABELS[source?.group], r[2], r[3], r[4]), r[8], r[6]];
   // Project and soundtrack records have no standalone work page.
   const linked = wid && !/^work:(proj|ost)-/.test(wid);
-  const link = linked ? `<a href="${to("work", wid)}">${esc(title)}</a>` : esc(title);
+  const link = linked
+    ? `<a href="${to("work", wid)}">${esc(title)}</a>`
+    : entHref ? `<a href="${entHref}">${esc(title)}</a>` : esc(title);
+  const dualEnt = linked && entHref ? ` <a class="nominee-ent-link" href="${entHref}">${esc(entityLinkLabel(entId, r[4], r[7]))} ›</a>` : "";
   const target = ctx ? change(ctx, { series: source.id, edition: ed[0], year: null }) :
     path(view, { [seriesKeys[view]]: source.id, ...(ed ? { edition: ed[0] } : {}) });
   const isWin = ed && !r[15] && results.win_only.includes(r[8]);
   return `<article class="record${isWin ? " is-win" : ""}"><div><a href="${esc(target)}">${esc(line(source.short || source.name, year))}</a></div>
-    <div>${compact ? "" : `<strong>${link}</strong>`}${isWin ? `<b class="rec-win">${esc(info)}</b>` : esc(info)}${ed && r[14] && !releaseId ? ` <a href="${to("release", r[14])}">参评版本</a>` : ""}${remark ? `<small>${esc(remark)}</small>` : ""}</div>${external(url, "来源")}</article>`;
+    <div>${compact ? "" : `<strong>${link}</strong>`}${isWin ? `<b class="rec-win">${esc(info)}</b>` : esc(info)}${dualEnt}${ed && r[14] && !releaseId ? ` <a href="${to("release", r[14])}">参评版本</a>` : ""}${remark ? `<small>${esc(remark)}</small>` : ""}</div>${external(url, "来源")}</article>`;
 }
 
 function honorSubgroup(title, subtitle, items, limit = 10) {
@@ -69,7 +125,11 @@ export async function honors(detail, releaseId = "") {
     detail.awards?.length ? load("awards") : null,
     !releaseId && detail.pools?.length ? load("pools") : null
   ]);
-  const error = (task, name) => task.status === "rejected" ? `<p role="alert" class="muted">${name}读取失败. ${esc(task.reason.message)}</p>` : "";
+  const error = (task, name) => {
+    if (task.status !== "rejected") return "";
+    console.warn(`[honors] ${name}`, task.reason);
+    return `<p role="alert" class="muted">${name}暂时无法载入，请稍后刷新页面。</p>`;
+  };
 
   const d = awards.value;
   const awardRaw = [];
@@ -103,15 +163,19 @@ export async function honors(detail, releaseId = "") {
   });
   const resItems = resRaw.map(r => record("resources", { series: CATALOG.res_series }, r, true));
 
-  const errs = error(awards, "奖项记录") + error(pools, "参展记录");
+  const errs = error(awards, "奖项记录") + error(pools, "展映、榜单记录");
   if (releaseId) {
+    if (!errs && !awardItems.length) return "";
     const body = errs + (awardItems.length ? awardItems.slice(0, 10).join("") +
       (awardItems.length > 10 ? `<details class="honor-more"><summary>展开其余 ${awardItems.length - 10} 条记录</summary>${awardItems.slice(10).join("")}</details>` : "") : "");
     return section("本版奖项记录", body);
   }
+  if (!errs && !awardItems.length && !poolItems.length && !resItems.length) return "";
   const awardSub = winCnt ? `${awardItems.length} 条 · 获奖 ${winCnt}` : `${awardItems.length} 条`;
+  const hexHtml = honorHexagon(awardRaw);
   const parts = [
     errs,
+    hexHtml,
     honorSubgroup("奖项记录", awardSub, awardItems, 10),
     honorSubgroup("展映、榜单", `${poolItems.length} 条`, poolItems, 10),
     honorSubgroup("专著书单、深度演讲", `${resItems.length} 条`, resItems, 10),
@@ -195,7 +259,7 @@ async function filteredRows(ctx, d, rows, ed) {
   });
   if (!filter) return scoped;
   // One work can have many nominations. Quote it once, then keep every matching record.
-  const works = unique(scoped.map(r => WORK_BY_ID.get(r[wid])));
+  const works = unique(scoped.map(r => WORK_BY_ID.get(r[wid])).filter(Boolean));
   const matching = await workResults(ctx, works, { params, sort: "source" });
   const ids = new Set(matching.items.map(w => w.id));
   return scoped.filter(r => ids.has(r[wid]) || (allowUnlinked && !WORK_BY_ID.has(r[wid])));
@@ -207,7 +271,7 @@ function fields(view, d, p, categories) {
   const stores = {
     steam: "Steam", nintendo_eshop: "Nintendo", playstation_store: "PlayStation", gog: "GOG", epic: "Epic Games Store",
     ea_app: "EA app", xbox_store: "Xbox", itch: "itch.io", ubisoft_store: "Ubisoft Connect", no_steam: "无 Steam 版", web_free: "网页版或免费下载", mobile: "iOS / Android",
-    nintendo_nso: "Switch 会员库", vn_store: "DLsite / DMM 等商店", steam_lineage: "重制版或续作已在 Steam 上架", retro_archival: "早期老主机"
+    nintendo_nso: "Switch 会员库", vn_store: "DLsite / DMM 等商店", steam_lineage: "重制版或续作已在 Steam 上架", retro_archival: "早期主机平台"
   };
   const legacy = p.get("store");
   if (legacy?.startsWith("steam_") && Object.hasOwn(FACET_CHIP_LABELS.deal, legacy.slice(6))) {
@@ -264,18 +328,22 @@ function score(raw) {
   return s.replace(/^([+-]?\d+(?:\.\d+)?)\s*(?:点|pts?|points?)?$/i, "$1 分");
 }
 function nominee(r, shared) {
-  const [, , , , kind, wid, title, note, result, place, tied, points, url, , releaseId, revoked] = r;
+  const [, , , , kind, wid, title, note, result, place, tied, points, url, , releaseId, revoked, entId] = r;
   const w = WORK_BY_ID.get(wid);
+  const entHref = entityRoute(entId);
   const winner = !revoked && results.win_only.includes(result);
   const rank = place ? `第 ${place} 名${tied ? " (并列)" : ""}` : RESULT_LABELS[result] || result;
-  const name = w ? `<a href="${to("work", wid)}">${esc(w.title)}</a>` : esc(title);
+  const name = w
+    ? `<a href="${to("work", wid)}">${esc(w.title)}</a>`
+    : entHref ? `<a href="${entHref}">${esc(title)}</a>` : esc(title);
+  const dualEnt = w && entHref ? ` <a class="nominee-ent-link" href="${entHref}">${esc(entityLinkLabel(entId, kind, note))} ↗</a>` : "";
   const release = releaseId ? ` <a href="${to("release", releaseId)}">参评版本</a>` : "";
   const stores = unique(w?.ownVers.map(v => CATALOG.stores[v[0]]) || []);
   const ownership = stores.length ? "已拥有 " + stores.join(" / ") : w?.borrowedVers.length ? "家庭共享借入" : "";
   const sub = line(note || (kind === "work" && w?.dev), ownership);
   const value = score(points);
   return `<div class="nominee-item${winner ? " is-winner" : ""}">
-    <div>${winner ? `<strong>${name}</strong>` : name}${release}${sub ? `<small>${esc(sub)}</small>` : ""}</div>
+    <div>${winner ? `<strong>${name}</strong>` : name}${dualEnt}${release}${sub ? `<small>${esc(sub)}</small>` : ""}</div>
     <div>${revoked ? "已撤销 · " : ""}${winner ? `<b>${esc(rank)}</b>` : esc(rank)}${value ? `<small>${esc(value)}</small>` : ""}
       ${url && !shared.has(url) ? `<small>${external(url, "来源")}</small>` : ""}</div>
   </div>`;

@@ -154,7 +154,7 @@ export const departments = ["导演制作", "设计", "剧本", "美术", "程�
 export const line = (...items) => items.filter(Boolean).join(" · ");
 export const unique = items => [...new Set(items.filter(Boolean))];
 export const shortPlatforms = arr => unique((arr || []).map(s => SYS_SHORT[s] || s)).join(" / ");
-export const acquisition = (date, ord) => line(date && date + " 入库", ord != null && "购入次序 #" + ord);
+export const acquisition = (date, ord) => line(date && date + " 入库", ord != null && "购买顺序 #" + ord);
 export function languages(rows = []) {
   const map = new Map();
   for (const item of rows) {

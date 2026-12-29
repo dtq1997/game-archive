@@ -1,10 +1,10 @@
-import { departments, esc, languageLabel, line, unique } from "../core/format.js";
+import { departments, esc, fmtNum, languageLabel, line, unique } from "../core/format.js";
 import { to } from "../core/router.js";
 
 function credit(row, index) {
   const [id, name, alt, role, , , raw, edition] = row;
   const job = index.roles[role]?.[1] || raw;
-  return `<a href="${to("person", id)}" title="${esc(line(alt, raw))}">${esc(name)}<small>${esc(line(job, edition))}</small></a>`;
+  return `<a href="${esc(to("person", id))}" title="${esc(line(alt, raw))}">${esc(name)}<small>${esc(line(job, edition))}</small></a>`;
 }
 function staff(rows, index) {
   return departments.map((dept, i) => {
@@ -24,7 +24,7 @@ function voices(rows, index) {
   }
   return [...byGroup].map(([label, actors]) => {
     const links = [...actors].map(([id, { name, characters }]) =>
-      `<a href="${to("person", id)}">${esc(name)}<small>${esc([...characters].join("、"))}</small></a>`);
+      `<a href="${esc(to("person", id))}">${esc(name)}<small>${esc([...characters].join("、"))}</small></a>`);
     return `<article><h3>${esc(label)}</h3>${links.join("")}</article>`;
   }).join("");
 }
@@ -42,11 +42,11 @@ export function creditsPanel(data, index) {
   const allCnt = unique(allRows.map(r => r[0])).length;
   const castCnt = unique(cast.map(r => r[0])).length;
   const spoilerCnt = unique(spoiler.map(r => r[0])).length;
-  const voiceBadge = spoilerCnt ? `${castCnt}+${spoilerCnt}` : String(castCnt);
+  const voiceBadge = spoilerCnt ? `${fmtNum(castCnt)} + ${fmtNum(spoilerCnt)}` : fmtNum(castCnt);
   const display = [
-    [`核心主创 (${coreCnt})`, staff(coreRows, index)],
-    [`全部部门 (${allCnt})`, staff(allRows, index)],
-    [`配音演出 (${voiceBadge})`, voices(cast, index) + (spoiler.length ? `<details><summary>显示剧透角色 (${spoilerCnt})</summary>${voices(spoiler, index)}</details>` : "")]
+    [`核心主创 (${fmtNum(coreCnt)})`, staff(coreRows, index)],
+    [`全部部门 (${fmtNum(allCnt)})`, staff(allRows, index)],
+    [`配音演出 (${voiceBadge})`, voices(cast, index) + (spoiler.length ? `<details><summary>显示剧透角色 (${fmtNum(spoilerCnt)})</summary>${voices(spoiler, index)}</details>` : "")]
   ].filter(r => r[1]);
   return `<section class="block credits"><div class="section-heading"><h2>制作人员</h2><div class="tabs switch">${display.map(([label], i) =>
     `<button data-panel="${i}" aria-pressed="${!i}">${label}</button>`).join("")}</div></div>
@@ -56,6 +56,7 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-panel]");
   if (!b) return;
   const root = b.closest(".credits");
+  if (!root) return;
   root.querySelectorAll("button").forEach(btn => btn.setAttribute("aria-pressed", String(btn === b)));
   root.querySelectorAll(".departments").forEach((el, i) => el.hidden = i !== +b.dataset.panel);
 });

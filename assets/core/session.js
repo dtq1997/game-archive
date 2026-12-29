@@ -135,6 +135,7 @@ function createPreviewCache(idbFactory, ttlMs) {
         } else {
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => resolve(fallback);
+          tx.onabort = () => resolve(fallback);
         }
       } catch { resolve(fallback); }
     });
@@ -216,7 +217,7 @@ function buildDisplayBadge(state) {
     return mk("viewing_public_profile", state.publicProfile?.display_name || h || "公开收藏", "公开收藏", "public", state.publicProfile?.avatar_url || "", h, true);
   }
   if (state.mode === "preview_steam") {
-    return mk("preview_steam", state.previewSteam?.displayName || state.previewSteam?.steamId || "Steam 试用", "Steam 试用", "preview", state.previewSteam?.avatarUrl || "");
+    return mk("preview_steam", state.previewSteam?.displayName || state.previewSteam?.steamId || "Steam 预览", "Steam 预览", "preview", state.previewSteam?.avatarUrl || "");
   }
   return mk("guest", "登录", "公共目录", "neutral");
 }
@@ -292,6 +293,15 @@ async function fetchOwnerVaultJson({ apiBase, fetchImpl, timeoutMs, vaultKey, be
       return JSON.parse(text);
     }
     return JSON.parse(await res.text());
+  } catch (err) {
+    if (err instanceof SessionHttpError) throw err;
+    if (controller.signal.aborted || err?.name === "AbortError") {
+      throw new SessionHttpError("个人收藏加载超时, 请稍后重试.", { code: "TIMEOUT", cause: err });
+    }
+    if (err instanceof TypeError) {
+      throw new SessionHttpError("网络连接失败, 请检查网络后重试.", { code: "NETWORK", cause: err });
+    }
+    throw new SessionHttpError("个人收藏数据读取失败, 请稍后重试.", { code: "INVALID_RESPONSE", cause: err });
   } finally {
     clearTimeout(timer);
   }
@@ -309,6 +319,10 @@ export function createSessionController(initialConfig = {}) {
   let onCleanUrl = initialConfig.onCleanUrl || null;
   let catalogCtx = initialConfig.catalogContext || { catalog: null, workById: null, seriesList: null, taxonById: null };
   const listeners = new Set();
+  // authEpoch increments on logout / guest switch; stale auth & self-overlay responses are dropped.
+  // viewSeq increments on every profile/preview/guest view switch; only the latest navigation commits.
+  let authEpoch = 0;
+  let viewSeq = 0;
 
   const state = {
     mode: "guest", token: null, user: null, overlayPayload: null,
@@ -391,6 +405,21 @@ export function createSessionController(initialConfig = {}) {
     return { normalized, res };
   };
 
+  // Commit own overlay only if still in the same auth epoch; while viewing another user's public
+  // profile, update savedBaseSession instead of clobbering the active public catalog view.
+  function commitOwnOverlay(overlayData, epoch) {
+    if (epoch !== authEpoch) return null;
+    if (state.mode === "authenticated") {
+      const { normalized } = applyPayloadToCatalog(overlayData, isOwner());
+      state.overlayPayload = normalized;
+      return normalized;
+    }
+    if (state.savedBaseSession?.mode === "authenticated") {
+      return (state.savedBaseSession.overlayPayload = normalizeOverlayPayload(overlayData));
+    }
+    return null;
+  }
+
   const requestWorker = (endpoint, { method = "GET", body = null, auth = false, tokenOverride = null } = {}) =>
     fetchWorkerJson({ apiBase, fetchImpl, timeoutMs, endpoint, method, body, bearer: tokenOverride ?? (auth ? state.token : null) });
 
@@ -428,23 +457,27 @@ export function createSessionController(initialConfig = {}) {
     return `${apiBase}/v1/auth/${safeProvider}/login${target ? `?return_to=${encodeURIComponent(target)}` : ""}`;
   }
 
-  async function hydrateAuthenticatedUser(token, userObj, overlayData) {
-    state.token = token;
-    state.user = userObj;
+  async function hydrateAuthenticatedUser(token, userObj, overlayData, epoch) {
+    if (epoch !== authEpoch) return false;
+    let vault = null;
     if (userObj?.role === "owner") {
-      if (!state.ownerVaultWorks) {
+      if (state.ownerVaultWorks) {
+        vault = state.ownerVaultWorks;
+      } else {
         try {
-          state.ownerVaultWorks = await fetchOwnerVaultJson({
+          vault = await fetchOwnerVaultJson({
             apiBase, fetchImpl, timeoutMs, vaultKey: "owner_works_v1", bearer: token,
           });
         } catch {
-          state.ownerVaultWorks = null;
+          vault = null;
         }
+        if (epoch !== authEpoch) return false;
       }
-    } else {
-      state.ownerVaultWorks = null;
-      state.ownerVaultCollection = null;
     }
+    state.token = token;
+    state.user = userObj;
+    state.ownerVaultWorks = userObj?.role === "owner" ? vault : null;
+    if (userObj?.role !== "owner") state.ownerVaultCollection = null;
     const { normalized } = applyPayloadToCatalog(overlayData, userObj?.role === "owner");
     state.overlayPayload = normalized;
     state.previewSteam = null;
@@ -453,14 +486,17 @@ export function createSessionController(initialConfig = {}) {
     state.mode = "authenticated";
     state.lastSyncAt = overlayData?.updated_ts ?? state.ownerVaultWorks?.updated ?? null;
     storage.set(TOKEN_STORAGE_KEY, token);
+    return true;
   }
 
   async function loadOwnerCollection() {
     if (!isOwner() || !state.token) return null;
     if (state.ownerVaultCollection) return state.ownerVaultCollection;
+    const epoch = authEpoch;
     const data = await fetchOwnerVaultJson({
       apiBase, fetchImpl, timeoutMs, vaultKey: "owner_collection_v1", bearer: state.token,
     });
+    if (epoch !== authEpoch || !isOwner()) return null;
     if (data && Array.isArray(data.offers)) state.ownerVaultCollection = data;
     return state.ownerVaultCollection;
   }
@@ -475,7 +511,7 @@ export function createSessionController(initialConfig = {}) {
       : (typeof globalThis.location !== "undefined" ? globalThis.location.hash : "");
 
     if (parseAuthCallbackHash(rawHash)) {
-      await handleAuthCallback(rawHash);
+      try { await handleAuthCallback(rawHash); } catch { /* state.error populated, stay guest */ }
       return getSessionState();
     }
     const storedToken = storage.get(TOKEN_STORAGE_KEY);
@@ -497,6 +533,8 @@ export function createSessionController(initialConfig = {}) {
   }
 
   function enterGuestMode() {
+    authEpoch += 1;
+    viewSeq += 1;
     state.publicProfile = state.savedBaseSession = state.previewSteam = state.error = null;
     state.mode = "guest";
     applyGuestToCatalog();
@@ -512,6 +550,7 @@ export function createSessionController(initialConfig = {}) {
       emit();
       throw err;
     }
+    const seq = ++viewSeq;
     return runAction("preview_steam", async () => {
       let cached = !forceRefresh ? await previewCache.get(query) : null;
       if (!cached) {
@@ -526,6 +565,7 @@ export function createSessionController(initialConfig = {}) {
           updatedTs: data.updated_ts || Math.floor(Date.now() / 1000),
         });
       }
+      if (seq !== viewSeq) return getSessionState();
       const { normalized } = applyPayloadToCatalog({ owned_steam: cached.appIds, updated_ts: cached.updatedTs }, false);
       state.publicProfile = null;
       state.savedBaseSession = null;
@@ -546,16 +586,17 @@ export function createSessionController(initialConfig = {}) {
   async function restoreAuthenticatedSession(tokenOverride = null) {
     const token = tokenOverride || state.token || storage.get(TOKEN_STORAGE_KEY);
     if (!token) throw new SessionHttpError("尚未登录.", { code: "UNAUTHORIZED", status: 401 });
+    const epoch = authEpoch;
     return runAction("restore_auth", async () => {
       try {
         const [meData, overlayData] = await Promise.all([
           requestWorker("/v1/me", { auth: true, tokenOverride: token }),
           requestWorker("/v1/me/overlay", { auth: true, tokenOverride: token }),
         ]);
-        await hydrateAuthenticatedUser(token, meData?.user || meData, overlayData);
+        await hydrateAuthenticatedUser(token, meData?.user || meData, overlayData, epoch);
         return getSessionState();
       } catch (err) {
-        if (err?.code === "UNAUTHORIZED") {
+        if (err?.code === "UNAUTHORIZED" && epoch === authEpoch) {
           clearAuthCredentials();
           applyGuestToCatalog();
           state.mode = "guest";
@@ -571,23 +612,26 @@ export function createSessionController(initialConfig = {}) {
     const redirectHash = parsed.next && parsed.next.startsWith("#") ? parsed.next : "#collection";
     cleanHashInBrowser(redirectHash, onCleanUrl);
     if (parsed.error || !parsed.code) {
-      const msg = parsed.error ? `登录未能完成：${parsed.error}` : "登录验证信息不完整, 请重新登录.";
+      const msg = parsed.error ? "登录未能完成, 请重新登录." : "登录验证信息不完整, 请重新登录.";
       const err = new SessionHttpError(msg, { code: "AUTH_CALLBACK_ERROR" });
       state.error = err.message;
       emit();
       throw err;
     }
+    const epoch = authEpoch;
     return runAction("auth_exchange", async () => {
       const exchanged = await requestWorker("/v1/auth/exchange", { method: "POST", body: { code: parsed.code } });
       const token = String(exchanged?.token || exchanged?.access_token || "").trim();
       if (!token) throw new SessionHttpError("登录凭证获取失败, 请重新登录.", { code: "INVALID_RESPONSE" });
+      if (epoch !== authEpoch) return getSessionState();
       storage.set(TOKEN_STORAGE_KEY, token);
       state.token = token;
       const [meData, overlayData] = await Promise.all([
         exchanged.user ? Promise.resolve({ user: exchanged.user }) : requestWorker("/v1/me", { auth: true, tokenOverride: token }),
         requestWorker("/v1/me/overlay", { auth: true, tokenOverride: token }),
       ]);
-      await hydrateAuthenticatedUser(token, meData?.user || meData, overlayData);
+      if (epoch !== authEpoch) return getSessionState();
+      await hydrateAuthenticatedUser(token, meData?.user || meData, overlayData, epoch);
       return getSessionState();
     });
   }
@@ -600,8 +644,10 @@ export function createSessionController(initialConfig = {}) {
       emit();
       throw err;
     }
+    const seq = ++viewSeq;
     return runAction("view_public_profile", async () => {
       const data = await requestWorker(`/v1/u/${encodeURIComponent(handle)}/overlay`);
+      if (seq !== viewSeq) return getSessionState();
       if (state.mode !== "viewing_public_profile") {
         state.savedBaseSession = {
           mode: state.mode,
@@ -628,6 +674,7 @@ export function createSessionController(initialConfig = {}) {
 
   function exitPublicProfile() {
     if (state.mode !== "viewing_public_profile") return getSessionState();
+    viewSeq += 1;
     const base = state.savedBaseSession;
     state.publicProfile = null;
     state.savedBaseSession = null;
@@ -660,29 +707,35 @@ export function createSessionController(initialConfig = {}) {
 
   async function refreshOverlay() {
     assertAuthenticated();
+    const epoch = authEpoch;
     return runAction("refresh_overlay", async () => {
       const overlayData = await requestWorker("/v1/me/overlay", { auth: true });
-      const { normalized } = applyPayloadToCatalog(overlayData, isOwner());
-      state.overlayPayload = normalized;
-      state.lastSyncAt = normalized.updated_ts ?? state.lastSyncAt;
+      const normalized = commitOwnOverlay(overlayData, epoch);
+      if (normalized && state.mode === "authenticated") {
+        state.lastSyncAt = normalized.updated_ts ?? state.lastSyncAt;
+      }
       return getSessionState();
     });
   }
 
   async function syncLibrary() {
     assertAuthenticated();
+    const epoch = authEpoch;
     return runAction("sync_library", async () => {
       const syncResp = await requestWorker("/v1/me/sync", { method: "POST", body: {}, auth: true });
+      if (epoch !== authEpoch) return { state: getSessionState(), sync: syncResp };
       const overlayData = await requestWorker("/v1/me/overlay", { auth: true });
-      const { normalized } = applyPayloadToCatalog(overlayData, isOwner());
-      state.overlayPayload = normalized;
-      state.lastSyncAt = syncResp?.synced_at ?? normalized.updated_ts ?? Math.floor(Date.now() / 1000);
+      const normalized = commitOwnOverlay(overlayData, epoch);
+      if (normalized && state.mode === "authenticated") {
+        state.lastSyncAt = syncResp?.synced_at ?? normalized.updated_ts ?? Math.floor(Date.now() / 1000);
+      }
       return { state: getSessionState(), sync: syncResp };
     });
   }
 
   async function setWorkEntitlement({ work_id, store, ext_id = "", status = "manual_owned", share_mode = null, revoked = false }) {
     assertAuthenticated();
+    const epoch = authEpoch;
     const normStore = normalizeStoreKey(store);
     const cleanExt = String(ext_id || "").trim();
     return runAction("set_entitlement", async () => {
@@ -699,15 +752,16 @@ export function createSessionController(initialConfig = {}) {
           body: { work_id, store: normStore, ext_id: cleanExt, status, share_mode },
         });
       }
+      if (epoch !== authEpoch) return getSessionState();
       const overlayData = await requestWorker("/v1/me/overlay", { auth: true });
-      const { normalized } = applyPayloadToCatalog(overlayData, isOwner());
-      state.overlayPayload = normalized;
+      commitOwnOverlay(overlayData, epoch);
       return getSessionState();
     });
   }
 
   async function setWorkStatus(workId, { play_state = null, rating_10 = null, note_short = "" } = {}) {
     assertAuthenticated();
+    const epoch = authEpoch;
     const safeState = VALID_PLAY_STATES.has(play_state) ? play_state : null;
     const safeRating = rating_10 != null && rating_10 !== "" ? Number(rating_10) : null;
     const safeNote = typeof note_short === "string" ? note_short.trim().slice(0, 280) : "";
@@ -717,30 +771,34 @@ export function createSessionController(initialConfig = {}) {
         auth: true,
         body: { work_id: workId, play_state: safeState, rating_10: safeRating, note_short: safeNote },
       });
-      const next = normalizeOverlayPayload(state.overlayPayload);
+      if (epoch !== authEpoch) return getSessionState();
+      const next = normalizeOverlayPayload(
+        state.mode === "authenticated" ? state.overlayPayload : state.savedBaseSession?.overlayPayload
+      );
       if (!safeState && safeRating == null && !safeNote) delete next.work_status[workId];
       else next.work_status[workId] = { play_state: safeState, rating_10: safeRating, note_short: safeNote, updated_ts: Math.floor(Date.now() / 1000) };
-      const { normalized } = applyPayloadToCatalog(next, isOwner());
-      state.overlayPayload = normalized;
+      commitOwnOverlay(next, epoch);
       return getSessionState();
     });
   }
 
   async function importCollection(items) {
     assertAuthenticated();
+    const epoch = authEpoch;
     if (!Array.isArray(items) || !items.length) throw new SessionHttpError("导入清单为空.", { code: "INVALID_INPUT" });
     if (items.length > MAX_IMPORT_ITEMS) throw new SessionHttpError(`单次导入上限为 ${MAX_IMPORT_ITEMS} 条, 请分批导入.`, { code: "INVALID_INPUT" });
     return runAction("import_collection", async () => {
       const resp = await requestWorker("/v1/me/import", { method: "POST", auth: true, body: { format: "json", items } });
+      if (epoch !== authEpoch) return { state: getSessionState(), result: resp };
       const overlayData = await requestWorker("/v1/me/overlay", { auth: true });
-      const { normalized } = applyPayloadToCatalog(overlayData, isOwner());
-      state.overlayPayload = normalized;
+      commitOwnOverlay(overlayData, epoch);
       return { state: getSessionState(), result: resp };
     });
   }
 
   async function updateProfileSettings({ handle, display_name, is_public_profile } = {}) {
     assertAuthenticated();
+    const epoch = authEpoch;
     const body = {};
     if (handle !== undefined) {
       const h = String(handle).trim().toLowerCase();
@@ -751,13 +809,18 @@ export function createSessionController(initialConfig = {}) {
     if (is_public_profile !== undefined) body.is_public_profile = Boolean(is_public_profile);
     return runAction("update_profile", async () => {
       const resp = await requestWorker("/v1/me", { method: "PATCH", auth: true, body });
-      state.user = resp?.user || { ...(state.user || {}), ...body };
+      if (epoch !== authEpoch) return getSessionState();
+      const updatedUser = resp?.user || { ...(state.user || {}), ...body };
+      if (state.mode === "authenticated") state.user = updatedUser;
+      else if (state.savedBaseSession?.mode === "authenticated") state.savedBaseSession.user = updatedUser;
       return getSessionState();
     });
   }
 
   async function logout() {
-    const activeToken = state.token || state.savedBaseSession?.token;
+    authEpoch += 1;
+    viewSeq += 1;
+    const activeToken = state.token || state.savedBaseSession?.token || storage.get(TOKEN_STORAGE_KEY);
     state.busy = true;
     state.pendingAction = "logout";
     state.error = null;

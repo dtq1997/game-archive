@@ -112,13 +112,13 @@ export function workTaxonomyPanel(d, w) {
     const secBranches = effPlayOrder.filter(pid => !playGroups.get(pid).hasPrimary);
     if (priBranches.length && secBranches.length) {
       playHtml = priBranches.map(pid => renderPlayBranch(pid, false)).join("")
-        + `<span class="wtax-sec-sep" title="以下为兼有或次要玩法元素">兼有</span>`
+        + `<span class="wtax-sec-sep" title="以下为兼有的玩法要素">兼有</span>`
         + secBranches.map(pid => renderPlayBranch(pid, true)).join("");
     } else {
       playHtml = effPlayOrder.map(pid => renderPlayBranch(pid, !playGroups.get(pid).hasPrimary)).join("");
     }
   } else {
-    playHtml = `<span class="muted">暂无细分类型记录</span>`;
+    playHtml = `<span class="muted">暂无游戏类型记录</span>`;
   }
 
   const persps = entries.filter(e => e.node.facet === "perspective");
@@ -126,6 +126,7 @@ export function workTaxonomyPanel(d, w) {
   const themes = entries.filter(e => e.node.facet === "theme");
   const specialDevs = entries.filter(e => e.node.facet === "device" && !REDUNDANT_MP_DEVS.has(e.node.id));
   const forms = entries.filter(e => e.node.facet === "form");
+  const origins = entries.filter(e => e.node.facet === "origin");
 
   const chipHtml = (e, extraCls = "") => {
     const tip = [e.node.summaryZh, formatSourcesTip(e.smask)].filter(Boolean).join("\n");
@@ -165,6 +166,9 @@ export function workTaxonomyPanel(d, w) {
       ...extraLineage,
     ].join("");
     rows.push(`<div class="wtax-row"><span class="wtax-label">版本形态</span><div class="wtax-chips">${formChips}</div></div>`);
+  }
+  if (origins.length) {
+    rows.push(`<div class="wtax-row"><span class="wtax-label">创作出身</span><div class="wtax-chips">${origins.map(e => chipHtml(e, "is-form")).join("")}</div></div>`);
   }
   return section("作品分类", `<div class="work-taxonomy-panel" aria-label="作品分类标签">${rows.join("")}</div>`);
 }
@@ -262,13 +266,15 @@ function renderAtlasBody(qRaw, facetFilter = "") {
   };
 
   const playBlock = [gpSec, renderFlatFacet("perspective"), renderFlatFacet("structure")].filter(Boolean).join("");
-  const natureBlock = [renderFlatFacet("theme"), renderFlatFacet("device"), renderFlatFacet("form")].filter(Boolean).join("");
+  const natureBlock = [renderFlatFacet("theme"), renderFlatFacet("device"), renderFlatFacet("form"), renderFlatFacet("origin")].filter(Boolean).join("");
   if (!playBlock && !natureBlock) {
-    return `<p class="notice">没有找到匹配「${esc(qRaw)}」的分类标签或别称.</p>`;
+    return qToks.length
+      ? `<p class="notice">没有找到匹配「${esc(qRaw)}」的分类标签或别称。</p>`
+      : `<p class="notice">这一维度暂无分类标签。</p>`;
   }
   return `
-    ${playBlock ? `<div class="tax-group-banner"><h2>一、玩法相关分类</h2><span>游戏类型 · 视角 · 结构</span></div>${playBlock}` : ""}
-    ${natureBlock ? `<div class="tax-group-banner"><h2>二、题材 / 游玩方式 / 版本形态</h2><span>题材风格 · 游玩方式 · 版本形态</span></div>${natureBlock}` : ""}
+    ${playBlock ? `<div class="tax-group-banner"><h2>一、玩法相关分类</h2><span>游戏类型 · 游戏视角 · 游戏结构</span></div>${playBlock}` : ""}
+    ${natureBlock ? `<div class="tax-group-banner"><h2>二、作品属性分类</h2><span>题材风格 · 专用外设 · 版本形态 · 创作出身</span></div>${natureBlock}` : ""}
   `;
 }
 
@@ -340,7 +346,7 @@ export async function render(ctx) {
 
   return `<div class="tax-atlas-header">
     ${heading("游戏分类目录", TAXON_BY_ID.size, `<div class="tax-head-tools">${sel}${searchBox}</div>`)}
-    <p class="tax-atlas-lead">共 <strong>${TAXON_BY_ID.size}</strong> 个标签, 按游戏类型、视角、结构、题材风格、游玩方式及版本形态梳理.</p>
+    <p class="tax-atlas-lead">共 <strong>${TAXON_BY_ID.size}</strong> 个标签, 按游戏类型、视角、结构、题材风格、游玩方式、版本形态及创作出身梳理.</p>
     <div class="tax-cov-bar">
       <span>收录游戏：<b>${fmtNum(totalGames)}</b> 部</span>
       <span>已有玩法分类：<b>${fmtNum(cov.gameplay_classified || 0)}</b> 部 (全库 ${playPct}% · 主目录 ${mainPlayPct}%)</span>

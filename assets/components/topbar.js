@@ -78,7 +78,7 @@ function statsStrip() {
       <a href="#works">收录 <b>${fmtNum(s.total_works)}</b> 部作品</a>
       <a href="#series"><b>${fmtNum(s.game_series)}</b> 个游戏系列</a>
       <a href="#awards"><b>${fmtNum(s.award_series)}</b> 项游戏奖项</a>
-      <a href="#collection">个人收藏 ↗</a>
+      <a href="#collection">个人收藏</a>
     </div></div>`;
   }
   const prefs = defaultSavedViews.getPrefs();
@@ -237,14 +237,14 @@ export function topbar({ view }) {
     <div class="mast-tools">
       <button id="open-search" type="button" aria-label="全站搜索">${icon("search")}<span>全站搜索</span><kbd>⌘ K</kbd></button>
       <div class="region-picker" id="region-picker">
-        <button id="btn-region-trigger" type="button" class="region-btn" aria-haspopup="dialog" aria-expanded="false" aria-label="切换商店地区" title="切换商店地区 / 货币">
+        <button id="btn-region-trigger" type="button" class="region-btn" aria-haspopup="dialog" aria-expanded="false" aria-label="切换商店地区, 当前: ${esc(cur.name)}" title="切换商店地区 / 货币">
           ${icon("globe")}<span class="reg-label">${esc(cur.name)} <small>${esc(cur.sym)}</small></span>${icon("down")}
         </button>
         <div id="region-popover" class="region-popover" role="dialog" aria-label="选择商店地区" hidden>
           <div class="reg-pop-sec">
-            <div class="reg-store-tabs" role="tablist" aria-label="按平台查看支持地区">
+            <div class="reg-store-tabs" role="group" aria-label="按平台查看支持地区">
               ${[["", "全部 (45)"], ["steam", "Steam (41)"], ["switch", "Switch (25)"], ["gog", "GOG (45)"]].map(([k, lbl]) =>
-                `<button type="button" data-reg-store="${k}" class="${activeStoreTab === k ? "is-active" : ""}">${lbl}</button>`
+                `<button type="button" data-reg-store="${k}" aria-pressed="${activeStoreTab === k}" class="${activeStoreTab === k ? "is-active" : ""}">${lbl}</button>`
               ).join("")}
             </div>
             <p class="reg-store-note" id="reg-store-note">${esc(lists.note)}</p>
@@ -267,7 +267,11 @@ export function topbar({ view }) {
   </div>${statsStrip()}`;
 }
 
+let regionPickerBound = false;
+
 export function bindRegionPicker(onPickRegion) {
+  if (typeof document === "undefined" || regionPickerBound) return;
+  regionPickerBound = true;
   function refreshPop() {
     const q = document.querySelector("#reg-filter-q")?.value || "";
     const { quickHtml, allHtml, count, note } = regionListsHtml(q, activeStoreTab);
@@ -282,7 +286,9 @@ export function bindRegionPicker(onPickRegion) {
     if (aTitle) aTitle.textContent = `全部地区 (${count})`;
     if (sNote) sNote.textContent = note;
     for (const btn of document.querySelectorAll("[data-reg-store]")) {
-      btn.classList.toggle("is-active", btn.dataset.regStore === activeStoreTab);
+      const isAct = btn.dataset.regStore === activeStoreTab;
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-pressed", String(isAct));
     }
   }
   function closePop(restoreFocus = false) {

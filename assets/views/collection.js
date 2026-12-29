@@ -59,7 +59,7 @@ function storeSummaryCards(ctx, owned, offers) {
       ${offers.length ? `<small>共 ${fmtNum(cnt)} 条入库记录</small>` : ""}
     </a>`;
   }).join("");
-  return `<div id="coll-store-cards" class="store-cards" aria-label="分平台收藏统计">${cards}</div>`;
+  return `<div id="coll-store-cards" class="store-cards" role="group" aria-label="分平台收藏统计">${cards}</div>`;
 }
 
 async function content(ctx, offers) {
@@ -79,10 +79,18 @@ async function content(ctx, offers) {
     page(ctx, sortCollection(list, f.sort, f.durs, o => releasePriceInfo(offerRow(o), f.batch)), o => releaseCard(offerRow(o), f.batch), layoutOf(ctx, "list"), 50);
 }
 
+function localDay(v) {
+  const n = Number(v);
+  const t = Number.isFinite(n) && n > 0 ? (n > 1e11 ? n : n * 1000) : Date.parse(v);
+  if (!Number.isFinite(t) || t <= 0) return "";
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 async function playlistView(ctx) {
   const statusMap = defaultSession.getActiveUserWorkStatus();
   const stateFilter = ctx.p.get("state") || "";
-  const counts = { all: 0, wishlist: 0, playing: 0, completed: 0, dropped: 0 };
+  const counts = { all: 0, ...Object.fromEntries(PLAY_STATE_META.map(([k]) => [k, 0])) };
   const matchedWorks = [];
   for (const [wid, st] of statusMap.entries()) {
     const w = WORK_BY_ID.get(wid);
@@ -91,9 +99,9 @@ async function playlistView(ctx) {
     if (st.play_state && Object.hasOwn(counts, st.play_state)) counts[st.play_state] += 1;
     if (!stateFilter || st.play_state === stateFilter) matchedWorks.push(w);
   }
-  const chips = [["", `全部 (${counts.all})`], ...PLAY_STATE_META.map(([k, lbl]) => [k, `${lbl} (${counts[k]})`])].map(([k, lbl]) => {
+  const chips = [["", `全部 (${fmtNum(counts.all)})`], ...PLAY_STATE_META.map(([k, lbl]) => [k, `${lbl} (${fmtNum(counts[k])})`])].map(([k, lbl]) => {
     const active = stateFilter === k;
-    return `<a class="playlist-chip${active ? " is-active" : ""}" href="${esc(change(ctx, { mode: "playlist", state: k || null }))}">${esc(lbl)}</a>`;
+    return `<a class="playlist-chip${active ? " is-active" : ""}" href="${esc(change(ctx, { mode: "playlist", state: k || null }))}"${active ? ' aria-current="true"' : ""}>${esc(lbl)}</a>`;
   }).join("");
   const note = w => {
     const st = statusMap.get(w.id);
@@ -101,7 +109,8 @@ async function playlistView(ctx) {
     return [st.play_state ? PLAY_STATE_LABEL[st.play_state] : "", st.rating_10 ? `${st.rating_10} 分` : ""].filter(Boolean).join(" · ");
   };
   if (!matchedWorks.length) {
-    return `<div class="playlist-chips">${chips}</div><p class="notice">暂无游玩清单记录, 可在任意作品页标记想玩、在玩或已通关.</p>`;
+    const msg = counts.all ? "该状态下暂无作品." : "暂无游玩清单记录, 可在任意作品页标记想玩、在玩或已通关.";
+    return `<div class="playlist-chips">${chips}</div><p class="notice">${msg}</p>`;
   }
   return `<div class="playlist-chips">${chips}</div>` + await workList(ctx, matchedWorks, { layout: "list", note });
 }
@@ -117,27 +126,30 @@ export async function render(ctx) {
 
   const ownerMode = isOwner();
   const owned = mainWorks.filter(w => w.ownVers.length);
-  const mode = ctx.p.get("mode") || "works";
+  const rawMode = ctx.p.get("mode") || "works";
+  const mode = ["works", "playlist", "low", ...(ownerMode ? ["offers"] : [])].includes(rawMode) ? rawMode : "works";
   const offers = ownerMode ? await collection() : [];
   const stamp = ownerMode
     ? (getSyncStamp() || COLLECTION?.updated || CATALOG.updated)
-    : (st.lastSyncAt ? new Date(Number(st.lastSyncAt) > 1e11 ? Number(st.lastSyncAt) : Number(st.lastSyncAt) * 1000).toISOString().slice(0, 10) : CATALOG.updated);
+    : (localDay(st.lastSyncAt) || CATALOG.updated);
   const canEdit = canMutateCollection();
   const titleText = st.mode === "viewing_public_profile"
     ? `${st.publicProfile?.display_name || st.publicProfile?.handle || "用户"} 的公开收藏`
     : st.mode === "preview_steam"
-      ? `${st.previewSteam?.displayName || st.previewSteam?.steamId || "Steam"} 的 Steam 库试用`
+      ? `${st.previewSteam?.displayName || st.previewSteam?.steamId || "Steam"} 的 Steam 游戏库预览`
       : "个人收藏";
 
   const toolsBtns = canEdit
-    ? `<span class="coll-tools-bar"><button type="button" class="sync-btn" data-acct-open="manage" data-acct-tab="import">导入 / 导出</button><button type="button" class="sync-btn" data-acct-open="manage" data-acct-tab="profile">公开分享</button><button type="button" class="sync-btn" data-live-sync="full">${icon("sync")}<span>${ownerMode ? "同步收藏" : "同步 Steam 库"}</span></button></span>`
+    ? `<span class="coll-tools-bar"><button type="button" class="sync-btn" data-acct-open="manage" data-acct-tab="import">导入 / 导出</button><button type="button" class="sync-btn" data-acct-open="manage" data-acct-tab="profile">公开分享</button><button type="button" class="sync-btn" data-live-sync="full">${icon("sync")}<span>${ownerMode ? "同步收藏" : "同步 Steam 游戏库"}</span></button></span>`
     : "";
   const storeGrid = mode !== "low" && mode !== "playlist" ? storeSummaryCards(ctx, owned, offers) : "";
+  const playCount = [...defaultSession.getActiveUserWorkStatus().keys()].filter(wid => WORK_BY_ID.has(wid)).length;
+  const tabHref = m => change(ctx, { mode: m === "works" ? null : m, state: null, page: null });
   const tabDefs = [
-    ["works", "按作品", "#collection"],
-    ...(ownerMode ? [["offers", "按入库记录", "#collection?mode=offers"]] : []),
-    ["playlist", `游玩清单 (${st.userWorkStatus.size})`, "#collection?mode=playlist"],
-    ["low", "未拥有史低", "#collection?mode=low"],
+    ["works", "按作品", tabHref("works")],
+    ...(ownerMode ? [["offers", "按入库记录", tabHref("offers")]] : []),
+    ["playlist", `游玩清单 (${fmtNum(playCount)})`, tabHref("playlist")],
+    ["low", "未拥有史低", tabHref("low")],
   ];
   const offerStat = ownerMode && offers.length ? ` <i></i><strong>${fmtNum(offers.length)}</strong> 条入库记录` : "";
   const header = `<div class="heading"><h1>${esc(titleText)}</h1>${searchInput(ctx.p, "搜索收藏")}</div>

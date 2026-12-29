@@ -10,8 +10,13 @@ function missingStores(f,reg) {
   if (!REGION_KEYS.includes(effSteamLiveReg(reg))) stores.push("steam");
   if (!["cn","us"].includes(reg)) stores.push("gog");
   if (SWITCH_NATIVE_REGS.has(reg) && !["hk","jp","us"].includes(reg)) stores.push("nintendo_eshop");
-  return stores.filter(s=>!f || (!f.xstores.has(s) && (!f.stores.size || f.stores.has(s))));
+  if (!f) return stores;
+  const inc = new Set(f.stores ?? []), exc = new Set(f.xstores ?? []);
+  if (inc.delete("no_steam")) exc.add("steam");
+  return stores.filter(s => !exc.has(s) && (!inc.size || inc.has(s)));
 }
+
+const quoteErrorText = e => (e?.name === "AbortError" || e?.name === "TimeoutError") ? "查询超时" : "网络或服务暂时不可用";
 function steamQuote(item,cc) {
   const raw = item?.px?.[cc] ?? item?.p?.[cc];
   if (Array.isArray(raw)) return {st:1,f:raw[0],o:raw[1],d:raw[2],e:raw[3]};
@@ -54,7 +59,7 @@ async function refresh(ctx,batches,reg,batch) {
   const outcome = await Promise.allSettled(entries.map(([store,ids])=>requestBatch(store,ids,reg,batch)));
   const error = outcome.find(r=>r.status==="rejected")?.reason;
   if (batch) {
-    if (error) ctx.priceError = error.message;
+    if (error) ctx.priceError = quoteErrorText(error);
     return;
   }
   let available=0, requested=0;
@@ -66,8 +71,8 @@ async function refresh(ctx,batches,reg,batch) {
     }
   }
   ctx.coverage = available
-    ? name+"商店已返回 "+available+" / "+requested+" 项查询结果."
-    : name+"暂未获取到商店报价"+(error?" ("+error.message+")":"")+". 该区价格覆盖不完整.";
+    ? name+"商店已返回 "+available+" / "+requested+" 项报价."
+    : name+"暂未获取到商店报价"+(error?" ("+quoteErrorText(error)+")":"")+", 该区价格可能不全.";
 }
 
 export async function detailPrices(ctx,offers) {
@@ -79,7 +84,7 @@ export async function detailPrices(ctx,offers) {
     ids.add(rid?.startsWith("steam:bundle:") ? "b:"+rid.slice(13) : String(ext));
   }
   await Promise.all([refresh(ctx,batches,region),offers.some(o=>o.store==="steam") &&
-    priceLows().catch(()=>{ctx.historyError="暂无史低记录."})]);
+    priceLows().catch(()=>{ctx.historyError="史低记录暂时无法加载."})]);
 }
 
 // Keep progress for paging and returning from details, within the quote lifetime.
@@ -147,7 +152,7 @@ export function priceNote(main,ctx) {
     snapshots.push("Steam "+LIVE.updated_at.slice(0,10));
   if (MULTISTORE_PRICES?.updated && !ctx.coverage && (catalogue && !store || (!count || catalogue) && ["gog","nintendo_eshop"].includes(store)))
     snapshots.push((store ? (store==="gog"?"GOG ":"Switch ") : "GOG / Switch ")+MULTISTORE_PRICES.updated);
-  const dates = snapshots.length ? "价格记录　"+snapshots.join(" · ") : "";
+  const dates = snapshots.length ? "价格记录日期: "+snapshots.join(" · ") : "";
   const text = [ctx.coverage,ctx.priceWarning,ctx.historyError,dates].filter(Boolean).join(" ");
   if (!text) return;
   const note = document.createElement("small");

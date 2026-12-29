@@ -1,5 +1,5 @@
 import { json, entity, resolveWorks, WORK_BY_ID } from "../core/data.js";
-import { esc, departments, RESULT_LABELS, normSearch, unique, line, companyCountry, languageLabel } from "../core/format.js";
+import { esc, departments, RESULT_LABELS, normSearch, unique, line, companyCountry, languageLabel, fmtNum } from "../core/format.js";
 import { to, change, path } from "../core/router.js";
 import { coreScore, connections, directoryEntry, entityBio, entityMediaSlot, profile, references } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, tabs, section, back } from "../components/ui.js";
@@ -25,20 +25,20 @@ function filters(p) {
 function project(r, i, { dept, role, scope }, data) {
   const multi = r[16];
   if (dept && !(multi?.[dept] || r[6].includes(+dept))) return;
+  if (role && !r[5].includes(roleIds[role])) return;
+  if (role && dept && roleDept[role] !== +dept) return;
   const splitRole = role && r[5].length > 1;
   const key = splitRole ? role : multi && dept ? dept : "all";
   const extra = data?.scopes[i]?.[key];
   let stats;
-  if (role && dept && roleDept[role] !== +dept) return;
   if (splitRole) {
     const pair = data.by_role[i]?.[role];
     if (!pair) return;
-    stats = [pair[0], ...extra.counts, pair[1], extra.core ?? pair[0]];
+    stats = [pair[0], ...(extra?.counts ?? [0, 0, 0]), pair[1], extra?.core ?? pair[0]];
   } else if (multi && dept) {
     const part = multi[dept];
     stats = [...part, extra?.core ?? part[0]];
   } else {
-    if (role && !r[5].includes(roleIds[role])) return;
     stats = [r[7], r[8], r[9], extra?.award ?? r[10], r[12]?.[0], r[14]];
   }
   if (scope) {
@@ -58,7 +58,7 @@ async function directory(ctx, index) {
   const params = Object.fromEntries(Object.entries(filter).filter(([, v]) => v));
   const scoped = !!(dept || role || scope);
   const rawSort = p.get("sort");
-  const effSort = rawSort === "owned" ? "prestige" : rawSort;
+  const effSort = { owned: "prestige", mainstream: "main", award: "awards" }[rawSort] || rawSort;
   const [data, aliases] = await Promise.all([scoped || ["award", "awards"].includes(effSort) ? json(index.by_role) : null, q.length ? json("people/aliases") : null]);
   const sort = { main: 1, mainstream: 1, count: 0, awards: 3, award: 3 }[effSort];
   const list = [];
@@ -68,7 +68,7 @@ async function directory(ctx, index) {
     const stats = project(r, i, filter, data);
     if (!stats) return;
     const [n, main, , wins, , core] = stats;
-    const score = scoped ? core * 4 + main * 6 + wins * 5 + n : cls === "core" ? coreScore(r) : -i;
+    const score = scoped ? (core || 0) * 4 + (main || 0) * 6 + (wins || 0) * 5 + (n || 0) : cls === "core" ? coreScore(r) : -i;
     list.push({ r, stats, score });
   });
   list.sort((a, b) => (Number.isInteger(sort) && b.stats[sort] - a.stats[sort]) || b.score - a.score);
@@ -77,10 +77,10 @@ async function directory(ctx, index) {
   const duty = roles[role] || departments[dept];
   function card({ r, stats }) {
     const [n, , , wins, title, , primary] = stats;
-    const count = role ? duty + " " + n + " 部" : n + " 部" + (duty || scopes[scope] || "作品");
+    const count = duty ? duty + " " + n + " 部" : n + " 部" + (scopes[scope] || "作品");
     const lead = duty ? scopes[scope] : line(...(primary != null ? [primary] : r[5].slice(0, 2)).map(i => index.roles[i][1]));
     const winsUnit = scoped || ["award", "awards"].includes(effSort) ? "部" : "次";
-    const winsTxt = wins > 0 && scope !== "award" ? "获奖 " + wins + " " + winsUnit : "";
+    const winsTxt = wins > 0 && scope !== "award" ? (winsUnit === "部" ? wins + " 部获奖作品" : "获奖 " + wins + " 次") : "";
     const repTitles = scoped ? title : unique((r[12] || []).slice(0, 3)).join(" · ");
     const sub = line(r[2] && r[1], companyCountry(r[4]));
     return directoryEntry(path("person", { id: r[0], ...params }), r[2] || r[1], sub, line(lead, count, winsTxt), repTitles, n !== r[7] ? "共 " + r[7] + " 部" : "");
@@ -110,6 +110,7 @@ function hasTier(row, tier) {
   return tier === "major" ? core || voice : tier === "core" ? core : tier === "voice_lead" ? voice : true;
 }
 function credits(row, index, spoilers) {
+  if (!row) return "";
   const roles = row[8].filter(r => !row[12]?.length || r[0] !== roleIds.voice_actor).map(r => {
     const credit = r[1] === 2 && r[3]?.replace(/^staff: /i, "").replace(/ED lyrics$/i, "片尾曲作词");
     return line(index.roles[r[0]]?.[1], credit, r[4]);
@@ -119,7 +120,9 @@ function credits(row, index, spoilers) {
 }
 
 function timeline(ctx, index, works) {
-  const { dept, role, scope } = filters(ctx.p);
+  const raw = filters(ctx.p);
+  const { dept, role } = raw;
+  const scope = raw.scope === "owned" && isGuest() ? "" : raw.scope;
   const counts = departments.map((_, i) => works.filter(w => w[8].some(r => r[1] === i)).length);
   const reset = { role: null, scope: null, dept: null };
   const choices = counts.map((n, i) => [String(i), departments[i] + " (" + n + ")", change(ctx, { ...reset, dept: String(i) })]).filter((_, i) => counts[i]);
@@ -149,6 +152,7 @@ export async function render(ctx) {
   if (!id) return directory(ctx, index);
   const d = await entity("people", id);
   if (!d) return missing("people");
+  d.w ||= [];
   const label = d.zh || d.n;
   const alt = unique([d.n, d.ja]).filter(n => n !== label).join(" · ");
   const studios = d.co?.filter(r => !r[0].startsWith("agent:person:"));
@@ -158,7 +162,7 @@ export async function render(ctx) {
   const owned = countOwnedForIds(d.w.map(r => r[0]), getActiveOwnedWorkIds());
   const media = entityMediaSlot(d.img, d.imgk || "p", label);
   const eyebrow = line("创作者", companyCountry(d.cc));
-  const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", d.w.length + " 部作品", !guest && owned > 0 && "已拥有 " + owned + " 部"],
+  const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", fmtNum(d.w.length) + " 部作品", !guest && owned > 0 && "已拥有 " + fmtNum(owned) + " 部"],
     entityBio(d.bio, d.bio_l) + connections("合作厂商", studios) + more + awards(d.aw), media, { eyebrow, cls: "profile-person" });
   const { pills, rows } = timeline(ctx, index, d.w);
   const pool = await resolveWorks([...rows.keys()]);

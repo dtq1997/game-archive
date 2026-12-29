@@ -195,7 +195,7 @@ export function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
       shard, st: null, stAll: [], msAll: [], nso: [], awMask: 0, seriesIds: [], domCounts: null, maxDomOrgs: 0, hl: [],
       specMask: 0, specHl: null, poolMask: 0, poolTags: [],
       resSeriesIds: [], resGroupMask: 0,
-      mpPacked, support: row[15] || 0,
+      mpPacked, support: row[15] || 0, scaleTier: Number(row[16] || 0),
       ptMain, ptMode, ptBucket, ptLow, ptSig,
       reachPacked, reachTier, reachScore, reachNh,
       acq: acq ?? null, acqMask: acqMask ?? 0,
@@ -298,7 +298,7 @@ export function hydrateWork(row, isVnSpecialist = false, reachPackedArg = 0) {
     poolTags: pTags,
     resSeriesIds,
     resGroupMask,
-    mpPacked, support: row[38] || 0,
+    mpPacked, support: row[38] || 0, scaleTier: Number(row[39] || 0),
     ptMain, ptMode, ptBucket, ptLow, ptSig,
     reachPacked, reachTier, reachScore, reachNh,
     acq: acq ?? null,
@@ -344,9 +344,7 @@ export function hydrateRelease(row, meta) {
   const systems = row[11] ?? [];
   const workIds = row[12] ?? [];
   const primaryWork = WORK_BY_ID.get(releasePrimaryId(workIds, row[16], row[19], row[20])) || null;
-  const allWorks = workIds.length
-    ? (workIds.length === 1 ? (primaryWork ? [primaryWork] : []) : workIds.map(wid => WORK_BY_ID.get(wid)).filter(Boolean))
-    : [];
+  const allWorks = workIds.map(wid => WORK_BY_ID.get(wid)).filter(Boolean);
   const rawDeck = row[13] === 2 ? "verified" : row[13] === 1 ? "playable" : null;
   const isStBundle = store === "steam" && String(extId ?? "").startsWith("b:");
   const url = store === "steam" && extId
@@ -505,6 +503,7 @@ export function initGameSeriesIndex(raw) {
       own: s.own ?? 0,
       covs: Array.isArray(s.covs) ? s.covs : [],
       works: Array.isArray(s.works) ? s.works : [],
+      aw: Array.isArray(s.aw) ? s.aw : [],
       directWorkSet: new Set((s.works || []).map(w => w[0])),
       allWorkSet: new Set((s.works || []).map(w => w[0])),
       _search: normSearch([disp, s.orig, s.en, s.ja].filter(Boolean).join(" ")),
@@ -675,6 +674,11 @@ export const bootstrap = () => cached("init", async () => {
     ["catalog", "taxonomy", "series", "scoring_config", "live", "boot_catalog"].map(json)
   );
   if (!isValidScoringConfig(cfg)) throw new Error("评分参数不完整");
+  // Reset mutable global registries before hydrating so retrying a failed bootstrap never duplicates rows.
+  mainWorks.length = 0;
+  ALL_WORKS.length = 0;
+  WORK_BY_ID.clear();
+  WORK_BY_STEAM_AID.clear();
   CATALOG = {...cat, years:boot.years, plat_counts:boot.plat_counts};
   LIVE = live;
   RES_SERIES_LIST = cat.res_series;
@@ -776,7 +780,7 @@ export async function releases(includeBundles=true) {
       const id = "steam:bundle:"+bid;
       if (!bid || releaseById.has(id)) continue;
       const w = WORK_BY_STEAM_AID.get(+aid);
-      const r = {id,store:"steam",extId:"b:"+bid,kind:"bundle",prodFlags:4,name:zh||en||"Steam Bundle #"+bid,
+      const r = {id,store:"steam",extId:"b:"+bid,kind:"bundle",prodFlags:4,name:zh||en||"Steam 合集包 #"+bid,
         secName:zh && zh!==en ? en : null,year:w?.year,saleCode:stCode,systems:["Windows"],shareMode:"none",
         workIds:w?[w.id]:[],primaryWork:w,allWorks:w?[w]:[],deck:w?.deck,
         cov:releaseById.get("steam:app:"+aid)?.cov || w?.cov || (aid ? "st:"+aid : null),

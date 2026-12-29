@@ -8,6 +8,7 @@ import { section } from "./ui.js";
 import { renderRichInline } from "./profile.js";
 import { ownedMark } from "./work_card.js";
 import { renderPrice, storeOfferUrl, switchShopUrl, priceAmountParts } from "./price.js";
+import { isGuest } from "../core/session.js";
 
 const states = { locked: "锁区", delisted: "已下架", upcoming: "即将发行", retail_only: "仅实体版", unindexed: "未收录" };
 const statusCode = { live: 1, delisted: 2, upcoming: 3, cn_locked: 4, retail_only: 5 };
@@ -83,16 +84,22 @@ function updatePrices(o) {
       const html = quickValHtml(p);
       if (html) {
         el.innerHTML = html;
-        el.closest(".q4-cell")?.classList.toggle("is-sale", Boolean(p?.discPct > 0));
+        const cell = el.closest(".q4-cell");
+        const hist = p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
+        cell?.classList.toggle("is-sale", Boolean(p?.discPct > 0));
+        cell?.querySelector(".badge-low")?.remove();
+        if (hist && p.finalVal <= hist[0]) el.insertAdjacentHTML("afterend", `<i class="badge-low">史低</i>`);
+        const href = offerUrl(o, p, reg);
+        if (cell?.tagName === "A" && href) cell.href = href;
       }
     }
   }
   const header = document.querySelector("[data-best]");
   const w = header && WORK_BY_ID.get(header.dataset.best);
-  if (w) header.innerHTML = lowest(w);
+  if (w) header.innerHTML = lowest(w, [o]);
 }
 
-const shopLabels = { hk: "港服 eShop", tw: "台服 eShop", jp: "日服商店", us: "美服 eShop", eu: "欧服 eShop", kr: "韩服商店" };
+const shopLabels = { hk: "港区 eShop", tw: "台区 eShop", jp: "日区商店", us: "美区 eShop", eu: "欧区 eShop", kr: "韩区商店" };
 const shopUrl = switchShopUrl;
 export function storefronts(o, label = "商店页面") {
   if (o.store !== "nintendo_eshop") return external(o.url, label);
@@ -174,13 +181,14 @@ function row(o, ed, date, currentId) {
   const meta = platformDates(o, ed, date, currentId);
   const name = current ? `<strong>${esc(label)} · 当前版本</strong>` : `<a href="${to("release", id)}">${esc(label)}</a>`;
   const shopLink = o ? storefronts(o, CATALOG.stores[o.store] || "商店") : "";
-  const shareBadge = o?.share && SHARE_LABELS[o.share] ? `<span class="ed-share">${esc(SHARE_LABELS[o.share])}</span>` : "";
+  const guest = isGuest();
+  const shareBadge = !guest && o?.share && SHARE_LABELS[o.share] ? `<span class="ed-share">${esc(SHARE_LABELS[o.share])}</span>` : "";
   const directMeta = (shopLink || shareBadge) ? `<span class="ed-direct">${shopLink}${shareBadge}</span>` : "";
-  const acq = acquisition(o?.acq, o?.ord);
+  const acq = guest ? "" : acquisition(o?.acq, o?.ord);
   const cells = [
     name + (diff ? `<small class="ver-diff-note">${renderRichInline(diff, diffLinks)}</small>` : "") + directMeta,
     meta, esc(cn), esc(voice), o ? priceCell(o, q, { hideLow: true }) : "", hist ? fmtRegPrice(q.reg, hist[0], false) : "",
-    ownedMark(o?.status) + (acq ? `<small>${esc(acq)}</small>` : "")
+    guest ? "" : (ownedMark(o?.status) + (acq ? `<small>${esc(acq)}</small>` : ""))
   ];
   const attrs = { 4: ' class="price"', 5: hist ? ` title="${esc(hist[2])}"` : "" };
   const html = cells.map((value, i) => `<td data-label="${columns[i]}"${attrs[i] || ""}>${value}</td>`).join("");
@@ -189,8 +197,8 @@ function row(o, ed, date, currentId) {
 function markets(offers) {
   const options = offers.filter(o => supported.includes(o.store) && ext(o)).sort((a, b) => supported.indexOf(a.store) - supported.indexOf(b.store));
   if (!options.length) return "";
-  return `<details class="markets"><summary>查看 45 区价格</summary><select aria-label="选择比价版本">${options.map(o =>
-    `<option data-offer="${esc(JSON.stringify([o.store, ext(o), statusCode[o.sale] || o.saleCode, o.nsuids]))}">${esc(o.edition || CATALOG.stores[o.store])} · ${esc(ext(o))}</option>`).join("")}</select>
+  return `<details class="markets"><summary>查看 ${GLOBAL_REGIONS_LIST.length} 区价格</summary><select aria-label="选择比价版本">${options.map(o =>
+    `<option data-offer="${esc(JSON.stringify([o.store, ext(o), o.saleCode || statusCode[o.sale] || 1, o.nsuids]))}">${esc(o.edition || CATALOG.stores[o.store])} · ${esc(ext(o))}</option>`).join("")}</select>
     <p class="market-info muted" role="status"></p><div class="market-table"></div></details>`;
 }
 const QUICK_FOUR_LABELS = { cn: "国区", hk: "港区", jp: "日区", us: "美区" };
@@ -224,7 +232,7 @@ function quickFourRegions(offers) {
     if (!cells) return "";
     return `<div class="q4-row"><span class="q4-store">${esc(CATALOG.stores[o.store] || o.store)}</span><div class="q4-cells">${cells}</div></div>`;
   }).filter(Boolean).join("");
-  return rows ? `<div class="quick-4reg" aria-label="四区价格"><span class="q4-title">四区价格</span><div class="q4-rows">${rows}</div></div>` : "";
+  return rows ? `<div class="quick-4reg" role="group" aria-label="四区价格"><span class="q4-title">四区价格</span><div class="q4-rows">${rows}</div></div>` : "";
 }
 
 export function editionMatrix(d, currentId = "") {
@@ -280,7 +288,7 @@ function regionalTable(o, requested = false) {
           showOrig: true,
           statusFallback: true,
           compact: true,
-          suffixHtml: fallback ? `<small class="reg-fb">目录</small>` : "",
+          suffixHtml: fallback ? `<small class="reg-fb">近期</small>` : "",
         });
     const record = low(local);
     return `<tr><td>${name}</td><td>${esc(supportedHere && local.curCode || cur)}</td><td>${priceHtml}</td><td>${record ? fmtRegPrice(code, record[0], false) : ""}</td></tr>`;
@@ -288,22 +296,24 @@ function regionalTable(o, requested = false) {
   return `<table><thead><tr><th>地区</th><th>货币</th><th>现价</th><th>史低</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 async function populate(el) {
-  const option = el.querySelector("select").selectedOptions[0];
-  const [store, ext, saleCode, nsuids] = JSON.parse(option.dataset.offer);
-  const offer = { store, ext, saleCode, nsuids };
   const table = el.querySelector(".market-table"), info = el.querySelector(".market-info");
   const version = el.sequence = (el.sequence || 0) + 1;
-  table.innerHTML = regionalTable(offer);
-  info.textContent = "正在查询各区实时报价…";
   try {
+    const option = el.querySelector("select")?.selectedOptions?.[0];
+    if (!option) return;
+    const [store, ext, saleCode, nsuids] = JSON.parse(option.dataset.offer);
+    const offer = { store, ext, saleCode, nsuids };
+    table.innerHTML = regionalTable(offer);
+    info.textContent = "正在查询各区实时报价…";
     const rows = await allRegions(offer);
     if (!el.isConnected || version !== el.sequence) return;
     if (rows) rememberMarkets(store, ext, rows, rows.url);
     updatePrices(offer);
     table.innerHTML = regionalTable(offer, true);
-    info.textContent = !rows || rows.allOk ? "报价已更新." : "部分地区未返回实时报价, 标注「目录」为近期记录.";
+    info.textContent = !rows || rows.allOk ? "报价已更新." : "部分地区未返回实时报价, 标注「近期」的价格取自近期记录.";
   } catch (e) {
-    if (version === el.sequence) info.textContent = e.message + ", 当前显示近期记录.";
+    console.warn("地区价格查询失败", e);
+    if (el.isConnected && version === el.sequence) info.textContent = "实时报价暂时无法获取, 当前显示近期记录.";
   }
 }
 document.addEventListener("toggle", e => { if (e.target.matches(".markets[open]")) populate(e.target); }, true);

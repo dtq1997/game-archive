@@ -10,7 +10,7 @@ import { isGuest } from "../core/session.js";
 import { renderFilterSavedViewControls } from "./customize_modal.js";
 
 const quick = [
-  ["award", "winner", "获奖作品"], ["own", "unowned", "未拥有"], ["deal", "sale,low", "打折 / 平史低"],
+  ["award", "winner", "获奖作品"], ["own", "unowned", "未拥有"], ["deal", "sale,low", "打折或历史低价"],
   ["lang", "hans,hant,audio", "官方中文"], ["system", "macOS,__deck", "macOS / Deck"]
 ];
 const sorts = {
@@ -21,7 +21,7 @@ const sorts = {
 const names = {
   award: "获奖情况", store: "商店", system: "平台", year: "发行年代", tag: "分类", own: "持有状态", deal: "价格",
   lang: "语言", drm: "DRM", mp: "游玩方式", prod: "发售形式", avail: "在售状态", dom: "荣誉类别", qual: "口碑", dur: "游玩时长",
-  reach: "知名度", res: "专题", series: "奖项系列", gseries: "游戏系列", rkind: "商品类型", acq_year: "入库时间", share: "共享方式", kind: "内容类型", vn: "作品范围"
+  reach: "知名度", scale: "制作体制", res: "专题", series: "奖项系列", gseries: "游戏系列", rkind: "商品类型", acq_year: "入库时间", share: "共享方式", kind: "内容类型", vn: "作品范围"
 };
 const optionMap = (list, pair) => Object.fromEntries(list.map(pair));
 
@@ -35,19 +35,19 @@ function groups(ctx) {
     drm: labs.drm, lang: labs.lang, deal: labs.deal, own: labs.own,
     store: {
       ...CATALOG.stores, nintendo_nso: "Nintendo Switch Online", web_free: "网页版或免费下载",
-      mobile: "iOS / Android", vn_store: "DLsite / DMM 等商店", steam_lineage: "重制版或续作已在 Steam 上架", retro_archival: "早期老主机"
+      mobile: "iOS / Android", vn_store: "DLsite / DMM 等商店", steam_lineage: "重制版或续作已在 Steam 上架", retro_archival: "早期主机平台"
     },
     system: { __deck: "Steam Deck", ...optionMap(CATALOG.plat_counts, ([v]) => [v, v]) },
-    avail: { live: "本区在售", any_live: "任一区在售", only_here: "仅本区在售", locked: "本区锁区", upcoming: "即将发行", delisted: "已下架", retail_only: "仅实体版", steam_unavail_alt: "无 Steam 版时有替代版本" },
+    avail: { live: "本区在售", any_live: "任一区在售", only_here: "仅本区在售", locked: "本区锁定", upcoming: "即将发行", delisted: "已下架", retail_only: "仅实体版", steam_unavail_alt: "Steam 未上架但有其他版本" },
     ...(view === "releases" && { rkind: labs.rkind }),
     ...(offers && { kind: { ...OFFER_KIND_LABELS, dlc_any: "全部 DLC" } }),
     ...(coll && p.get("mode") !== "low" && {
       share: { any: "可共享", ...SHARE_LABELS, none: "不可共享" },
-      acq_year: { dated: "有入库日期", switch_order: "有 Switch 购入次序", older: "2017 年及以前", ...optionMap(Array.from({ length: Math.max(1, +CATALOG.updated.slice(0, 4) - 2017) }, (_, i) => 2018 + i), y => [y, y + " 年"]) }
+      acq_year: { dated: "有入库日期", switch_order: "有 Switch 购买顺序", older: "2017 年及以前", ...optionMap(Array.from({ length: Math.max(1, +CATALOG.updated.slice(0, 4) - 2017) }, (_, i) => 2018 + i), y => [y, y + " 年"]) }
     }),
     tag: optionMap(tags, t => [t.id, t.nameZh]),
     year: { "decade:classic": "1990 年前", ...optionMap([1990, 2000, 2010, 2020], y => ["decade:" + y + "s", y + " 年代"]), ...optionMap(CATALOG.years, y => [y, y + " 年"]) },
-    mp: labs.mp, dur: labs.dur, award: labs.award, qual: labs.qual, reach: labs.reach, prod: labs.prod, dom: labs.dom,
+    mp: labs.mp, dur: labs.dur, award: labs.award, qual: labs.qual, reach: labs.reach, scale: labs.scale, prod: labs.prod, dom: labs.dom,
     series: optionMap(CATALOG.award_series_list, s => [s.id, s.name]), res: { ...labs.res, ...optionMap(CATALOG.res_series, s => [s.id, s.short]) },
     ...(view === "works" && { vn: { 1: "包含视觉小说库" } })
   };
@@ -85,9 +85,19 @@ function selections({ view, p }) {
   return params;
 }
 
+// Integer-like object keys ("2024", "0") enumerate first in ascending order in JS; restore intended order.
+function orderedEntries(key, labels) {
+  const entries = Object.entries(labels);
+  const isInt = ([v]) => /^\d+$/.test(v);
+  if (key === "year" || key === "acq_year") {
+    return [...entries.filter(e => !isInt(e)), ...entries.filter(isInt).reverse()];
+  }
+  return entries;
+}
+
 function field(p, key, labels) {
   const include = splitCsvSet(p.get(key)), exclude = splitCsvSet(p.get("x" + key));
-  const buttons = Object.entries(labels).map(([value, name]) => {
+  const buttons = orderedEntries(key, labels).map(([value, name]) => {
     const state = exclude.has(value) ? -1 : include.has(value) ? 1 : 0;
     return `<button type="button" data-value="${esc(value)}" data-state="${state}" aria-pressed="${!!state}">${esc(name)}</button>`;
   });
@@ -107,14 +117,16 @@ function tagField(p) {
     const kids = TAXON_CHILDREN.get(parent.id) || [];
     return `<div class="tag-l1-row" data-tag-group>${btn(parent, true)}${kids.map(c => btn(c)).join("")}</div>`;
   }).join("");
-  const flatFacets = ["perspective", "structure", "theme", "device", "form"].map(fid => {
+  const flatFacets = ["perspective", "structure", "theme", "device", "form", "origin"].map(fid => {
     const fMeta = FACET_BY_ID.get(fid);
     const nodes = allNodes.filter(n => n.facet === fid);
     if (!nodes.length) return "";
     return `<div class="tag-facet-group" data-tag-group><span class="tag-sub-title">${esc(fMeta?.name_zh || fid)}</span><div class="tag-sub-btns">${nodes.map(n => btn(n)).join("")}</div></div>`;
   }).join("");
+  const tagCnt = playParents.reduce((s, x) => s + 1 + (TAXON_CHILDREN.get(x.id) || []).length, 0)
+    + ["perspective", "structure", "theme", "device", "form", "origin"].reduce((s, fid) => s + allNodes.filter(n => n.facet === fid).length, 0);
   return `<fieldset class="tag-facet-box" data-key="tag">
-    <div class="tag-facet-head"><legend>分类</legend><input class="tag-filter-q" type="search" placeholder="搜索 140 个分类标签…" aria-label="搜索分类标签" autocomplete="off"></div>
+    <div class="tag-facet-head"><legend>分类</legend><input class="tag-filter-q" type="search" placeholder="搜索 ${tagCnt} 个分类标签…" aria-label="搜索分类标签" autocomplete="off"></div>
     <div class="tag-facet-body">
       <div class="tag-facet-group" data-tag-group><span class="tag-sub-title">游戏类型</span><div class="tag-l1-list">${gpRows}</div></div>
       ${flatFacets}
@@ -172,9 +184,13 @@ export function filterBar(ctx, total, options = {}) {
   const selected = selections(ctx), labs = groups(ctx);
   const chips = activeChips(ctx, labs, selected);
   const guest = isGuest();
+  const sameSet = (a, b) => {
+    const x = splitCsvSet(a), y = splitCsvSet(b);
+    return x.size === y.size && [...y].every(v => x.has(v));
+  };
   const pills = quick.map(([key, value, name]) => {
     if (guest && key === "own") return "";
-    const on = selected.get(key) === value;
+    const on = sameSet(selected.get(key), value);
     const update = { [key]: on ? null : value, ["x" + key]: null };
     if (ctx.view === "collection" && p.get("mode") === "low" && (key === "own" || key === "deal")) {
       const broaden = key === "own" ? { own: null, deal: "low" } : { own: "unowned", deal: value };
@@ -189,7 +205,7 @@ export function filterBar(ctx, total, options = {}) {
   const sort = select("sort", "排序", order, p.get("sort") || options.sort || "prestige", false);
   const partial = ctx.partial;
   const matched = options.seriesTotal != null && (chips.count || p.get("q") || total !== options.seriesTotal);
-  const count = partial && !total ? "" : matched ? `<span>${partial ? "已确认" : "当前匹配"} <b data-total="${total}">${total} / ${options.seriesTotal}</b> 部</span>` : `<span>${partial ? "已确认" : "共"} <b data-total="${total}">${fmtNum(total)}</b> ${options.unit || "部作品"}</span>`;
+  const count = partial && !total ? "" : matched ? `<span>${partial ? "已载入" : "当前匹配"} <b data-total="${total}">${fmtNum(total)} / ${fmtNum(options.seriesTotal)}</b> ${options.unit || "部作品"}</span>` : `<span>${partial ? "已载入" : "共"} <b data-total="${total}">${fmtNum(total)}</b> ${options.unit || "部作品"}</span>`;
   const savedControls = ctx.view === "works" && !guest
     ? renderFilterSavedViewControls(
         cleanQueryString(selected.toString()),

@@ -21,22 +21,22 @@ export function tabs(links, active, cls = "") {
     `<a href="${esc(url || path(v))}" ${v === active ? 'aria-current="page"' : ""}>${esc(label)}</a>`).join("")}</nav>`;
 }
 
-export const back = (view,label) => `<a class="back" href="${path(view)}">${icon("left")} ${esc(label)}</a>`;
+export const back = (view,label) => `<a class="back" href="${esc(path(view))}">${icon("left")} ${esc(label)}</a>`;
 export const detailBack = () => `<a class="back" href="${esc(listOrigin())}">${icon("left")} 返回列表</a>`;
 export const heading = (name,total="",end="") => `<div class="heading"><h1>${esc(name)}${total !== "" ? `<small>${fmtNum(total)}</small>` : ""}</h1>${end}</div>`;
 export function select(key, label, values, active, all = true) {
   return `<select aria-label="${esc(label)}" name="${key}" data-select>${all ? `<option value="">${esc(label)}</option>` : ""}
   ${Object.entries(values).map(([v,t]) => `<option value="${esc(v)}" ${v===String(active)?"selected":""}>${esc(t)}</option>`).join("")}</select>`;
 }
-export const searchInput = (p, label) => `<form class="find" data-search>${icon("search")}<input type="search" autocomplete="off" name="q" aria-label="${label}" placeholder="${label}" value="${esc(p.get("q"))}"></form>`;
+export const searchInput = (p, label) => `<form class="find" role="search" data-search>${icon("search")}<input type="search" autocomplete="off" name="q" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(p.get("q") ?? "")}"></form>`;
 export function page(ctx, items, render, cls="rows", n=30) {
   if (!items.length && ctx.partial) return `<p class="notice">暂未找到符合条件的记录. ${ctx.retryPrices ? '<button id="retry">重新查询</button>' : ""}</p>`;
-  if (!items.length) return '<p class="notice">没有符合条件的记录. <a href="' + path(ctx.view,ctx.id ? {id:ctx.id} : {}) + '">清除筛选</a></p>';
+  if (!items.length) return '<p class="notice">没有符合条件的记录. <a href="' + esc(path(ctx.view,ctx.id ? {id:ctx.id} : {})) + '">清除筛选</a></p>';
   const max = Math.ceil(items.length/n);
   const i = Math.max(1,Math.min(max,parseInt(ctx.p.get("page"),10)||1));
   const button = (j,label) => `<a href="${esc(change(ctx,{page:j}))}" ${j===i?'aria-current="page"':""}>${label}</a>`;
   const rows = items.slice((i-1)*n,i*n).map((item,k) => render(item,(i-1)*n+k)).join("");
-  const pagination = max>1 ? `<nav class="pager" aria-label="分页">${i>1?button(i-1,"上一页"):""}${i>2?button(1,1):""}${i>3?"…":""}${[i-1,i,i+1].filter(j=>j>0 && j<=max).map(j=>button(j,j)).join("")}${i<max-2?"…":""}${i<max-1?button(max,fmtNum(max)):""}${i<max?button(i+1,"下一页"):""}</nav>` : "";
+  const pagination = max>1 ? `<nav class="pager" aria-label="分页">${i>1?button(i-1,"上一页"):""}${i>2?button(1,1):""}${i>3?"…":""}${[i-1,i,i+1].filter(j=>j>0 && j<=max).map(j=>button(j,fmtNum(j))).join("")}${i<max-2?"…":""}${i<max-1?button(max,fmtNum(max)):""}${i<max?button(i+1,"下一页"):""}</nav>` : "";
   return `<div class="${esc(cls)}">${rows}</div>${pagination}`;
 }
 export const section = (title, body, cls="") => body ? `<section class="block ${esc(cls)}"><h2>${title}</h2>${body}</section>` : "";

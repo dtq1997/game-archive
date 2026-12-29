@@ -147,7 +147,7 @@ function steamSnapshot(aid, reg, fallback) {
   const key = String(aid);
   const row = LIVE?.steam?.[key];
   const bundle = key.startsWith("b:") && BUNDLE_PRICE_MAP.get(+key.slice(2));
-  const code = bundle?.stCode || fallback;
+  const code = bundle?.stCode ?? fallback;
   const info = base("steam", reg, code === 4 && reg !== "cn" ? 1 : code);
   info.steamId = key;
   info.offerId = key;
@@ -190,7 +190,7 @@ function storeSnapshot(store, extId, reg, fallback) {
   if (sw && !SWITCH_NATIVE_REGS.has(reg)) {
     info.priceReg = Object.keys(offsets).find(r => row[offsets[r]] != null) || "hk";
     info.isRefMarket = true;
-    info.mktNote = {hk:"港服",jp:"日服",us:"美服"}[info.priceReg];
+    info.mktNote = {hk:"香港",jp:"日本",us:"美洲"}[info.priceReg];
     info.localStatus = "unknown";
   }
   const n = offsets[info.priceReg];
@@ -203,7 +203,7 @@ function storeSnapshot(store, extId, reg, fallback) {
   return priced(info, row[n], row[n+1], row[n+2], end);
 }
 
-export const low = p => p?.steamId && PRICE_LOWS?.steam?.[p.steamId]?.[p.reg];
+export const low = p => p?.steamId && PRICE_LOWS?.steam?.[p.steamId]?.[p.priceReg || p.reg];
 export function bestPrice({stAll:st,msAll:ms}) {
   const choices = [...st.map(([id,s]) => getSteamRegionInfo(id,activeRegion,s)),
     ...ms.map(([store,id,s]) => getMultiStoreOfferInfo(store,id,activeRegion,s))];

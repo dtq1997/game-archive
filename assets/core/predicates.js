@@ -1,4 +1,4 @@
-import { DOM_INDEX, MP_BITS, POOL_MASK_BITS, REACH_KEY_BY_TIER, RES_GROUP_BITS, SPEC_TAG_INDEX } from "./fields.js";
+import { DOM_INDEX, MP_BITS, POOL_MASK_BITS, REACH_KEY_BY_TIER, RES_GROUP_BITS, SCALE_KEY_BY_TIER, SPEC_TAG_INDEX } from "./fields.js";
 import { PRICE_LOWS, matchesWorkTaxon, workMatchesGameSeries } from "./data.js";
 import { getWorkRankScore } from "./scoring.js";
 
@@ -173,6 +173,14 @@ export function matchesReachVal(w, rv) {
   return REACH_KEY_BY_TIER[w.reachTier || 0] === rv;
 }
 
+export function matchesScaleVal(w, sv) {
+  if (!w || !sv) return true;
+  const t = w.scaleTier || 0;
+  if (sv === "indie_12") return t === 1 || t === 2;
+  if (sv === "indie_13") return t === 1 || t === 2 || t === 3;
+  return SCALE_KEY_BY_TIER[t] === sv;
+}
+
 export function matchesSupport(bits, f) {
   const lang = v => Boolean(bits & ({ hans: 1, hant: 2, audio: 4, zh: 15 }[v] || 0));
   const drm = v => v === "free" ? Boolean(bits & 16)
@@ -203,6 +211,8 @@ export function matchesSingleWorkPreds(w, f, skipYear = false) {
   const xdurSet = f.xdurs instanceof Set ? f.xdurs : new Set();
   const rchSet = f.reaches instanceof Set ? f.reaches : (f.reach ? new Set([f.reach]) : new Set());
   const xrchSet = f.xreaches instanceof Set ? f.xreaches : new Set();
+  const scSet = f.scales instanceof Set ? f.scales : (f.scale ? new Set([f.scale]) : new Set());
+  const xscSet = f.xscales instanceof Set ? f.xscales : new Set();
 
   // 1. Series + Award (preserve exact joint series+award semantics when both positive sets are active!)
   if (serSet.size > 0) {
@@ -263,19 +273,23 @@ export function matchesSingleWorkPreds(w, f, skipYear = false) {
   for (const xrv of xrchSet) {
     if (matchesReachVal(w, xrv)) return false;
   }
+  if (scSet.size > 0 && ![...scSet].some(sv => matchesScaleVal(w, sv))) return false;
+  for (const xsv of xscSet) {
+    if (matchesScaleVal(w, xsv)) return false;
+  }
   return true;
 }
 
 export function hasAnyNegWorkFilter(f) {
   return Boolean(
     f.xdrms?.size || f.xlangs?.size || f.xawards?.size || f.xseries?.size || f.xdoms?.size
-    || f.xquals?.size || f.xres?.size || f.xgenres?.size || f.xgseries?.size || f.xdurs?.size || f.xreaches?.size
+    || f.xquals?.size || f.xres?.size || f.xgenres?.size || f.xgseries?.size || f.xdurs?.size || f.xreaches?.size || f.xscales?.size
   );
 }
 
 export function matchesNegWorkVeto(w, f) {
-  if (!matchesSupport(w.support, {xlangs:f.xlangs,xdrms:f.xdrms})) return true;
   if (!w) return false;
+  if (!matchesSupport(w.support, {xlangs:f.xlangs,xdrms:f.xdrms})) return true;
   const serScope = f.seriesSet?.size === 1 ? firstSetVal(f.seriesSet) : "";
   for (const xs of (f.xseries || [])) if (w.seriesIds.includes(xs)) return true;
   for (const xav of (f.xawards || [])) if (matchesAwardVal(w, xav, serScope)) return true;
@@ -286,6 +300,7 @@ export function matchesNegWorkVeto(w, f) {
   for (const xgs of (f.xgseries || [])) if (workMatchesGameSeries(w.id, xgs)) return true;
   for (const xdur of (f.xdurs || [])) if (matchesDurVal(w, xdur)) return true;
   for (const xrch of (f.xreaches || [])) if (matchesReachVal(w, xrch)) return true;
+  for (const xsv of (f.xscales || [])) if (matchesScaleVal(w, xsv)) return true;
   return false;
 }
 

@@ -1,9 +1,10 @@
 import { companies, json, entity, resolveWorks } from "../core/data.js";
-import { validCompanyName, esc, companyCountry, companyDates, normSearch, cmpZh, line, external, unique } from "../core/format.js";
+import { validCompanyName, esc, companyCountry, companyDates, normSearch, cmpZh, line, external, unique, fmtNum } from "../core/format.js";
 import { path, change } from "../core/router.js";
 import { connections, directoryEntry, entityBio, entityMediaSlot, profile } from "../components/profile.js";
 import { searchInput, select, page, heading, tokens, missing, back } from "../components/ui.js";
 import { workList } from "../components/work_card.js";
+import { entityHonors } from "./awards.js";
 import { countOwnedForIds } from "../core/overlay.js";
 import { getActiveOwnedWorkIds, isGuest } from "../core/session.js";
 
@@ -36,12 +37,12 @@ async function directory(ctx, { rows, titles, top }) {
     const row = sample(r);
     if (!scoped) {
       const repList = row ? unique([top.dev, top.pub].filter(i => i >= 0).map(idx => resolveSampleTitle(row, row[idx]))).slice(0, 3) : [];
-      const dutySummary = line(r[7] && r[7] + " 部作品", r[8] && r[9] ? `开发 ${r[8]} / 发行 ${r[9]}` : "");
+      const dutySummary = line(r[7] && fmtNum(r[7]) + " 部作品", r[8] && r[9] ? `开发 ${fmtNum(r[8])} 部 · 发行 ${fmtNum(r[9])} 部` : "");
       return directoryEntry(path("company", { id: r[0] }), name, line(alt, facts), dutySummary, repList.join(" · "));
     }
     const title = row ? resolveSampleTitle(row, row[top[type]]) : "";
-    const count = (type === "dev" ? "开发 " : "发行 ") + r[column] + " 部";
-    const total = r[column] !== r[7] ? "共 " + r[7] + " 部" : "";
+    const count = (type === "dev" ? "开发 " : "发行 ") + fmtNum(r[column]) + " 部";
+    const total = r[column] !== r[7] ? "共 " + fmtNum(r[7]) + " 部" : "";
     const url = path("company", { id: r[0], duty: type });
     return directoryEntry(url, name, line(alt, facts), count, title, total);
   }
@@ -64,12 +65,14 @@ export async function render(ctx) {
   const all = await resolveWorks([...roles.keys()]);
   const guest = isGuest();
   const owned = countOwnedForIds(all.map(w => w.id), getActiveOwnedWorkIds());
-  const mask = { dev: 1, pub: 2, port: 4, local: 8 }[p.get("duty")];
-  const pool = all.filter(w => !mask || roles.get(w.id) & mask);
   const duties = { dev: "开发", pub: "发行" };
   if (c.w.some(r => r[1] & 4)) duties.port = "移植";
   if (c.w.some(r => r[1] & 8)) duties.local = "本地化";
-  const note = w => mask ? duties[p.get("duty")] : line(...["开发", "发行", "移植", "本地化"].filter((v, i) => roles.get(w.id) & (1 << i)));
+  const rawDuty = p.get("duty");
+  const duty = rawDuty && Object.hasOwn(duties, rawDuty) ? rawDuty : null;
+  const mask = duty ? { dev: 1, pub: 2, port: 4, local: 8 }[duty] : 0;
+  const pool = all.filter(w => !mask || roles.get(w.id) & mask);
+  const note = w => mask ? duties[duty] : line(...["开发", "发行", "移植", "本地化"].filter((v, i) => roles.get(w.id) & (1 << i)));
   const { parent, child, from, into } = c.rel || {};
   const active = child?.filter(([k]) => !index.byId.get(k)?.[6]);
   const lineageRows = connections("母公司", parent, "company", true, "↑")
@@ -77,15 +80,16 @@ export async function render(ctx) {
     + connections("合并自", from, "company", true, "←")
     + connections("并入", into, "company", true, "→");
   const family = lineageRows ? `<div class="lineage-band">${lineageRows}</div>` : "";
-  const facts = [companyCountry(c.cc), c.fy && c.fy + " 年成立", c.cy && c.cy + " 年停业", !guest && all.length && `已拥有 <b>${owned} / ${all.length}</b> 部`,
+  const facts = [companyCountry(c.cc), c.fy && c.fy + " 年成立", c.cy && c.cy + " 年停业", !guest && all.length && `已拥有 <b>${fmtNum(owned)} / ${fmtNum(all.length)}</b> 部`,
     c.qid && external("https://www.wikidata.org/wiki/" + c.qid, "Wikidata")];
   const media = entityMediaSlot(c.img, c.imgk || "l", c.zh || c.n);
   const era = c.fy ? (c.cy ? `${c.fy}–${c.cy}` : `${c.fy} 年至今`) : (c.cy ? `至 ${c.cy} 年` : "");
   const eyebrow = line("游戏厂商", companyCountry(c.cc), era);
-  const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, entityBio(c.bio, c.bio_l) + family, media, { eyebrow, cls: "profile-company" }) + connections("合作创作者", c.ppl, "person");
-  const reset = mask || p.has("own") ? `<a href="${esc(change(ctx, { duty: null, own: null }))}">全部作品</a>` : "";
-  const saleShortcut = guest ? `<a href="${esc(change(ctx, { deal: "sale" }))}">当前打折作品 ↗</a>` : `<a href="${esc(change(ctx, { own: "unowned", deal: "sale" }))}">未拥有打折作品 ↗</a>`;
-  const links = `<div class="section-heading"><h2>历代作品</h2>${reset}${saleShortcut}
-    ${select("duty", "全部职责", duties, p.get("duty"))}</div>`;
+  const honorsHtml = entityHonors("厂商荣誉", c.aw);
+  const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, entityBio(c.bio, c.bio_l) + family, media, { eyebrow, cls: "profile-company" }) + honorsHtml + connections("合作创作者", c.ppl, "person");
+  const reset = p.has("duty") || p.has("own") || p.has("deal") ? `<a href="${esc(change(ctx, { duty: null, own: null, deal: null }))}">清除筛选</a>` : "";
+  const saleShortcut = guest ? `<a href="${esc(change(ctx, { deal: "sale" }))}">当前打折作品</a>` : `<a href="${esc(change(ctx, { own: "unowned", deal: "sale" }))}">未拥有的打折作品</a>`;
+  const links = `<div class="section-heading"><h2>参与作品</h2>${reset}${saleShortcut}
+    ${select("duty", "全部职责", duties, duty)}</div>`;
   return header + (all.length ? links + await workList(ctx, pool, { note, sort: "source", source: "代表作优先" }) : "");
 }

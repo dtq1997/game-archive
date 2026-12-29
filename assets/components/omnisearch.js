@@ -30,8 +30,11 @@ async function companyEntries() {
   return firms;
 }
 function seriesEntries() {
-  return series ??= GAME_SERIES_LIST.filter(s=>s.allWorkSet.size).map(s=>entry(s.disp,to("series",s.id),
-    s.allWorkSet.size,line(s.yr0,s.allWorkSet.size+" 部"),s.orig,[s.en,s.ja].filter(Boolean)));
+  if (!series && GAME_SERIES_LIST.length) {
+    series = GAME_SERIES_LIST.filter(s=>s.allWorkSet.size).map(s=>entry(s.disp,to("series",s.id),
+      s.allWorkSet.size,line(s.yr0,s.allWorkSet.size+" 部"),s.orig,[s.en,s.ja].filter(Boolean)));
+  }
+  return series ?? [];
 }
 function workEntries(list) {
   return list.filter(w=>!w.isNonGame).map(w=>({
@@ -91,7 +94,7 @@ export async function directoryLinks(query) {
   const lists = await Promise.all([peopleEntries().catch(()=>[]),companyEntries().catch(()=>[]),seriesEntries()]);
   const links = lists.map((list,i)=>{
     const names = matches(list,query).filter(r=>r.rank>1).slice(0,3);
-    return names.length ? `<span>匹配${["创作者","厂商","系列"][i]} ${names.map(r=>`<a href="${esc(r.url)}">${esc(r.name)}</a>`).join(" ")}</span>` : "";
+    return names.length ? `<span>相关${["创作者","厂商","系列"][i]} ${names.map(r=>`<a href="${esc(r.url)}">${esc(r.name)}</a>`).join(" ")}</span>` : "";
   }).join("");
   return links ? `<div class="tag-links creators">${links}</div>` : "";
 }
@@ -147,7 +150,7 @@ export function initSearch() {
     const html = groups.map(([key,items])=>group(key,!items.length && linked?.key===q && linked[key] || items,q,expanded)).join("");
     if (expanded) return html || '<p class="notice">全库未找到结果</p>';
     if (!html && !failed && !loading) includeNovels();
-    const hint = failed ? "视觉小说库读取失败, 点击重试" : loading ? "正在检索视觉小说库…" : "包含视觉小说库";
+    const hint = failed ? "视觉小说库读取失败, 点击重试" : loading ? "正在检索视觉小说库…" : "同时检索视觉小说库";
     return html+`<button class="vn-search" ${loading?"disabled":""}>${hint}</button>`;
   }
   function update() {
@@ -155,7 +158,7 @@ export function initSearch() {
     const active = lastQuery===q && options[selected]?.getAttribute("href");
     lastQuery = q;
     hits.innerHTML = !q ? '<p class="notice">作品 · 创作者 · 厂商 · 系列 · 奖项 · 分类</p>' :
-      !index ? '<p class="notice">正在读取索引…</p>' : results(q);
+      !index ? '<p class="notice">正在准备搜索…</p>' : results(q);
     if (!active) hits.scrollTop = 0;
     options = [...hits.querySelectorAll("a")];
     options.forEach((a,i)=>a.id="hit-"+i);

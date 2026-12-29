@@ -110,7 +110,6 @@ const offerIndexCache = new WeakMap();
 const dirtyWorksByMap = new WeakMap();
 
 function stripSingleWork(w) {
-  if (w.tier === "specialist_vn" && (!w.vers || !w.vers.length) && (!w.ownVers || !w.ownVers.length)) return;
   if (w.vers && w.vers.length) w.vers.length = 0;
   if (w.ownVers && w.ownVers.length) w.ownVers.length = 0;
   if (w.borrowedVers && w.borrowedVers.length) w.borrowedVers.length = 0;
@@ -501,6 +500,8 @@ function parseWorkStatuses(rawMap, catalog) {
       : null;
     const noteShort = typeof val.note_short === "string" ? val.note_short.trim().slice(0, 280) : "";
     if (!playState && rating10 == null && !noteShort) continue;
+    const prev = userWorkStatus.get(wid);
+    if (prev?.play_state) playStateCounts[prev.play_state] -= 1;
     userWorkStatus.set(wid, {
       play_state: playState,
       rating_10: rating10,
@@ -567,7 +568,7 @@ function recomputeStatsFromOwned(catalog, workById, userOwnedWorkIds) {
     let isShareable = false;
     let isMac = false;
     let isMacShare = false;
-    let isDeck = w.deck === "verified" || w.deck === "playable";
+    let isDeck = false;
     let isSteam = false;
     let isDated = false;
 
@@ -581,7 +582,10 @@ function recomputeStatsFromOwned(catalog, workById, userOwnedWorkIds) {
         if (vShare) isMacShare = true;
       }
       if (v[3] === "verified" || v[3] === "playable") isDeck = true;
-      if (v[0] === "steam") isSteam = true;
+      if (v[0] === "steam") {
+        isSteam = true;
+        if (w.deck === "verified" || w.deck === "playable") isDeck = true;
+      }
       if (v[4]) isDated = true;
     }
 
@@ -616,42 +620,47 @@ function recomputeStatsFromOwned(catalog, workById, userOwnedWorkIds) {
 export function applyOwnerVaultWorks(catalog, workById, seriesList, vaultPayload, extraOverlay = null, options = {}) {
   stripCuratorBake(catalog, workById, seriesList, options);
   const touchedWorks = new Set();
-
-  if (workById && Array.isArray(vaultPayload?.works)) {
-    const rows = vaultPayload.works;
-    for (let i = 0; i < rows.length; i += 1) {
-      const row = rows[i];
-      const wid = row[0];
-      const w = workById.get(wid);
-      if (!w) continue;
-      const vers = Array.isArray(row[1]) ? row[1].map(v => v.slice()) : [];
-      w.vers = vers;
-      const stOwnedIdx = row[2];
-      const stFlag = row[3];
-      const msOwnedIdx = row[4];
-      if (Array.isArray(stOwnedIdx) && w.stAll) {
-        for (let k = 0; k < stOwnedIdx.length; k += 1) {
-          if (w.stAll[stOwnedIdx[k]]) w.stAll[stOwnedIdx[k]][6] = 1;
-        }
-      }
-      if (stFlag && w.st && w.st.length > 6) w.st[6] = 1;
-      if (Array.isArray(msOwnedIdx) && w.msAll) {
-        for (let k = 0; k < msOwnedIdx.length; k += 1) {
-          if (w.msAll[msOwnedIdx[k]]) w.msAll[msOwnedIdx[k]][3] = 1;
-        }
-      }
-      touchedWorks.add(w);
-    }
-  }
-
   const unmatchedSteam = [];
   const unmatchedMs = [];
-  if (extraOverlay && typeof extraOverlay === "object") {
-    const { steamMap, msMap } = getOfferIndex(workById);
-    applySteamEntries(extraOverlay.owned_steam, "owned", steamMap, touchedWorks, unmatchedSteam);
-    applySteamEntries(extraOverlay.borrowed_steam, "borrowed_family", steamMap, touchedWorks, unmatchedSteam);
-    applyMsEntries(extraOverlay.owned_ms, msMap, workById, catalog, touchedWorks, unmatchedMs);
-    applyManualWorks(extraOverlay.manual_works, catalog, workById, touchedWorks);
+
+  try {
+    if (workById && Array.isArray(vaultPayload?.works)) {
+      const rows = vaultPayload.works;
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        if (!Array.isArray(row)) continue;
+        const wid = row[0];
+        const w = workById.get(wid);
+        if (!w) continue;
+        touchedWorks.add(w);
+        const vers = Array.isArray(row[1]) ? row[1].filter(Array.isArray).map(v => v.slice()) : [];
+        w.vers = vers;
+        const stOwnedIdx = row[2];
+        const stFlag = row[3];
+        const msOwnedIdx = row[4];
+        if (Array.isArray(stOwnedIdx) && w.stAll) {
+          for (let k = 0; k < stOwnedIdx.length; k += 1) {
+            if (w.stAll[stOwnedIdx[k]]) w.stAll[stOwnedIdx[k]][6] = 1;
+          }
+        }
+        if (stFlag && w.st && w.st.length > 6) w.st[6] = 1;
+        if (Array.isArray(msOwnedIdx) && w.msAll) {
+          for (let k = 0; k < msOwnedIdx.length; k += 1) {
+            if (w.msAll[msOwnedIdx[k]]) w.msAll[msOwnedIdx[k]][3] = 1;
+          }
+        }
+      }
+    }
+
+    if (extraOverlay && typeof extraOverlay === "object") {
+      const { steamMap, msMap } = getOfferIndex(workById);
+      applySteamEntries(extraOverlay.owned_steam, "owned", steamMap, touchedWorks, unmatchedSteam);
+      applySteamEntries(extraOverlay.borrowed_steam, "borrowed_family", steamMap, touchedWorks, unmatchedSteam);
+      applyMsEntries(extraOverlay.owned_ms, msMap, workById, catalog, touchedWorks, unmatchedMs);
+      applyManualWorks(extraOverlay.manual_works, catalog, workById, touchedWorks);
+    }
+  } finally {
+    recordDirtyWorks(workById, touchedWorks);
   }
 
   const userOwnedWorkIds = new Set();
@@ -662,7 +671,6 @@ export function applyOwnerVaultWorks(catalog, workById, seriesList, vaultPayload
     if (w.ownVers.length) userOwnedWorkIds.add(w.id);
     if (w.borrowedVers.length) borrowedWorkIds.add(w.id);
   }
-  recordDirtyWorks(workById, touchedWorks);
 
   updateSeriesAndTaxon(seriesList, options.taxonById, workById, userOwnedWorkIds);
   if (catalog?.stats && vaultPayload?.stats) {
@@ -695,10 +703,14 @@ export function applyUserOverlay(catalog, workById, seriesList, overlayPayload, 
   const unmatchedSteam = [];
   const unmatchedMs = [];
 
-  applySteamEntries(payload.owned_steam, "owned", steamMap, touchedWorks, unmatchedSteam);
-  applySteamEntries(payload.borrowed_steam, "borrowed_family", steamMap, touchedWorks, unmatchedSteam);
-  applyMsEntries(payload.owned_ms, msMap, workById, catalog, touchedWorks, unmatchedMs);
-  applyManualWorks(payload.manual_works, catalog, workById, touchedWorks);
+  try {
+    applySteamEntries(payload.owned_steam, "owned", steamMap, touchedWorks, unmatchedSteam);
+    applySteamEntries(payload.borrowed_steam, "borrowed_family", steamMap, touchedWorks, unmatchedSteam);
+    applyMsEntries(payload.owned_ms, msMap, workById, catalog, touchedWorks, unmatchedMs);
+    applyManualWorks(payload.manual_works, catalog, workById, touchedWorks);
+  } finally {
+    recordDirtyWorks(workById, touchedWorks);
+  }
 
   const userOwnedWorkIds = new Set();
   const borrowedWorkIds = new Set();
@@ -708,7 +720,6 @@ export function applyUserOverlay(catalog, workById, seriesList, overlayPayload, 
     if (w.ownVers.length) userOwnedWorkIds.add(w.id);
     if (w.borrowedVers.length) borrowedWorkIds.add(w.id);
   }
-  recordDirtyWorks(workById, touchedWorks);
 
   updateSeriesAndTaxon(seriesList, options.taxonById, workById, userOwnedWorkIds);
   const stats = recomputeStatsFromOwned(catalog, workById, userOwnedWorkIds);
@@ -780,8 +791,9 @@ export function reconcileReleasesWithWorks(releasesList, workById) {
     const w = r.primaryWork || (r.workIds?.[0] ? workById?.get(r.workIds[0]) : null);
     const store = normalizeStoreKey(r.store);
     const ext = r.extId != null ? String(r.extId) : "";
-    const matchOwn = w?.ownVers?.find(v => v[0] === store && (v[10] ? String(v[10]) === ext : true));
-    const matchBorrow = !matchOwn && w?.borrowedVers?.find(v => v[0] === store && (v[10] ? String(v[10]) === ext : true));
+    const sameRel = v => v[0] === store && (v[10] ? String(v[10]) === ext : r.kind === "game");
+    const matchOwn = w?.ownVers?.find(sameRel);
+    const matchBorrow = !matchOwn && w?.borrowedVers?.find(sameRel);
     if (matchOwn) {
       r.ownSt = "owned";
       r.shareMode = matchOwn[2] || "none";

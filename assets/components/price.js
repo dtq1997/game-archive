@@ -128,7 +128,7 @@ export function renderPrice(p, opts = {}) {
         parts.origStr ? `原价 ${parts.origStr}` : "",
         parts.isFree ? "免费" : `现价 ${parts.finalStr}`,
         endStr ? `优惠至 ${endStr}` : "",
-        opts.histLow ? "平史低" : "",
+        opts.histLow ? "持平历史最低价" : "",
       )
     : line([storeName, regName].filter(Boolean).join(" "), parts.label);
 
@@ -155,7 +155,7 @@ export function renderNsoPill(w) {
   const [svcCode, consoleLbl, scopeCode, nsoUrl] = w.nso[0];
   const tier = svcCode === 3 ? "Switch 2 NSO" : svcCode === 2 ? "NSO 扩充包" : "NSO";
   const label = [tier, consoleLbl].filter(Boolean).join(" · ") + (w.nso.length > 1 ? ` +${w.nso.length - 1}` : "");
-  const scope = scopeCode === 1 ? "欧美服" : scopeCode === 2 ? "日服" : "";
+  const scope = scopeCode === 1 ? "欧美" : scopeCode === 2 ? "日本" : "";
   const tip = line("Nintendo Switch Online", consoleLbl, scope);
   const href = safeHttp(nsoUrl);
   return href

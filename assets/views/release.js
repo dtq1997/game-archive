@@ -12,6 +12,7 @@ import { storeOfferUrl } from "../components/price.js";
 import { factGroup, companyLink, playModes } from "../components/infobox.js";
 import { related, addons } from "./work.js";
 import { honors } from "./awards.js";
+import { isGuest } from "../core/session.js";
 
 async function workData(w) {
   if (!w) return;
@@ -32,12 +33,13 @@ function workKind(d) {
   return "";
 }
 
-function worksPanel(works,hostIds=[]) {
+function worksPanel(works,hostIds) {
+  const hosts = hostIds || [];
   const links = works.map(w=>{
-    const role = hostIds.includes(w.id) ? "<span>本体</span>" : "";
+    const role = hosts.includes(w.id) ? "<span>本体</span>" : "";
     return `<a class="pair" href="${to("work",w.id)}">${role}${esc(line(w.title,w.year))} ↗</a>`;
   });
-  return section(works.length>1 && !hostIds.length?"收录作品":"所属作品",links.join(""));
+  return section(works.length>1 && !hosts.length?"收录作品":"所属作品",links.join(""));
 }
 
 function versionNotes(diff, links = null) {
@@ -58,11 +60,12 @@ function siblings(d,id,awards) {
 }
 
 async function editionPage(ctx,w,d,ed) {
-  const [awards] = await Promise.all([honors(d,ctx.id),detailPrices(ctx,d.offers)]);
+  const [awards] = await Promise.all([honors(d,ctx.id).catch(()=>""),detailPrices(ctx,d.offers).catch(()=>null)]);
   const records = (ed[6]||[]).map(parts=>`<p>${esc(line(...parts))}</p>`).join("");
   const kind = line(EDITION_KIND_LABELS[ed[2]],workKind(d));
   const dates = (ed[6]||[]).filter(r=>r[1]);
-  const systems = dates.length ? dates.filter(r=>r[1]===ed[3]).map(r=>r[0]) : ed[4];
+  const sameDay = ed[3] ? dates.filter(r=>String(r[1]).startsWith(String(ed[3]))).map(r=>r[0]) : [];
+  const systems = sameDay.length ? sameDay : ed[4];
   const info = line(ed[3],shortPlatforms(systems));
   return detailBack()+`<header class="hero">${cover(ed[5]||w.cov,w.title,true)}<div class="hero-body">
     <h1>${esc(line(w.title,ed[1]!==w.title && ed[1]))}</h1><p class="original">${esc(info)}</p>
@@ -94,8 +97,9 @@ function releaseHeader(r,d,offer,date) {
   const heroPrice = priceCell(offerObj, p, { showStore: true, hero: true });
   const hasPriceHtml = heroPrice.includes("price-link") || heroPrice.includes("price-amt");
   const shop = r.store === "nintendo_eshop" || !hasPriceHtml ? storefronts(offerObj) : "";
-  const status = line(acquisition(r.acqAt,r.acqOrd),SHARE_LABELS[r.shareMode]);
-  const actions = [ownedMark(r.ownSt), status && `<span>${esc(status)}</span>`, hasPriceHtml && heroPrice, shop].filter(Boolean).join(" ");
+  const guest = isGuest();
+  const status = guest ? "" : line(acquisition(r.acqAt,r.acqOrd),SHARE_LABELS[r.shareMode]);
+  const actions = [!guest && ownedMark(r.ownSt), status && `<span>${esc(status)}</span>`, hasPriceHtml && heroPrice, shop].filter(Boolean).join(" ");
   return `<header class="hero">${cover(r.cov,r.name,true)}<div class="hero-body">
     <h1>${esc(r.name)}</h1><p class="original">${esc(meta)}</p><p class="hero-tags">${esc(kind)}</p>
     ${rating?`<p>${esc(rating)}</p>`:""}${actions?`<div class="status">${actions}</div>`:""}
@@ -106,7 +110,7 @@ function releaseFacts(r,d,offer,ed) {
   const p = releasePriceInfo(r), hist=low(p);
   const offerObj = {store:r.store,ext:r.extId,saleCode:r.saleCode,nsuids:offer?.nsuids,url:r.url||offer?.url};
   const price = priceCell(offerObj, p);
-  const history = hist && esc(line(fmtRegPrice(p.reg,hist[0]),hist[2]));
+  const history = hist && esc(line(fmtRegPrice(p.reg,hist[0],false),hist[2]));
   const storeHref = storeOfferUrl(r.store, r.extId, p, { fallbackUrl: r.url || offer?.url, nsuids: offer?.nsuids, searchTitle: r.name });
   const storeDisp = storeHref ? external(storeHref, CATALOG.stores[r.store] || r.store) : esc(CATALOG.stores[r.store]);
   const extStr = String(r.extId || "");
@@ -114,11 +118,11 @@ function releaseFacts(r,d,offer,ed) {
     ? (extStr.startsWith("b:") ? `https://steamdb.info/bundle/${extStr.slice(2)}/` : /^\d+$/.test(extStr) ? `https://steamdb.info/app/${extStr}/` : "")
     : "";
   const extDisp = steamDbUrl ? `${esc(extStr)} · ${external(steamDbUrl, "SteamDB")}` : esc(extStr);
-  const shop = factGroup("发行信息",[["商店",storeDisp],["现价",price],["史低",history],["商店编号",extDisp]]);
+  const shop = factGroup("商店信息",[["商店",storeDisp],["现价",price],["史低",history],["商店编号",extDisp]]);
   const langs = languages(offer?.langs).map(l=>l.label).join("、") || (offer?.lcode===1 ? "支持中文" : offer?.lcode>1 ? "不支持中文" : "");
   const modes = playModes(offer?.mp || r.mpPacked);
   const counts = line(offer?.mp_c?.[1]>1 && "同屏最多 "+offer.mp_c[1]+" 人",
-    offer?.mp_w>1 && "多机无线最多 "+offer.mp_w+" 人",offer?.mp_o>1 && "在线最多 "+offer.mp_o+" 人");
+    offer?.mp_w>1 && "本地无线最多 "+offer.mp_w+" 人",offer?.mp_o>1 && "在线最多 "+offer.mp_o+" 人");
   const specs = factGroup("游玩信息",[["语言",esc(langs)],["模式",modes],["人数",esc(counts)]]);
   const credits = r.kind==="game" || offer ? production(d,offer,ed) : "";
   return `<aside class="infobox">${shop}${credits}${specs}</aside>`;
@@ -128,19 +132,20 @@ async function storePage(ctx,r) {
   const ids = unique([...r.workIds||[],...r.addonHostIds||[]]);
   const works = ids.length ? await resolveWorks(ids) : r.allWorks;
   const primary = r.primaryWork || works.find(w=>w.id===releasePrimaryId(r.workIds||[],r.prodFlags,r.editionId,r.addonHostIds));
-  const [d] = await Promise.all([workData(primary),detailPrices(ctx,[{store:r.store,ext:r.extId}])]);
+  const [d] = await Promise.all([workData(primary),detailPrices(ctx,[{store:r.store,ext:r.extId}]).catch(()=>null)]);
   const offer = d?.offers.find(o=>o.rid===r.id);
   const ed = d?.editions?.find(e=>e[0]===(offer?.ed_id||r.editionId));
   const diff = offer?.diff_note_zh || offer?.diff || ed?.[7];
   const diffLinks = (offer?.diff_note_zh || offer?.diff) ? offer?.diff_l : ed?.[9];
   const date = offer ? editionDate(offer,ed,d) || r.year : r.year;
-  const awards = d ? await honors(d,r.id) : "";
+  const awards = d ? await honors(d,r.id).catch(()=>"") : "";
   return detailBack()+releaseHeader(r,d,offer,date)+`<div class="columns"><div class="reading">
     ${versionNotes(diff, diffLinks)}${worksPanel(works,r.addonHostIds)}${releaseMarkets(r,offer)}
     ${siblings(d,r.id,awards)}</div>${releaseFacts(r,d,offer,ed)}</div>`;
 }
 
 export async function render(ctx) {
+  if (!ctx.id) return missing("releases");
   let r;
   if (ctx.id.startsWith("ed:")) {
     const wid = CATALOG.ed_wids[ctx.id] || ctx.id.slice(3,ctx.id.lastIndexOf(":"));

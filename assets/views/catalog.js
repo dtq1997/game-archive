@@ -72,7 +72,8 @@ function featuredPool() {
 
 function dailyBaseIndex(n) {
   if (!n) return 0;
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const today = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
   let h = 2166136261;
   for (let i = 0; i < today.length; i += 1) {
     h ^= today.charCodeAt(i);
@@ -95,9 +96,9 @@ function featureCardHtml(w) {
     ? `<div class="front-feat-bg" aria-hidden="true"><img src="${esc(bgUrl)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"></div>`
     : "";
   const cachedDesc = excerptCache.get(w.id);
-  const fallback = line(w.genres?.slice(0, 2).join(" / "), w.mc && `Metacritic ${w.mc}`, w.wins && `${w.wins} 次获奖`);
-  const meta = line(w.year, w.dev, w.mc && `MC ${w.mc}`, w.wins && `${w.wins} 次获奖`);
-  return `<aside class="front-feature" id="front-feature" data-front-wid="${esc(w.id)}" data-front-shard="${esc(w.shard)}">
+  const fallback = w.genres?.slice(0, 2).join(" / ") || "";
+  const meta = line(w.year, w.dev, w.mc && `Metacritic ${w.mc}`, w.wins && `获奖 ${w.wins} 次`);
+  return `<aside class="front-feature" id="front-feature" data-front-wid="${esc(w.id)}" data-front-shard="${esc(w.shard ?? "")}">
     ${bgHtml}
     <a class="front-feat-cover" href="${to("work", w.id)}" aria-label="${esc(w.title)}">${cover(w.cov, w.title, true)}</a>
     <div class="front-feat-body">
@@ -122,10 +123,11 @@ export async function loadFrontispieceExcerpt(root) {
   let text = excerptCache.get(wid);
   if (!text) {
     try {
-      const detail = await entity("works", wid, shard ? Number(shard) : undefined);
+      const shardNum = shard !== "" && Number.isFinite(Number(shard)) ? Number(shard) : undefined;
+      const detail = await entity("works", wid, shardNum);
       const raw = (detail?.desc || detail?.origin || "").replace(/\s+/g, " ").trim();
       if (raw) {
-        text = raw;
+        text = raw.length > 140 ? raw.slice(0, 140) + "…" : raw;
         excerptCache.set(wid, text);
       }
     } catch {
@@ -143,6 +145,7 @@ export function cycleFrontispiece(root) {
   const next = pickFeaturedWork();
   if (!next) return;
   box.outerHTML = featureCardHtml(next);
+  root.querySelector("#btn-front-next")?.focus();
   void loadFrontispieceExcerpt(root);
 }
 
@@ -184,7 +187,7 @@ export async function render(ctx) {
   const { view, p } = ctx;
   const { f } = parseFacetsFromParams(view, p);
   const vnToggle = view === "works"
-    ? `<a class="vn-toggle-pill" aria-pressed="${f.incVn}" href="${esc(change(ctx, { vn: f.incVn ? null : "1", scope: null, kind: null }))}" title="包含视觉小说库">含视觉小说</a>`
+    ? `<a class="vn-toggle-pill" aria-pressed="${f.incVn}" href="${esc(change(ctx, { vn: f.incVn ? null : "1", scope: null, kind: null, page: null }))}" title="在结果中包含视觉小说">含视觉小说</a>`
     : "";
   const title = `<div class="catalog-title"><h1>${view === "works" ? "作品目录" : "发行版本"}</h1>
     ${tabs([["works", "作品"], ["releases", "发行版本"]], view, "switch")}
@@ -200,16 +203,17 @@ export async function render(ctx) {
   }
   const bundles = !f.xstores.has("steam") && (!f.stores.size || f.stores.has("steam"))
     && (!f.rkinds.size || f.rkinds.has("bundle")) && !f.xrkinds.has("bundle") && (!f.prods.size || f.prods.has("comp"));
-  const [pool] = await Promise.all([releases(bundles), commercialPrices(ctx, f)]);
-  const extra = f.q.trim() ? await supplement(f.q) : {};
-  const rows = extra.items?.length ? pool.concat(extra.items) : pool;
+  const [pool] = await Promise.all([releases(bundles), commercialPrices(ctx, f).catch(error => console.warn("价格加载失败", error))]);
+  const extra = f.q?.trim() ? await supplement(f.q).catch(() => ({ incomplete: true })) : {};
+  const seen = new Set(pool.map(r => r.id));
+  const rows = extra.items?.length ? pool.concat(extra.items.filter(r => !seen.has(r.id))) : pool;
   const items = await releaseResults(ctx, f, p, rows);
   setSortFilters(f);
-  if (f.sort.startsWith("acq_")) rebuildSwitchOrdAnchors();
+  if (f.sort?.startsWith("acq_")) rebuildSwitchOrdAnchors();
   const sorted = sortReleases(items, f.sort, f.batch);
   const exact = extra.exact && sorted.indexOf(extra.exact);
   if (exact > 0) sorted.unshift(...sorted.splice(exact, 1));
-  const warning = extra.incomplete ? '<p class="muted">部分补充目录未能读取.</p>' : "";
+  const warning = extra.incomplete ? '<p class="muted">部分补充搜索结果未能加载，列表可能不完整。</p>' : "";
   return title + warning + filterBar(ctx, items.length, { unit: "个发行版本", layout: "list" })
     + page(ctx, sorted, r => releaseCard(r, f.batch), layoutOf(ctx, "list"));
 }

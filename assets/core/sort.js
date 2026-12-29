@@ -226,9 +226,10 @@ export function sortReleases(list, mode, batch) {
   const copy = [...list];
   const kindPrio = { game: 0, dlc_substantive: 1, dlc: 1, soundtrack: 2, bundle: 2, dlc_minor: 3, demo: 4, other: 5 };
   if (mode === "disc_desc") {
+    const infos = new Map(copy.map(r => [r, releasePriceInfo(r, batch)]));
     copy.sort((a, b) => {
-      const ia = releasePriceInfo(a,batch);
-      const ib = releasePriceInfo(b,batch);
+      const ia = infos.get(a);
+      const ib = infos.get(b);
       const da = ia?.status === "live" ? (ia.discPct ?? 0) : 0;
       const db = ib?.status === "live" ? (ib.discPct ?? 0) : 0;
       if ((db > 0) !== (da > 0)) return (db > 0 ? 1 : 0) - (da > 0 ? 1 : 0);
@@ -254,12 +255,13 @@ export function sortReleases(list, mode, batch) {
       const ib = infos.get(b.id);
       const va = useHomogeneous ? regComparableVal(ia) : approxCnyComparable(ia);
       const vb = useHomogeneous ? regComparableVal(ib) : approxCnyComparable(ib);
-      if ((va !== null) !== (vb !== null)) return (va !== null ? 0 : 1) - (vb !== null ? 0 : 1);
+      if ((va != null) !== (vb != null)) return (va != null ? 0 : 1) - (vb != null ? 0 : 1);
       if (va !== vb) return dir * ((va ?? 0) - (vb ?? 0));
       return cmpZh(a.name, b.name);
     });
   } else if (mode === "rating") {
-    copy.sort((a, b) => computeReleaseRatingScore(b) - computeReleaseRatingScore(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
+    const rs = new Map(copy.map(r => [r, computeReleaseRatingScore(r)]));
+    copy.sort((a, b) => rs.get(b) - rs.get(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
   } else if (mode === "reach") {
     const relReachTup = r => {
       const w = r.primaryWork;
@@ -434,8 +436,9 @@ export function sortCollection(matchedOffers, sort, durs, priceForOffer) {
       }
       return best;
     };
+    const consMap = new Map(matchedOffers.map(o => [o, offerCons(o)]));
     matchedOffers.sort((a, b) => {
-      const sa = offerCons(a), sb = offerCons(b);
+      const sa = consMap.get(a), sb = consMap.get(b);
       for (let i = 0; i < sa.length; i++) if (sb[i] !== sa[i]) return sb[i] - sa[i];
       return cmpZh(a[2], b[2]);
     });
@@ -468,7 +471,8 @@ export function sortCollection(matchedOffers, sort, durs, priceForOffer) {
       }
       return computeReleaseRatingScore({ store: oStore, kind: oKind, spct, scnt, primaryWork });
     };
-    matchedOffers.sort((a, b) => offerRating(b) - offerRating(a) || cmpZh(a[2], b[2]));
+    const rs = new Map(matchedOffers.map(o => [o, offerRating(o)]));
+    matchedOffers.sort((a, b) => rs.get(b) - rs.get(a) || cmpZh(a[2], b[2]));
   } else if (sort === "reach") {
     const offerReachTup = o => {
       const wids = Array.isArray(o[17]) && o[17].length ? o[17] : (o[11] ? [o[11]] : []);
@@ -482,8 +486,9 @@ export function sortCollection(matchedOffers, sort, durs, priceForOffer) {
       }
       return [o[1] === "game" ? 0 : 1, bestTier > 0 ? 0 : 1, -bestScore];
     };
+    const reachMap = new Map(matchedOffers.map(o => [o, offerReachTup(o)]));
     matchedOffers.sort((a, b) => {
-      const ta = offerReachTup(a), tb = offerReachTup(b);
+      const ta = reachMap.get(a), tb = reachMap.get(b);
       return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a[2], b[2]);
     });
   } else if (sort === "dur_asc" || sort === "dur_desc") {
@@ -493,9 +498,10 @@ export function sortCollection(matchedOffers, sort, durs, priceForOffer) {
       const w = pickCollOfferPlaytimeWork(o, dir);
       return w ? workDurSortTuple(w, dir) : [3, 0, 0];
     };
+    const durMap = new Map(matchedOffers.map(o => [o, offerDurTup(o)]));
     matchedOffers.sort((a, b) => {
-      const ta = offerDurTup(a);
-      const tb = offerDurTup(b);
+      const ta = durMap.get(a);
+      const tb = durMap.get(b);
       return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a[2], b[2]);
     });
   } else if (sort === "disc_desc") {

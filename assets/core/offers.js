@@ -135,7 +135,7 @@ export function msSysListFromMask(smask) {
  * Enforces strict single-offer joint satisfaction: `(store, prod, avail, deal, own, system)` MUST hold on THE SAME concrete offer!
  */
 export function matchWorkReleases(w, f, reg = activeRegion, offers = w) {
-  const stores = f.stores instanceof Set ? f.stores : (f.store ? new Set([f.store]) : new Set());
+  const stores = new Set(f.stores instanceof Set ? f.stores : (f.store ? [f.store] : []));
   const xstores = f.xstores instanceof Set ? new Set(f.xstores) : new Set();
   if (stores.has("no_steam")) {
     stores.delete("no_steam");

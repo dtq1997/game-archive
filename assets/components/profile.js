@@ -17,7 +17,7 @@ export function renderRichInline(text, links = null) {
     const view = LINK_VIEWS[tc];
     if (!view || !tid || s < pos || e <= s || e > str.length) continue;
     if (s > pos) parts.push(esc(str.slice(pos, s)));
-    parts.push(`<a class="entity-link" href="${to(view, tid)}">${esc(str.slice(s, e))}</a>`);
+    parts.push(`<a class="entity-link" href="${esc(to(view, tid))}">${esc(str.slice(s, e))}</a>`);
     pos = e;
   }
   if (pos < str.length) parts.push(esc(str.slice(pos)));
@@ -104,7 +104,7 @@ export function entityBio(text, links = null) {
 }
 export function connections(title, rows, view = "company", showCount = true, marker = "") {
   const links = (rows || []).filter(([id, n]) => id && (view !== "company" || validCompanyName(n)))
-    .map(([id, name, n]) => `<a href="${to(view, id)}">${esc(name)}${showCount && Number.isInteger(n) ? ` <small>${n}</small>` : ""}</a>`);
+    .map(([id, name, n]) => `<a href="${esc(to(view, id))}">${esc(name)}${showCount && Number.isInteger(n) ? ` <small>${n}</small>` : ""}</a>`);
   const heading = marker ? `<span class="conn-mark" aria-hidden="true">${esc(marker)}</span>${title}` : title;
   return links.length ? `<div class="connections"><b>${heading}</b><div>${links.join("")}</div></div>` : "";
 }

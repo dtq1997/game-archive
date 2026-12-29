@@ -13,6 +13,7 @@ import { creditsPanel } from "../components/credits_panel.js";
 import { editionMatrix, lowest, priceCell } from "../components/edition_matrix.js";
 import { infobox, needsCompanyIndex } from "../components/infobox.js";
 import { workTaxonomyPanel } from "./taxonomy.js";
+import { workSpectrumProfile } from "../components/spectrum.js";
 import { timeline } from "./series.js";
 import { honors } from "./awards.js";
 import { isGuest, isOwner, defaultSession } from "../core/session.js";
@@ -95,22 +96,23 @@ function workHeader(w, d, offer) {
 export function related(d) {
   const series = (d.series || []).map(([id, name]) => {
     const s = GAME_SERIES_BY_ID.get(id);
-    return s ? `<h3><a href="${to("series", id)}">${esc(name)} ↗</a></h3>${timeline(s, d.id)}` : "";
+    return s ? `<h3><a href="${to("series", id)}">${esc(name)}</a></h3>${timeline(s, d.id)}` : "";
   });
   const info = new Map((d.rel_works || []).map(r => [r.id, r]));
   const rels = (d.rels || []).map(([id, title, rel, dir]) => {
     const type = REL_LABELS[rel]?.[dir] || ({ spiritual_successor: ["精神前作", "精神续作"], same_universe: ["同一世界观", "同一世界观"] })[rel]?.[dir];
     if (!type) return "";
     const r = info.get(id);
-    const extra = line(r?.yr, shortPlatforms(r?.plats), r?.w && r.w + " 次获奖");
+    const extra = line(r?.yr, shortPlatforms(r?.plats), r?.w && "获奖 " + r.w + " 次");
     return `<a class="pair" href="${to("work", id)}"><span>${type}</span>${esc(WORK_BY_ID.get(id)?.title || title)}<small>${esc(extra)}</small></a>`;
   });
   if (d.steam_rel) {
     const [, aid, code, title, state] = d.steam_rel;
-    const kind = ({ 1: "重制版", 5: "加强版", 4: "正式版" })[code] || "系列续作";
-    rels.push(`<a class="pair" href="${to("release", "steam:app:" + aid)}"><span>Steam ${kind}</span>${esc(title)} ${state === 3 ? "即将发售" : ""}</a>`);
+    const kind = ({ 1: "重制版", 5: "加强版", 4: "正式版" })[code] || "关联作品";
+    rels.push(`<a class="pair" href="${to("release", makeReleaseId("steam", aid))}"><span>Steam ${kind}</span>${esc(title)}${state === 3 ? "<small>即将发售</small>" : ""}</a>`);
   }
-  return section("系列脉络", series.join("") + rels.join(""));
+  const body = series.join("") + rels.join("");
+  return body ? section("系列脉络", body) : "";
 }
 
 function addonRow([id, store, kind, name, year, saleCode, status, acq, url]) {
@@ -169,7 +171,7 @@ async function credits(wid) {
     if (!data || ![data.k, data.c, data.v].some(rows => rows?.length)) return "";
     return creditsPanel(data, await json("people/index"));
   } catch (error) {
-    return `<p class="muted" role="alert">制作人员读取失败. ${esc(error.message)}</p>`;
+    return `<p class="muted" role="alert">制作人员名单暂时无法加载，请稍后刷新重试。</p>`;
   }
 }
 
@@ -204,7 +206,7 @@ export async function loadWorkCcu(main) {
     }
   }
   if (ccu > 0 && slot.isConnected) {
-    slot.innerHTML = `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>当前在线 ${fmtNum(ccu)} 人</span>`;
+    slot.innerHTML = `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>Steam 当前在线 ${fmtNum(ccu)} 人</span>`;
   }
 }
 
@@ -212,8 +214,8 @@ function nsoBanner(d, w) {
   const subs = Array.isArray(d.subs) && d.subs.length ? d.subs : null;
   if (!subs) return "";
   const items = subs.map(([kind, consoleName, area, url]) => {
-    const tier = ["", "Nintendo Switch Online", "Nintendo Switch Online 扩充包", "Nintendo Switch 2 扩充包"][kind] || "Switch 会员库";
-    const reg = ["", "欧美服", "日服"][area] || "";
+    const tier = ["", "Nintendo Switch Online", "Nintendo Switch Online 扩充包", "Nintendo Switch 2 扩充包"][kind] || "Switch 会员经典库";
+    const reg = ["", "欧美地区", "日本地区"][area] || "";
     const txt = line(tier, consoleName, reg);
     return `<span class="nso-item">${esc(txt)}${url ? ` ${external(url, "官方页面")}` : ""}</span>`;
   }).join("");
@@ -234,22 +236,33 @@ export async function render(ctx) {
   if (!detail) return missing("works");
   const d = { ...detail, id: wid };
   d.offers = await confirmedOffers(d);
-  const [staff, info, awards] = await Promise.all([credits(wid), facts(d, w), honors(d), detailPrices(ctx, d.offers)]);
+  const [staff, info, awards] = await Promise.all([
+    credits(wid),
+    facts(d, w),
+    honors(d).catch(error => { console.warn("作品奖项加载失败", error); return ""; }),
+    detailPrices(ctx, d.offers).catch(error => { console.warn("区域价格加载失败", error); }),
+  ]);
   const introText = d.desc || d.origin || "";
   const introLinks = d.desc ? d.desc_l : d.origin_l;
-  const intro = section("作品介绍", renderRichProse(introText, introLinks), "prose");
+  const intro = introText ? section("作品介绍", renderRichProse(introText, introLinks), "prose") : "";
+  const spectrumPanel = workSpectrumProfile(w);
   const taxPanel = workTaxonomyPanel(d, w);
   const { p } = ctx;
-  const stores = p.get("store")?.split(","), own = p.get("own"), offer = p.get("offer");
-  const selected = d.offers.filter(o => (!stores || stores.includes(o.store)) &&
+  const stores = p.get("store")?.split(",").filter(Boolean);
+  const own = isGuest() ? null : p.get("own");
+  const offer = p.get("offer");
+  const filtered = Boolean(stores?.length || own || offer);
+  const selected = d.offers.filter(o => (!stores?.length || stores.includes(o.store)) &&
     (!offer || String(o.ext) === offer || "b:" + o.ext === offer) &&
     (!own || (o.status === "owned") === (own === "owned")));
-  const scoped = (stores || own) && selected.length;
-  const matrix = scoped ? `<a class="back" href="${esc(change(ctx, { store: null, deal: null, own: null, offer: null }))}">查看全部版本</a>` +
-    editionMatrix({ ...d, offers: selected, editions: d.editions?.filter(e => selected.some(o => o.ed_id === e[0])) }) : editionMatrix(d);
-  const liveSteam = w.stAll.find(s => /^\d+$/.test(String(s[0])) && s[1] !== 2 && s[1] !== 3 && s[5] !== 2 && s[5] !== 4);
+  const scoped = filtered && selected.length > 0;
+  const matrix = scoped
+    ? `<a class="back" href="${esc(change(ctx, { store: null, deal: null, own: null, offer: null }))}">查看全部版本</a>` +
+      editionMatrix({ ...d, offers: selected, editions: d.editions?.filter(e => selected.some(o => o.ed_id === e[0])) })
+    : (filtered ? `<p class="muted">没有符合当前筛选条件的版本，以下显示全部版本。</p>` : "") + editionMatrix(d);
+  const liveSteam = (w.stAll || []).find(s => /^\d+$/.test(String(s[0])) && s[1] !== 2 && s[1] !== 3 && s[5] !== 2 && s[5] !== 4);
   const topBar = `<div class="detail-top-bar">${detailBack()}${liveSteam ? `<span class="live-ccu-slot" data-ccu-aid="${esc(liveSteam[0])}"></span>` : ""}</div>`;
-  return topBar + workHeader(w, d, scoped && offer && selected[0]) + nsoBanner(d, w) + `<div class="columns"><div class="reading">
-    ${intro}${taxPanel}${matrix}${addons(d)}${staff}${related(d)}${awards}
+  return topBar + workHeader(w, d, scoped && offer ? selected[0] : null) + nsoBanner(d, w) + `<div class="columns"><div class="reading">
+    ${intro}${spectrumPanel}${taxPanel}${matrix}${addons(d)}${staff}${related(d)}${awards}
     </div>${info}</div>`;
 }

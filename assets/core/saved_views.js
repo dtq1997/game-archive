@@ -22,7 +22,7 @@ export const DEFAULT_COLLECTION_SCOPE = Object.freeze({
 export const DEFAULT_PRESET_VIEW = Object.freeze({
   id: "preset_awarded_steam",
   name: "重点收藏",
-  sale_label: "折扣数目",
+  sale_label: "打折作品",
   query: "award=any_award&store=steam",
   track_progress: true,
   watch_sales: true,
@@ -95,7 +95,7 @@ function normalizeViewItem(raw, idx) {
   return {
     id,
     name,
-    sale_label: String(raw.sale_label || "折扣数目").trim().slice(0, 20) || "折扣数目",
+    sale_label: String(raw.sale_label || "打折作品").trim().slice(0, 20) || "打折作品",
     query,
     track_progress: Boolean(raw.track_progress),
     watch_sales: Boolean(raw.watch_sales),

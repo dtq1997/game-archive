@@ -37,7 +37,7 @@ const EXTRA_STORE_LABELS = {
   mobile: "iOS / Android",
   vn_store: "DLsite / DMM 等商店",
   steam_lineage: "重制版或续作已在 Steam 上架",
-  retro_archival: "早期老主机",
+  retro_archival: "早期主机",
 };
 const AVAIL_LABELS = {
   live: "本区在售", any_live: "任一区在售", only_here: "仅本区在售",
@@ -110,7 +110,7 @@ export function renderTopbarStatsWithViews({
   }).join("");
 
   const firstWatch = watchedViews[0];
-  const saleLabel = firstWatch?.sale_label || "折扣数目";
+  const saleLabel = firstWatch?.sale_label || "打折作品";
   const saleHref = firstWatch
     ? buildWorksHref(firstWatch.query, { deal: "sale", own: "unowned", sort: "disc_desc", ...regExtra })
     : buildWorksHref("award=any_award&store=steam", { deal: "sale", own: "unowned", sort: "disc_desc", ...regExtra });
@@ -151,8 +151,8 @@ export function renderFilterSavedViewControls(currentQuery = "", savedViews = []
   return `<div class="sv-controls" id="sv-controls">
     ${saveBtn}
     <div class="sv-picker">
-      <button type="button" class="sv-btn" id="btn-sv-menu" aria-haspopup="menu" aria-expanded="false">已保存筛选 ▾</button>
-      <div class="sv-menu" id="sv-menu" role="menu" hidden>
+      <button type="button" class="sv-btn" id="btn-sv-menu" aria-controls="sv-menu" aria-expanded="false">已保存筛选 <span aria-hidden="true">▾</span></button>
+      <div class="sv-menu" id="sv-menu" hidden>
         ${listHtml}
         <hr class="sv-menu-sep">
         <button type="button" class="sv-menu-manage" data-cust-open="customize">管理已保存筛选…</button>
@@ -182,7 +182,7 @@ export function renderSaveFilterDialog(currentQuery = "", errorMsg = "") {
         </label>
         <label class="cust-check-row">
           <input type="checkbox" name="watch_sales" checked>
-          <span><strong>追踪折扣数目</strong><small>在顶栏汇总未拥有打折作品.</small></span>
+          <span><strong>追踪打折作品</strong><small>在顶栏汇总尚未拥有的打折作品数.</small></span>
         </label>
         <div class="cust-foot">
           <small class="muted" id="cust-save-status"></small>
@@ -246,7 +246,7 @@ export function renderCustomizeModal(prefs, options = {}) {
       <section class="cust-subblock">
         <div class="cust-sec-head">
           <h3>已保存筛选 (${views.length})</h3>
-          <small class="muted">顶栏最多显示 ${MAX_TOPBAR_PINS} 项 (当前 ${pinnedCount}/${MAX_TOPBAR_PINS})</small>
+          <small class="muted">顶栏最多显示 ${MAX_TOPBAR_PINS} 项 (当前 ${pinnedCount} / ${MAX_TOPBAR_PINS})</small>
         </div>
         <div class="cust-view-list">${viewRows}</div>
       </section>
@@ -283,6 +283,19 @@ export function closeCustomizeModals() {
 
 export function openCustomizeModal(store = defaultSavedViews, options = {}) {
   return mountDialog("cust-dialog", renderCustomizeModal(store.getPrefs(), options));
+}
+
+function reopenCustomize(store, opts, focusSel = "") {
+  const old = document.getElementById("cust-dialog");
+  const tops = [old?.scrollTop || 0, old?.querySelector(".cust-dialog-body")?.scrollTop || 0];
+  const dlg = openCustomizeModal(store, opts);
+  if (dlg) {
+    dlg.scrollTop = tops[0];
+    const body = dlg.querySelector(".cust-dialog-body");
+    if (body) body.scrollTop = tops[1];
+    if (focusSel) dlg.querySelector(focusSel)?.focus();
+  }
+  return dlg;
 }
 
 export function openSaveFilterDialog(query = "", errorMsg = "") {
@@ -331,14 +344,20 @@ export function bindCustomizeModal(store = defaultSavedViews, callbacks = {}) {
     }
     const delBtn = e.target.closest("[data-cust-delete]");
     if (delBtn) {
+      if (delBtn.dataset.confirming !== "1") {
+        delBtn.dataset.confirming = "1";
+        delBtn.textContent = "确认删除";
+        delBtn.setAttribute("aria-label", "再次点击确认删除此筛选");
+        return;
+      }
       store.deleteSavedView(delBtn.dataset.custDelete);
-      openCustomizeModal(store, modalOpts());
+      reopenCustomize(store, modalOpts());
       refresh();
       return;
     }
     if (e.target.closest('[data-cust-action="reset-defaults"]')) {
       store.resetToDefaults();
-      openCustomizeModal(store, modalOpts());
+      reopenCustomize(store, modalOpts(), '[data-cust-action="reset-defaults"]');
       refresh();
     }
   });
@@ -347,7 +366,7 @@ export function bindCustomizeModal(store = defaultSavedViews, callbacks = {}) {
     if (e.target.matches("[data-cust-scope]")) {
       const key = e.target.dataset.custScope;
       store.updateCollectionScope({ [key]: Boolean(e.target.checked) });
-      openCustomizeModal(store, modalOpts());
+      reopenCustomize(store, modalOpts(), `[data-cust-scope="${key}"]`);
       refresh();
       return;
     }
@@ -356,16 +375,21 @@ export function bindCustomizeModal(store = defaultSavedViews, callbacks = {}) {
       const flag = e.target.dataset.custFlag;
       try {
         store.updateSavedView(id, { [flag]: Boolean(e.target.checked) });
-        openCustomizeModal(store, modalOpts());
+        const escId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&");
+        reopenCustomize(store, modalOpts(), `[data-cust-flag="${flag}"][data-cust-id="${escId}"]`);
         refresh();
       } catch (err) {
-        openCustomizeModal(store, { ...modalOpts(), errorMsg: err.message });
+        reopenCustomize(store, { ...modalOpts(), errorMsg: err.message });
       }
       return;
     }
     if (e.target.matches("[data-cust-rename]")) {
-      store.updateSavedView(e.target.dataset.custRename, { name: e.target.value });
-      refresh();
+      try {
+        store.updateSavedView(e.target.dataset.custRename, { name: e.target.value });
+        refresh();
+      } catch (err) {
+        reopenCustomize(store, { ...modalOpts(), errorMsg: err.message });
+      }
     }
   });
 
