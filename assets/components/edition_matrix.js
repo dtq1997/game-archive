@@ -99,6 +99,15 @@ function updatePrices(o) {
   if (w) header.innerHTML = lowest(w, [o]);
 }
 
+export function refreshWorkOfferPrices(root, w, d) {
+  if (!root || !d?.offers?.length) return;
+  for (const o of d.offers) {
+    if (o.store === "gog" || o.store === "nintendo_eshop") updatePrices(o);
+  }
+  const header = root.querySelector("[data-best]");
+  if (header && w) header.innerHTML = lowest(w, d.offers);
+}
+
 const shopLabels = { hk: "港区 eShop", tw: "台区 eShop", jp: "日区商店", us: "美区 eShop", eu: "欧区 eShop", kr: "韩区商店" };
 const shopUrl = switchShopUrl;
 export function storefronts(o, label = "商店页面") {

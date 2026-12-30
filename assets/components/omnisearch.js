@@ -52,24 +52,20 @@ async function build() {
   return {创作者:people,厂商:companies,系列:seriesEntries(),奖项:awards,分类:tags,作品:workEntries(mainWorks)};
 }
 
-// Defer the full ballot until an award actually matches.
+// Defer lightweight award series index (~35 KB gz) until an award actually matches.
 let ceremonies;
 function rankAwards(update) {
-  ceremonies = json("awards").then(data=>{
-    const editions = new Map(), works = new Map();
-    for (const [,id] of data.editions) {
-      editions.set(id,(editions.get(id)||0)+1);
-      works.set(id,new Set());
-    }
-    for (const r of data.records) if (r[5]) works.get(data.editions[r[0]][1]).add(r[5]);
-    CATALOG.award_series_list.forEach(({id,short},i)=>{
-      const count = editions.get(id)||0, total = works.get(id)?.size||0;
+  ceremonies = json("awards/index").then(data => {
+    const byId = new Map((data.series || []).map(s => [s.id, s]));
+    CATALOG.award_series_list.forEach(({ id, short }, i) => {
+      const s = byId.get(id);
+      const count = s?.ed_cnt || 0, total = s?.work_cnt || 0;
       const row = index.奖项[i];
       row.weight = count + total;
-      row.hint = line(short,count+" 届",total+" 部");
+      row.hint = line(short, count + " 届", total + " 部");
     });
     update();
-  }).catch(()=>{ ceremonies=null; });
+  }).catch(() => { ceremonies = null; });
 }
 
 function matches(bucket,query) {

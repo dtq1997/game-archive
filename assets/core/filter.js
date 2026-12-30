@@ -396,8 +396,9 @@ export async function workResults(ctx,pool,options) {
   const filtered = priceFilter(f);
   ctx.priceFiltered = !!filtered;
   const byPrice = /^(price|disc)/.test(f.sort);
-  const cards = (!scope.collection || f.stores.size) && !["awards","pools","resources"].includes(ctx.view);
-  if (cards || filtered || byPrice) await commercialPrices(ctx,f);
+  const wantsMultiStore = f.stores.has("gog") || f.stores.has("nintendo_eshop") || f.xstores.has("steam")
+    || (f.stores.size > 0 && !f.stores.has("steam"));
+  if (filtered || byPrice || wantsMultiStore) await commercialPrices(ctx,f);
   let loose;
   if (filtered || byPrice || ctx.view==="works" || f.stores.size) await cataloguePrices(ctx,f,function*(){
     loose = filterWorks(pool,filtered || byPrice ? withoutPrices(p) : p,{...scope,batch:f.batch});

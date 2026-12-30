@@ -13,7 +13,7 @@
 
 import { MAX_IMPORT_ITEMS, defaultSession } from "../core/session.js";
 import { normalizeStoreKey, VALID_PLAY_STATES } from "../core/overlay.js";
-import { ALL_WORKS } from "../core/data.js";
+import { ALL_WORKS, bootstrap } from "../core/data.js";
 import { esc, fmtNum, normSearch } from "../core/format.js";
 
 export const PLAY_STATE_META = [
@@ -743,6 +743,7 @@ async function runAccountForm(form, session, callbacks) {
   const kind = form.dataset.acctForm;
   if (kind === "steam-preview") {
     try {
+      await bootstrap();
       await session.previewSteamLibrary(form.elements.steam_id?.value || "");
       closeAccountModals();
       callbacks.onRouteRefresh?.();
@@ -752,6 +753,7 @@ async function runAccountForm(form, session, callbacks) {
   } else if (kind === "import") {
     const preview = document.getElementById("acct-import-preview");
     try {
+      await bootstrap();
       const parsed = parseImportText(form.elements.payload?.value || "", form.elements.format?.value || "auto");
       await session.importCollection(parsed.items);
       closeAccountModals();

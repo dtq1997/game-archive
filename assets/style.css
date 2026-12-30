@@ -1542,7 +1542,7 @@ footer.colophon {
   .addon-end {margin-left:auto}
 }
 
-/* Round 47: Work Spectrum Profile (4 Parallel Axes), 6-Axis Honor Hexagon & Entity Honors */
+/* Round 47/49: Work Spectrum Profile (Ordered Axes + Discrete Play Modes), 6-Axis Honor Hexagon & Entity Honors */
 .spectrum-panel {
   display:grid;
   grid-template-columns:repeat(2, minmax(0, 1fr));
@@ -1552,8 +1552,8 @@ footer.colophon {
   border:1px solid var(--line);
   border-radius:8px;
 }
+.spectrum-panel.is-count-3 .spec-row:last-child {grid-column:1 / -1}
 .spec-row {display:flex;flex-direction:column;gap:6px;min-width:0}
-.spec-row.is-missing {opacity:.62}
 .spec-head {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px}
 .spec-name {font-weight:600;color:var(--ink)}
 .spec-val-link {font-size:12.5px;font-weight:600;color:var(--green);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1568,6 +1568,10 @@ footer.colophon {
 .spec-tick {position:absolute;top:50%;width:6px;height:6px;border-radius:50%;background:var(--paper);border:1.5px solid #c9c3b6;transform:translate(-50%,-50%)}
 .spec-tick.is-active {border-color:var(--green);background:var(--green)}
 .spec-dot {position:absolute;top:50%;width:11px;height:11px;border-radius:50%;background:var(--green);border:2px solid var(--surface, #fffefa);box-shadow:0 0 0 1.5px var(--green);transform:translate(-50%,-50%)}
+.spec-mode-list {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.spec-mode-tag {display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:var(--paper);border:1px solid var(--line);font-size:12px;line-height:1.45;color:var(--ink);text-decoration:none;transition:border-color .15s,color .15s,background .15s}
+a.spec-mode-tag:hover {border-color:var(--green);color:var(--green);background:#edf6f3}
+.spec-mode-tag.is-static {color:var(--soft)}
 
 .honor-hex-wrap {
   display:flex;
@@ -1600,7 +1604,6 @@ footer.colophon {
 .hex-stat-item {display:flex;justify-content:space-between;gap:6px;padding:3px 0;border-bottom:1px dashed var(--line)}
 .hex-stat-item span {color:var(--soft)}
 .hex-stat-item strong {color:var(--ink);font-weight:600;white-space:nowrap}
-.spectrum-note, .honor-hex-note {margin:8px 0 0;font-size:11.5px;color:var(--soft);line-height:1.5}
 
 .nominee-ent-link {font-size:12px;color:var(--green);margin-left:5px;white-space:nowrap}
 .nominee-ent-link:hover {text-decoration:underline;text-underline-offset:2px}
@@ -1608,6 +1611,7 @@ footer.colophon {
 
 @media(max-width:720px){
   .spectrum-panel {grid-template-columns:1fr;gap:12px;padding:12px}
+  .spectrum-panel.is-count-3 .spec-row:last-child {grid-column:auto}
   .honor-hex-wrap {flex-direction:column;align-items:stretch;gap:10px;padding:12px}
   .honor-hex-svg {align-self:center;width:236px;height:200px}
   .honor-hex-stats {grid-template-columns:1fr}

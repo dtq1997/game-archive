@@ -1,4 +1,4 @@
-import { CATALOG, DESC_WID_SET, mainWorks, ALL_WORKS, novels, releases, commercialPrices, entity } from "../core/data.js";
+import { CATALOG, DESC_WID_SET, mainWorks, ALL_WORKS, novels, releases, commercialPrices, entity, isFullCatalogLoaded, isBootCoveredWorksRoute } from "../core/data.js";
 import { coverUrl } from "../core/cdn.js";
 import { parseFacetsFromParams, releaseResults } from "../core/filter.js";
 import { sortReleases, setSortFilters, rebuildSwitchOrdAnchors } from "../core/sort.js";
@@ -197,7 +197,10 @@ export async function render(ctx) {
     const expanded = f.incVn || f.quals.has("has_desc") || [...f.genres].some(t => t === "visual_novel" || t.startsWith("vn."));
     if (expanded) await novels();
     const pool = expanded ? ALL_WORKS : mainWorks;
-    const [suggestions, list] = await Promise.all([directoryLinks(f.q), workList(ctx, pool, { catalog: true })]);
+    const totalOverride = !expanded && !isFullCatalogLoaded() && isBootCoveredWorksRoute(p) && !p.get("sort")
+      ? (CATALOG?.stats?.mainstream_games || null)
+      : null;
+    const [suggestions, list] = await Promise.all([directoryLinks(f.q), workList(ctx, pool, { catalog: true, totalOverride })]);
     const masthead = isCleanHome(ctx) ? frontispiece() : "";
     return masthead + title + suggestions + list;
   }

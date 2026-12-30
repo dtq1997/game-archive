@@ -1,5 +1,5 @@
-import { CATALOG, confirmedOffers, resolveWorks, WORK_BY_ID, entity, companies, json, fetchJson, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId } from "../core/data.js";
-import { detailPrices, EDGE } from "../core/regional.js";
+import { CATALOG, confirmedOffers, resolveWorks, WORK_BY_ID, entity, companies, json, fetchJson, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId, ensureSeries, commercialPrices, MULTISTORE_PRICES } from "../core/data.js";
+import { detailPrices, EDGE, priceNote } from "../core/regional.js";
 import { activeRegion } from "../core/regions.js";
 import { getSteamRegionInfo, getMultiStoreOfferInfo, low } from "../core/prices.js";
 import { to, change } from "../core/router.js";
@@ -10,7 +10,7 @@ import { coverUrl } from "../core/cdn.js";
 import { section, missing, detailBack } from "../components/ui.js";
 import { renderRichProse } from "../components/profile.js";
 import { creditsPanel } from "../components/credits_panel.js";
-import { editionMatrix, lowest, priceCell } from "../components/edition_matrix.js";
+import { editionMatrix, lowest, priceCell, refreshWorkOfferPrices } from "../components/edition_matrix.js";
 import { infobox, needsCompanyIndex } from "../components/infobox.js";
 import { workTaxonomyPanel } from "./taxonomy.js";
 import { workSpectrumProfile } from "../components/spectrum.js";
@@ -222,8 +222,23 @@ function nsoBanner(d, w) {
   return `<div class="nso-banner" aria-label="Switch 会员经典库收录"><strong>Switch 会员经典库</strong><div class="nso-items">${items}</div></div>`;
 }
 
+let lastRenderedWork = null;
+
+export async function hydrateWorkMultiStorePrices(main, ctx) {
+  const snap = lastRenderedWork;
+  if (!snap || !main?.isConnected) return;
+  if (MULTISTORE_PRICES?.updated) return;
+  if (!snap.d.offers.some(o => o.store === "gog" || o.store === "nintendo_eshop")) return;
+  await commercialPrices(ctx);
+  if (!main.isConnected || main.dataset.hash !== snap.hash) return;
+  refreshWorkOfferPrices(main, snap.w, snap.d);
+  const existingNote = main.querySelector(".hero .status .price-note");
+  if (existingNote) existingNote.remove();
+  priceNote(main, ctx);
+}
+
 export async function render(ctx) {
-  const { id } = ctx;
+  const { id, p } = ctx;
   const wid = CATALOG.work_redirects[id] || CATALOG.ed_wids[id] || id;
   const [w] = await resolveWorks([wid]);
   if (!w) {
@@ -236,18 +251,21 @@ export async function render(ctx) {
   if (!detail) return missing("works");
   const d = { ...detail, id: wid };
   d.offers = await confirmedOffers(d);
+  const wantsMs = Boolean(p.get("store")?.split(",").some(s => s === "gog" || s === "nintendo_eshop"));
   const [staff, info, awards] = await Promise.all([
     credits(wid),
     facts(d, w),
     honors(d).catch(error => { console.warn("作品奖项加载失败", error); return ""; }),
     detailPrices(ctx, d.offers).catch(error => { console.warn("区域价格加载失败", error); }),
+    d.series?.length ? ensureSeries().catch(() => {}) : null,
+    wantsMs ? commercialPrices(ctx) : null,
   ]);
+  lastRenderedWork = { hash: location.hash, w, d };
   const introText = d.desc || d.origin || "";
   const introLinks = d.desc ? d.desc_l : d.origin_l;
   const intro = introText ? section("作品介绍", renderRichProse(introText, introLinks), "prose") : "";
   const spectrumPanel = workSpectrumProfile(w);
   const taxPanel = workTaxonomyPanel(d, w);
-  const { p } = ctx;
   const stores = p.get("store")?.split(",").filter(Boolean);
   const own = isGuest() ? null : p.get("own");
   const offer = p.get("offer");

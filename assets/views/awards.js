@@ -1,4 +1,4 @@
-import { bootstrap, priceLows, CATALOG, json, WORK_BY_ID } from "../core/data.js";
+import { bootstrap, priceLows, CATALOG, json, WORK_BY_ID, mainWorks } from "../core/data.js";
 import { FACET_CHIP_LABELS, SPEC_TAG_INDEX, RES_GROUP_LABELS, RES_ROLE_LABELS, ACQ_STORE_BITS } from "../core/fields.js";
 import { esc, external, normSearch, line, RESULT_LABELS, fmtNum, cmpZh, unique } from "../core/format.js";
 import { path, to, change } from "../core/router.js";
@@ -34,6 +34,14 @@ async function load(view) {
   const d = await json(view);
   d.byId ??= new Map(d.series.map(s => [s.id, s]));
   return d;
+}
+async function loadAwardsIndex() {
+  const d = await json("awards/index");
+  d.byId ??= new Map(d.series.map(s => [s.id, s]));
+  return d;
+}
+async function loadAwardsSeries(sid) {
+  return json("awards/series/" + sid);
 }
 function sourceOf(view, d, row) {
   if (view !== "awards") return d.series[row[0]];
@@ -121,8 +129,9 @@ function honorSubgroup(title, subtitle, items, limit = 10) {
 }
 
 export async function honors(detail, releaseId = "") {
+  const hasEmbeddedAwards = Array.isArray(detail.aw_rows) && detail.aw_rows.length > 0;
   const [awards, pools] = await Promise.allSettled([
-    detail.awards?.length ? load("awards") : null,
+    !hasEmbeddedAwards && detail.awards?.length ? load("awards") : null,
     !releaseId && detail.pools?.length ? load("pools") : null
   ]);
   const error = (task, name) => {
@@ -131,11 +140,27 @@ export async function honors(detail, releaseId = "") {
     return `<p role="alert" class="muted">${name}暂时无法载入，请稍后刷新页面。</p>`;
   };
 
-  const d = awards.value;
+  let d = awards.value;
   const awardRaw = [];
-  if (d) for (const i of detail.awards || []) {
-    const r = d.records[i];
-    if (r && (!releaseId || r[14] === releaseId)) awardRaw.push(r);
+  if (hasEmbeddedAwards) {
+    const byId = new Map((CATALOG?.award_series_list || []).map(s => [s.id, s]));
+    const synEditions = [];
+    for (const emb of detail.aw_rows) {
+      if (releaseId && emb[15] !== releaseId) continue;
+      const edIdx = synEditions.length;
+      synEditions.push([emb[0], emb[1], emb[2], "", "", "", "", "", "", emb[13] || ""]);
+      awardRaw.push([
+        edIdx, emb[3], emb[4] ?? null, emb[5], emb[6], detail.id, emb[7], emb[8] ?? null,
+        emb[9], emb[10] ?? null, emb[11] ?? null, emb[12] ?? null, emb[13] ?? null,
+        emb[14] ?? null, emb[15] ?? null, emb[16] ?? null, emb[17] ?? null,
+      ]);
+    }
+    d = { editions: synEditions, byId };
+  } else if (d) {
+    for (const i of detail.awards || []) {
+      const r = d.records[i];
+      if (r && (!releaseId || r[14] === releaseId)) awardRaw.push(r);
+    }
   }
   awardRaw.sort((a, b) => {
     const ra = a[15] ? 9 : (RESULT_RANK[a[8]] ?? 5);
@@ -144,7 +169,7 @@ export async function honors(detail, releaseId = "") {
     return (d.editions[b[0]]?.[2] || 0) - (d.editions[a[0]]?.[2] || 0);
   });
   const winCnt = awardRaw.filter(r => !r[15] && results.win_only.includes(r[8])).length;
-  const awardItems = awardRaw.map(r => record("awards", d, r, true, releaseId));
+  const awardItems = d ? awardRaw.map(r => record("awards", d, r, true, releaseId)) : [];
 
   const pool = pools.value;
   const poolItems = [];
@@ -370,41 +395,65 @@ function ballot(d, ed, rows, shared) {
 }
 
 async function directory(view, d, rows, series = d.series) {
-  if (!WORK_BY_ID.size) await bootstrap().catch(() => {});
+  const guest = isGuest();
+  if (!guest && !WORK_BY_ID.size) await bootstrap().catch(() => {});
   const group = groupBy(series, s => d.sectors?.find(g => g.id === s.sector)?.name || RES_GROUP_LABELS[s.group] || names[view]);
   const widIdx = { awards: 5, pools: 6, resources: 9 }[view];
   const yrIdx = { awards: -1, pools: 1, resources: 5 }[view];
   const stats = new Map();
-  for (const s of series) stats.set(s.id, { cnt: 0, works: new Set(), y0: Infinity, y1: 0, eds: 0, fullEds: 0, winEds: 0 });
+  const useIndexStats = view === "awards" && !Array.isArray(rows);
+  for (const s of series) {
+    stats.set(s.id, useIndexStats
+      ? {
+          cnt: s.rec_cnt || 0,
+          worksCnt: s.work_cnt || 0,
+          works: null,
+          y0: s.yr0 ?? Infinity,
+          y1: s.yr1 ?? 0,
+          eds: s.ed_cnt || 0,
+          fullEds: s.full_eds || 0,
+          winEds: s.win_eds || 0,
+        }
+      : { cnt: 0, worksCnt: 0, works: new Set(), y0: Infinity, y1: 0, eds: 0, fullEds: 0, winEds: 0 });
+  }
 
-  if (view === "awards") {
-    for (const e of d.editions || []) {
-      const st = stats.get(e[1]);
+  if (!useIndexStats) {
+    if (view === "awards") {
+      for (const e of d.editions || []) {
+        const st = stats.get(e[1]);
+        if (!st) continue;
+        st.eds += 1;
+        if (e[2]) { st.y0 = Math.min(st.y0, e[2]); st.y1 = Math.max(st.y1, e[2]); }
+        if (e[7] === "complete") st.fullEds += 1;
+        else if (e[7] === "winners_complete") st.winEds += 1;
+      }
+    }
+    for (const r of rows) {
+      const s = sourceOf(view, d, r);
+      const st = s && stats.get(s.id);
       if (!st) continue;
-      st.eds += 1;
-      if (e[2]) { st.y0 = Math.min(st.y0, e[2]); st.y1 = Math.max(st.y1, e[2]); }
-      if (e[7] === "complete") st.fullEds += 1;
-      else if (e[7] === "winners_complete") st.winEds += 1;
-    }
-  }
-  for (const r of rows) {
-    const s = sourceOf(view, d, r);
-    const st = s && stats.get(s.id);
-    if (!st) continue;
-    st.cnt += 1;
-    const wid = r[widIdx];
-    if (wid) st.works.add(wid);
-    if (yrIdx >= 0 && r[yrIdx]) {
-      st.y0 = Math.min(st.y0, r[yrIdx]);
-      st.y1 = Math.max(st.y1, r[yrIdx]);
+      st.cnt += 1;
+      const wid = r[widIdx];
+      if (wid) st.works.add(wid);
+      if (yrIdx >= 0 && r[yrIdx]) {
+        st.y0 = Math.min(st.y0, r[yrIdx]);
+        st.y1 = Math.max(st.y1, r[yrIdx]);
+      }
     }
   }
 
-  const guest = isGuest();
+  const ownedBySeries = new Map();
+  if (!guest && useIndexStats) {
+    for (const w of mainWorks) {
+      if (!w.ownVers?.length) continue;
+      for (const sid of w.seriesIds || []) ownedBySeries.set(sid, (ownedBySeries.get(sid) || 0) + 1);
+    }
+  }
   const ownedSet = getActiveOwnedWorkIds();
   const card = s => {
     const st = stats.get(s.id);
-    const ownedCnt = guest ? 0 : countOwnedForIds(st.works, ownedSet);
+    const workTotal = st.works ? st.works.size : st.worksCnt;
+    const ownedCnt = guest ? 0 : (st.works ? countOwnedForIds(st.works, ownedSet) : (ownedBySeries.get(s.id) || 0));
     const spanTxt = Number.isFinite(st.y0) && st.y1
       ? (st.y0 === st.y1 ? `${st.y0} 年` : `${st.y0}–${st.y1}`)
       : "";
@@ -419,7 +468,7 @@ async function directory(view, d, rows, series = d.series) {
       st.eds ? `${st.eds} 届` : "",
       spanTxt,
       `${fmtNum(st.cnt)} 条记录`,
-      st.works.size ? `${fmtNum(st.works.size)} 部作品` : "",
+      workTotal ? `${fmtNum(workTotal)} 部作品` : "",
       ownedCnt ? `<span class="src-owned">已拥有 ${fmtNum(ownedCnt)} 部</span>` : "",
     ].filter(Boolean);
     const org = s.organizer || s.creator || "";
@@ -431,7 +480,10 @@ async function directory(view, d, rows, series = d.series) {
     </a>`;
   };
 
-  return `<p class="muted">${series.length} 个来源 · ${fmtNum(rows.length)} 条记录</p>` +
+  const totalRows = useIndexStats
+    ? series.reduce((sum, s) => sum + (s.rec_cnt || 0), 0)
+    : rows.length;
+  return `<p class="muted">${series.length} 个来源 · ${fmtNum(totalRows)} 条记录</p>` +
     [...group].map(([name, list]) => section(esc(name), `<div class="directory source-grid">${list.map(card).join("")}</div>`)).join("");
 }
 
@@ -483,11 +535,38 @@ function editionYearStrip(ctx, d) {
 
 export async function render(ctx) {
   const { view, p } = ctx;
-  const d = await load(view);
-  const ed = view === "awards" && normalizeAwards(d, p);
   if (!p.get("own_state") && p.get("mac") === "1") {
     p.set("own_state", "owned_mac");
     p.delete("mac");
+  }
+  let d;
+  let ed = false;
+  if (view === "awards") {
+    const idx = await loadAwardsIndex();
+    normalizeAwards(idx, p);
+    const isOverview = !Array.from(p.keys()).some(k => !["mode", "reg", "page"].includes(k)) && p.get("mode") !== "explorer";
+    const isSources = p.get("mode") === "sources" && !p.get("series");
+    if (isOverview || isSources) {
+      const head = tabs(Object.entries(names), view, "group") + heading(names[view], "", searchInput(p, "搜索收录记录")) +
+        `<div class="tools">${fields(view, idx, p, [])}<a href="#${view}">重置</a></div>`;
+      if (isSources) {
+        const q = tokens(p.get("q"));
+        const series = idx.series.filter(s => q.every(t => normSearch(line(s.name, s.short)).includes(t)));
+        return head + await directory(view, idx, null, series);
+      }
+      return head + await directory(view, idx, null);
+    }
+    const sid = p.get("series");
+    if (sid && idx.byId.has(sid)) {
+      const shard = await loadAwardsSeries(sid);
+      d = { ...idx, editions: shard.editions, records: shard.records };
+      ed = normalizeAwards(d, p);
+    } else {
+      d = await load("awards");
+      ed = normalizeAwards(d, p);
+    }
+  } else {
+    d = await load(view);
   }
   const rows = view === "awards" ? awardScope(d, p) : d.items;
   const categories = view === "awards" ? unique(rows.map(r => r[1])).sort(cmpZh) : [];
@@ -496,12 +575,6 @@ export async function render(ctx) {
     `<div class="tools">${fields(view, d, p, categories)}<a href="#${view}">重置</a></div>` + editionYearStrip(ctx, d);
   if (!Array.from(p.keys()).some(k => !["mode", "reg", "page"].includes(k)) && p.get("mode") !== "explorer") {
     return head + await directory(view, d, rows);
-  }
-  if (view === "awards" && p.get("mode") === "sources" && !p.get("series")) {
-    const q = tokens(p.get("q"));
-    const series = d.series.filter(s => q.every(t => normSearch(line(s.name, s.short)).includes(t)));
-    const ids = new Set(series.map(s => s.id));
-    return head + await directory(view, d, rows.filter(r => ids.has(d.editions[r[0]][1])), series);
   }
   const matches = await filteredRows(ctx, d, rows, ed);
   const count = ctx.partial && !matches.length ? "" :

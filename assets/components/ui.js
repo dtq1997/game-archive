@@ -29,10 +29,11 @@ export function select(key, label, values, active, all = true) {
   ${Object.entries(values).map(([v,t]) => `<option value="${esc(v)}" ${v===String(active)?"selected":""}>${esc(t)}</option>`).join("")}</select>`;
 }
 export const searchInput = (p, label) => `<form class="find" role="search" data-search>${icon("search")}<input type="search" autocomplete="off" name="q" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(p.get("q") ?? "")}"></form>`;
-export function page(ctx, items, render, cls="rows", n=30) {
+export function page(ctx, items, render, cls="rows", n=30, totalOverride=null) {
   if (!items.length && ctx.partial) return `<p class="notice">暂未找到符合条件的记录. ${ctx.retryPrices ? '<button id="retry">重新查询</button>' : ""}</p>`;
   if (!items.length) return '<p class="notice">没有符合条件的记录. <a href="' + esc(path(ctx.view,ctx.id ? {id:ctx.id} : {})) + '">清除筛选</a></p>';
-  const max = Math.ceil(items.length/n);
+  const totalCount = Number.isFinite(totalOverride) && totalOverride > items.length ? totalOverride : items.length;
+  const max = Math.ceil(totalCount/n);
   const i = Math.max(1,Math.min(max,parseInt(ctx.p.get("page"),10)||1));
   const button = (j,label) => `<a href="${esc(change(ctx,{page:j}))}" ${j===i?'aria-current="page"':""}>${label}</a>`;
   const rows = items.slice((i-1)*n,i*n).map((item,k) => render(item,(i-1)*n+k)).join("");

@@ -174,5 +174,6 @@ export async function workList(ctx, pool, options = {}) {
   const result = await workResults(ctx, pool, options);
   const layout = layoutOf(ctx, options.layout);
   const prices = options.prices || result.hasDeal;
-  return filterBar(ctx, result.items.length, options) + page(ctx, result.items, w => workCard(w, result, { ...options, prices }), layout, layout === "grid" ? 30 : 24);
+  const total = Number.isFinite(options.totalOverride) ? options.totalOverride : result.items.length;
+  return filterBar(ctx, total, options) + page(ctx, result.items, w => workCard(w, result, { ...options, prices }), layout, layout === "grid" ? 30 : 24, options.totalOverride ?? null);
 }
