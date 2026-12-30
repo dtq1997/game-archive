@@ -781,14 +781,25 @@ export function reconcileWorkOffersWithWork(offers, work) {
 }
 
 /**
- * Reconcile hydrated `RELEASES` rows against the active in-memory `WORK_BY_ID`
- * ownership state (covers guests, regular users, and authenticated owner).
+ * Reconcile hydrated release objects (array or Map.values() iterable) against
+ * the active in-memory `WORK_BY_ID` ownership state (covers guests, regular
+ * users, and authenticated owner).
  */
 export function reconcileReleasesWithWorks(releasesList, workById) {
-  if (!Array.isArray(releasesList) || !releasesList.length) return;
-  for (let i = 0; i < releasesList.length; i += 1) {
-    const r = releasesList[i];
-    const w = r.primaryWork || (r.workIds?.[0] ? workById?.get(r.workIds[0]) : null);
+  if (!releasesList || typeof releasesList[Symbol.iterator] !== "function") return;
+  for (const r of releasesList) {
+    if (!r) continue;
+    const wids = r.workIds || [];
+    const primaryId = (!r.editionId && r.addonHostIds?.length > 1 && r.addonHostIds.includes(wids[0]))
+      ? null
+      : ((r.prodFlags & 4) && !(r.prodFlags & 8) && !r.editionId)
+        ? null
+        : (wids[0] || null);
+    const w = (primaryId ? workById?.get(primaryId) : null)
+      || (r.primaryWork?.id ? workById?.get(r.primaryWork.id) : null)
+      || (wids[0] ? workById?.get(wids[0]) : null)
+      || r.primaryWork
+      || null;
     const store = normalizeStoreKey(r.store);
     const ext = r.extId != null ? String(r.extId) : "";
     const sameRel = v => v[0] === store && (v[10] ? String(v[10]) === ext : r.kind === "game");

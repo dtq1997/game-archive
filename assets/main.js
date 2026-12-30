@@ -17,7 +17,7 @@ import {
 import { current, routes, change, rememberList } from "./core/router.js";
 import { esc } from "./core/format.js";
 import { priceNote } from "./core/regional.js";
-import { bootstrap, commercialPrices, prepare, WORK_BY_ID, MULTISTORE_PRICES, mainWorks, syncLoadedOwnership, ensureFullCatalog, isFullCatalogLoaded, onLoadStatus } from "./core/data.js";
+import { bootstrap, commercialPrices, prepare, WORK_BY_ID, MULTISTORE_PRICES, mainWorks, syncLoadedOwnership, onLoadStatus } from "./core/data.js";
 import { triggerSync } from "./core/sync.js";
 
 const main = document.querySelector("#main");
@@ -25,21 +25,12 @@ const bar = document.querySelector("#topbar");
 const banner = document.querySelector("#mode-banner");
 let sequence = 0;
 let context;
-let bgHydrateScheduled = false;
 
 onLoadStatus(message => {
   if (main.getAttribute("aria-busy") !== "true") return;
   const slot = main.querySelector(".notice");
   if (slot && !slot.querySelector("button")) slot.textContent = message;
 });
-
-function scheduleBackgroundFullCatalog() {
-  if (bgHydrateScheduled || isFullCatalogLoaded()) return;
-  bgHydrateScheduled = true;
-  setTimeout(() => {
-    void ensureFullCatalog().catch(() => { bgHydrateScheduled = false; });
-  }, 160);
-}
 async function render(priceAction) {
   const seq = ++sequence;
   if (parseAuthCallbackHash(location.hash)) {
@@ -88,9 +79,6 @@ async function render(priceAction) {
     if (next.view === "works" && module.loadFrontispieceExcerpt) void module.loadFrontispieceExcerpt(main);
     main.dataset.view = next.view;
     main.dataset.hash = location.hash;
-    if ((next.view === "works" || next.view === "work") && !isFullCatalogLoaded()) {
-      scheduleBackgroundFullCatalog();
-    }
     const isHome = next.view === "works" && !location.hash.includes("?");
     const headingText = main.querySelector("h1")?.firstChild?.textContent?.trim() || "目录";
     document.title = isHome ? "游典 · Ludex" : `${headingText} | 游典 · Ludex`;

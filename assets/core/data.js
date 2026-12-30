@@ -377,8 +377,51 @@ export function hydrateRelease(row, meta) {
     cov: row[14] || primaryWork?.cov || null,
     url,
     _search: null,
+    _raw: row,
+    _meta: meta,
   };
   return applyLiveToRelease(rel);
+}
+
+function hydrateBundleFallback(item) {
+  const [bid, en, zh, aid, stCode = 1] = item;
+  const id = "steam:bundle:" + bid;
+  const w = WORK_BY_STEAM_AID.get(+aid) || null;
+  return {
+    id, store: "steam", extId: "b:" + bid, kind: "bundle", prodFlags: 4,
+    name: zh || en || "Steam 合集包 #" + bid,
+    secName: zh && zh !== en ? en : null,
+    year: w?.year ?? null, saleCode: stCode, systems: ["Windows"], shareMode: "none",
+    ownSt: null, acqAt: null, acqOrd: null, acqPrec: "unknown",
+    workIds: w ? [w.id] : [], primaryWork: w, allWorks: w ? [w] : [], deck: w?.deck ?? null,
+    spct: null, scnt: null,
+    cov: releaseById.get("steam:app:" + aid)?.cov || w?.cov || (aid ? "st:" + aid : null),
+    url: `https://store.steampowered.com/bundle/${bid}/`,
+    _search: null,
+    _searchParts: [zh, en, "bundle " + bid, w?.title],
+    _bundleRow: item,
+  };
+}
+
+function refreshReleaseInPlace(rel) {
+  if (!rel) return;
+  let fresh = null;
+  if (rel._raw && rel._meta) {
+    fresh = hydrateRelease(rel._raw, rel._meta);
+  } else if (rel._shardedRow) {
+    fresh = hydrateShardedSteamTuple(rel._shardedRow);
+  } else if (rel._bundleRow) {
+    fresh = hydrateBundleFallback(rel._bundleRow);
+  }
+  if (!fresh) return;
+  const keepSupp = rel.supplementary;
+  Object.assign(rel, fresh);
+  if (keepSupp) rel.supplementary = true;
+}
+
+function refreshCachedReleases() {
+  if (!releaseById.size) return;
+  for (const rel of releaseById.values()) refreshReleaseInPlace(rel);
 }
 
 export let TAXONOMY = null;
@@ -610,6 +653,8 @@ export function hydrateShardedSteamTuple(row) {
     cov: selfWork?.cov==="nsfw" ? "nsfw" : hdrSub ? `st:${aid}/${hdrSub}` : selfWork?.cov,
     url: `https://store.steampowered.com/app/${aid}/`,
     isShardedSteam: true,
+    parentAid,
+    _shardedRow: row,
     _search: null,
     _searchParts: [dispTitle, secName, String(aid), ...allWorks.map(w => w.title)],
   };
@@ -645,13 +690,29 @@ const ASSET_VER = (() => {
     const m = /[?&]v=([^&#]+)/.exec(src);
     if (m) return m[1];
   } catch { /* non-browser */ }
-  return "20261231-r52";
+  return "20261231-r53";
 })();
 const CACHE_PREFIX = "ludex-data-";
 const CACHE_NAME = CACHE_PREFIX + ASSET_VER;
 const LIVE_DATA_NAMES = new Set(["live", "price_lows", "multistore_prices", "steam/bundles"]);
+const MANIFEST_NAMES = new Set(["catalog/index", "releases/index", "awards/index", "steam/manifest"]);
 const RETRY_DELAYS_MS = [800, 2000, 4500];
 const BOOT_COVERED_SORTS = new Set(["prestige", "rating", "reach", "awards", "consensus", "newest", "oldest", "dur_asc", "dur_desc"]);
+
+async function mapConcurrent(items, limit, fn) {
+  const out = new Array(items.length);
+  let cursor = 0;
+  async function worker() {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      out[idx] = await fn(items[idx], idx);
+    }
+  }
+  const n = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: n }, () => worker()));
+  return out;
+}
 
 let cacheSweepStarted = false;
 function sweepOldCaches() {
@@ -763,16 +824,29 @@ export async function fetchJson(url, timeout = 15000, opts = {}) {
 }
 
 export const json = name => cached(name, () => {
-  const isLive = LIVE_DATA_NAMES.has(name);
-  const rel = `../../data/${name}.json${isLive ? "" : "?v=" + encodeURIComponent(ASSET_VER)}`;
+  const bypassCache = LIVE_DATA_NAMES.has(name) || MANIFEST_NAMES.has(name);
+  const rel = `../../data/${name}.json${bypassCache ? "" : "?v=" + encodeURIComponent(ASSET_VER)}`;
   return fetchJson(new URL(rel, import.meta.url), 60000, {
-    cacheKey: isLive ? "" : name,
+    cacheKey: bypassCache ? "" : name,
     retries: 3,
   });
 });
 
+function jsonGen(name, gen) {
+  const ver = gen || ASSET_VER;
+  const key = `${name}@${ver}`;
+  return cached(key, () => {
+    const rel = `../../data/${name}.json?v=${encodeURIComponent(ver)}`;
+    return fetchJson(new URL(rel, import.meta.url), 60000, {
+      cacheKey: key,
+      retries: 3,
+    });
+  });
+}
+
 export const mainWorks = [];
 export const releaseById = new Map();
+const coreReleaseIds = new Set();
 let fastBootReady = false;
 let fullCatalogReady = false;
 let seriesLoaded = false;
@@ -833,6 +907,7 @@ function hydrateMainRows(rows, reachArr, mainVnVotes = null) {
     ALL_WORKS.push(vn);
     WORK_BY_ID.set(vn.id, vn);
   }
+  refreshCachedReleases();
 }
 
 export const bootstrapFast = () => cached("init_fast", async () => {
@@ -859,15 +934,32 @@ export const bootstrapFast = () => cached("init_fast", async () => {
 
 export const ensureFullCatalog = () => cached("init_full", async () => {
   if (!fastBootReady) emitLoadStatus("正在读取完整档案…");
-  const [boot, cat, tax, cfg, live] = await Promise.all([
+  const [boot, catIdx, tax, cfg, live] = await Promise.all([
     json("boot_catalog"),
-    json("catalog"),
+    json("catalog/index"),
     json("taxonomy"),
     json("scoring_config"),
     json("live"),
     ensureSeries(),
   ]);
   if (!isValidScoringConfig(cfg)) throw new Error("评分参数不完整");
+  const chunkPaths = Array.isArray(catIdx.chunks) ? catIdx.chunks : [];
+  let loadedChunks = 0;
+  const chunks = await mapConcurrent(chunkPaths, 6, async relPath => {
+    const ch = await jsonGen(relPath.slice(5, -5), catIdx.gen);
+    loadedChunks += 1;
+    if (!fastBootReady || chunkPaths.length > 1) {
+      emitLoadStatus(`正在读取完整档案 (${loadedChunks}/${chunkPaths.length})…`);
+    }
+    return ch;
+  });
+  const works = [];
+  const reach = [];
+  for (const ch of chunks) {
+    for (const w of (ch.works || [])) works.push(w);
+    for (const rc of (ch.reach || [])) reach.push(rc);
+  }
+  const cat = { ...catIdx, works, reach };
   CATALOG = { ...cat, years: boot.years, plat_counts: boot.plat_counts };
   LIVE = live;
   RES_SERIES_LIST = cat.res_series;
@@ -886,16 +978,16 @@ export const ensureFullCatalog = () => cached("init_full", async () => {
   if (!sessionInitialized || defaultSession.getSessionState().mode === "guest") {
     sessionInitialized = true;
     await initSession({ catalog: CATALOG, workById: WORK_BY_ID, seriesList: GAME_SERIES_LIST, taxonById: TAXON_BY_ID });
-  } else {
-    syncLoadedOwnership();
   }
+  syncLoadedOwnership();
   return cat;
 });
 
 export const bootstrap = () => ensureFullCatalog();
 
 export function syncLoadedOwnership() {
-  reconcileReleasesWithWorks(RELEASES, WORK_BY_ID);
+  reconcileReleasesWithWorks(releaseById.values(), WORK_BY_ID);
+  ownershipHook?.reconcileReleases?.();
   reconcileTaxonCounts(TAXON_BY_ID, WORK_BY_ID, defaultSession.getActiveOwnedWorkIds());
 }
 
@@ -925,18 +1017,24 @@ export async function prepare(ctx) {
     await bootstrapFast();
     return;
   }
+  if (view==="series" && !ctx.id && !hasStoredAuthToken() && !isFullCatalogLoaded()) {
+    await Promise.all([bootstrapFast(), ensureSeries()]);
+    return;
+  }
   if (view==="work") {
     if (!hasStoredAuthToken() && !isFullCatalogLoaded()) {
       await bootstrapFast();
       const wid = CATALOG.work_redirects?.[ctx.id] || CATALOG.ed_wids?.[ctx.id] || ctx.id;
       if (WORK_BY_ID.has(wid)) return;
+      if (/^work:(?:(?:steam|gog)-[1-9][0-9]*|switch-(?:ns_jp-)?(?:[0-9a-f]{16}|700[0-9]{11}))$/.test(wid)) return;
     }
     await bootstrap();
     return;
   }
   if (view==="release") {
     const needsMs = !ctx.id?.startsWith("steam:");
-    await Promise.all([bootstrap(), needsMs && commercialPrices(ctx), history && priceLows()]);
+    const baseTask = (!hasStoredAuthToken() && !isFullCatalogLoaded()) ? bootstrapFast() : bootstrap();
+    await Promise.all([baseTask, needsMs && commercialPrices(ctx), history && priceLows()]);
     return;
   }
   await Promise.all([bootstrap(), history && priceLows()]);
@@ -953,6 +1051,7 @@ export const novels = () => cached("novels", async () => {
     ALL_WORKS.push(w);
     WORK_BY_ID.set(w.id,w);
   }
+  refreshCachedReleases();
 });
 export async function resolveWorks(ids) {
   if (fastBootReady && ids.length && ids.every(id => WORK_BY_ID.has(id))) {
@@ -982,45 +1081,141 @@ export const steamBundles = () => cached("steam_bundles_prices", async () => {
   return data;
 });
 
+const releasesIndex = () => json("releases/index");
+
+function upsertCoreRelease(row, idx) {
+  const fresh = hydrateRelease(row, idx);
+  const existing = releaseById.get(fresh.id);
+  if (existing) {
+    Object.assign(existing, fresh);
+    delete existing.supplementary;
+    delete existing._bundleRow;
+    delete existing._shardedRow;
+    return existing;
+  }
+  releaseById.set(fresh.id, fresh);
+  return fresh;
+}
+
 const coreReleases = () => cached("versions", async () => {
-  const [raw] = await Promise.all([json("releases"), bootstrap()]);
-  RELEASES = raw.items.map(row => hydrateRelease(row, raw));
-  RELEASES.forEach(r => releaseById.set(r.id, r));
-  reconcileReleasesWithWorks(RELEASES, WORK_BY_ID);
+  const [idx] = await Promise.all([releasesIndex(), bootstrap()]);
+  const shardPaths = Array.isArray(idx.shards) ? idx.shards : [];
+  let loadedShards = 0;
+  const shards = await mapConcurrent(shardPaths, 8, async relPath => {
+    const sh = await jsonGen(relPath.slice(5, -5), idx.gen);
+    loadedShards += 1;
+    emitLoadStatus(`正在读取发行版本 (${loadedShards}/${shardPaths.length})…`);
+    return sh;
+  });
+  RELEASES = [];
+  coreReleaseIds.clear();
+  for (const sh of shards) {
+    for (const row of (sh.items || [])) {
+      const r = upsertCoreRelease(row, idx);
+      RELEASES.push(r);
+      coreReleaseIds.add(r.id);
+    }
+  }
+  reconcileReleasesWithWorks(releaseById.values(), WORK_BY_ID);
   ownershipHook?.reconcileReleases?.();
   return RELEASES;
 });
+
+const bundleListIds = new Set();
 
 export async function releases(includeBundles=true) {
   const rows = await coreReleases();
   if (includeBundles) await cached("bundles", async () => {
     const data = await steamBundles();
-    for (const [bid,en,zh,aid,stCode=1,disc,cn,us] of data.items) {
-      BUNDLE_PRICE_MAP.set(+bid,{stCode,disc,cn,us});
-      const id = "steam:bundle:"+bid;
-      if (!bid || releaseById.has(id)) continue;
-      const w = WORK_BY_STEAM_AID.get(+aid);
-      const r = {id,store:"steam",extId:"b:"+bid,kind:"bundle",prodFlags:4,name:zh||en||"Steam 合集包 #"+bid,
-        secName:zh && zh!==en ? en : null,year:w?.year,saleCode:stCode,systems:["Windows"],shareMode:"none",
-        workIds:w?[w.id]:[],primaryWork:w,allWorks:w?[w]:[],deck:w?.deck,
-        cov:releaseById.get("steam:app:"+aid)?.cov || w?.cov || (aid ? "st:"+aid : null),
-        url:`https://store.steampowered.com/bundle/${bid}/`,_searchParts:[zh,en,"bundle "+bid,w?.title]};
+    for (const item of data.items) {
+      const [bid, , , , stCode = 1, disc, cn, us] = item;
+      BUNDLE_PRICE_MAP.set(+bid, { stCode, disc, cn, us });
+      const id = "steam:bundle:" + bid;
+      if (!bid || coreReleaseIds.has(id) || bundleListIds.has(id)) continue;
+      let r = releaseById.get(id);
+      if (!r) {
+        r = hydrateBundleFallback(item);
+        releaseById.set(id, r);
+      } else {
+        refreshReleaseInPlace(r);
+      }
+      bundleListIds.add(id);
       rows.push(r);
-      releaseById.set(id,r);
     }
   });
   return rows;
 }
 
+async function resolveSwitchCanonicalId(id) {
+  const m = /^nintendo_eshop:(700[0-9]{11}|ns_jp:[0-9a-z_-]+|[0-9a-f]{16})$/.exec(id);
+  if (!m) return id;
+  const key = m[1];
+  if (!MULTISTORE_PRICES?.updated) await commercialPrices({});
+  if (MULTISTORE_PRICES?.switch?.[key]) return id;
+  const entry = Object.entries(MULTISTORE_PRICES?.switch || {}).find(([k, v]) => k !== key && v.slice(10, 15).includes(key));
+  return entry ? makeReleaseId("nintendo_eshop", entry[0]) : id;
+}
+
+async function loadSingleCoreRelease(id) {
+  const idx = await releasesIndex();
+  const sIdx = fnv1aShard(id, idx.shard_count || 64);
+  const shardPath = idx.shards?.[sIdx] || `data/releases/s${String(sIdx).padStart(2, "0")}.json`;
+  const sh = await jsonGen(shardPath.slice(5, -5), idx.gen);
+  for (const row of (sh.items || [])) {
+    const store = idx.stores[row[0]] || "steam";
+    if (makeReleaseId(store, row[1]) === id) {
+      const r = upsertCoreRelease(row, idx);
+      reconcileReleasesWithWorks([r], WORK_BY_ID);
+      ownershipHook?.reconcileReleases?.();
+      return r;
+    }
+  }
+  return null;
+}
+
 export async function release(id) {
-  await releases(id.startsWith("steam:bundle:"));
-  if (releaseById.has(id)) return releaseById.get(id);
-  const n = /^steam:app:([1-9][0-9]{0,9})$/.exec(id)?.[1];
+  if (!id) return;
+  const canonId = id.startsWith("nintendo_eshop:") ? await resolveSwitchCanonicalId(id) : id;
+  if (releaseById.has(canonId)) return releaseById.get(canonId);
+  if (canonId.startsWith("steam:bundle:")) {
+    const bid = Number(canonId.slice(13));
+    const data = await steamBundles().catch(() => null);
+    const item = data?.items?.find(x => +x[0] === bid);
+    // Core Steam bundles are marked with `item[8] === 1` in steam/bundles.json; load full metadata from their release shard.
+    if (item && !item[8]) {
+      const r = hydrateBundleFallback(item);
+      releaseById.set(canonId, r);
+      reconcileReleasesWithWorks([r], WORK_BY_ID);
+      ownershipHook?.reconcileReleases?.();
+      return r;
+    }
+    const coreBundle = await loadSingleCoreRelease(canonId);
+    if (coreBundle) return coreBundle;
+    if (item) {
+      const r = hydrateBundleFallback(item);
+      releaseById.set(canonId, r);
+      return r;
+    }
+    return;
+  }
+  const coreHit = await loadSingleCoreRelease(canonId);
+  if (coreHit) return coreHit;
+  const n = /^steam:app:([1-9][0-9]{0,9})$/.exec(canonId)?.[1];
   if (!n) return;
   const bucket = await json("steam/b" + (n & 255).toString(16).padStart(2, "0"));
-  const row = bucket.find(r=>+r[0]===+n);
-  if (row && !releaseById.has(id)) releaseById.set(id,hydrateShardedSteamTuple(row));
-  return releaseById.get(id);
+  const row = bucket.find(r => +r[0] === +n);
+  if (!row) return;
+  const parentAid = Number(row[6] || 0);
+  if (!isFullCatalogLoaded() && ((parentAid > 0 && !WORK_BY_STEAM_AID.has(parentAid)) || !WORK_BY_STEAM_AID.has(+n))) {
+    await bootstrap();
+  }
+  if (!releaseById.has(canonId)) {
+    const r = hydrateShardedSteamTuple(row);
+    releaseById.set(canonId, r);
+    reconcileReleasesWithWorks([r], WORK_BY_ID);
+    ownershipHook?.reconcileReleases?.();
+  }
+  return releaseById.get(canonId);
 }
 
 export async function confirmedOffers(detail) {

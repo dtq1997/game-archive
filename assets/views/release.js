@@ -1,4 +1,4 @@
-import { CATALOG, release, entity, resolveWorks, confirmedOffers, MULTISTORE_PRICES, makeReleaseId, releasePrimaryId } from "../core/data.js";
+import { CATALOG, release, entity, resolveWorks, confirmedOffers, MULTISTORE_PRICES, makeReleaseId, releasePrimaryId, ensureSeries, commercialPrices } from "../core/data.js";
 import { detailPrices } from "../core/regional.js";
 import { to } from "../core/router.js";
 import { esc, line, unique, languages, shortPlatforms, SHARE_LABELS, EDITION_KIND_LABELS, OFFER_KIND_LABELS, acquisition, fmtRegPrice, external } from "../core/format.js";
@@ -78,6 +78,7 @@ async function editionPage(ctx,w,d,ed) {
 async function legacyRelease(id) {
   const key = /^(?:ed:work:[^:]+:ns-|nintendo_eshop:)([0-9a-f]{16}|700[0-9]{11}|ns_jp:[0-9a-z_-]+)$/.exec(id)?.[1];
   if (key) {
+    if (!MULTISTORE_PRICES?.updated) await commercialPrices({});
     const entry = Object.entries(MULTISTORE_PRICES?.switch||{}).find(([k,v])=>k!==key && v.slice(10,15).includes(key));
     return release(makeReleaseId("nintendo_eshop",entry?.[0]||key));
   }
@@ -138,7 +139,9 @@ async function storePage(ctx,r) {
   const diff = offer?.diff_note_zh || offer?.diff || ed?.[7];
   const diffLinks = (offer?.diff_note_zh || offer?.diff) ? offer?.diff_l : ed?.[9];
   const date = offer ? editionDate(offer,ed,d) || r.year : r.year;
-  const awards = d ? await honors(d,r.id).catch(()=>"") : "";
+  const [awards] = d
+    ? await Promise.all([honors(d,r.id).catch(()=>""), d.series?.length ? ensureSeries().catch(()=>{}) : null])
+    : [""];
   return detailBack()+releaseHeader(r,d,offer,date)+`<div class="columns"><div class="reading">
     ${versionNotes(diff, diffLinks)}${worksPanel(works,r.addonHostIds)}${releaseMarkets(r,offer)}
     ${siblings(d,r.id,awards)}</div>${releaseFacts(r,d,offer,ed)}</div>`;

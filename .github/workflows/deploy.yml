@@ -252,15 +252,38 @@ jobs:
               pathlib.Path("_site/assets/style.css"),
               pathlib.Path("_site/assets/core/data.js"),
               pathlib.Path("_site/v3/index.html"),
-              pathlib.Path("_site/data/catalog.json"),
-              pathlib.Path("_site/data/releases.json"),
+              pathlib.Path("_site/data/boot_catalog.json"),
+              pathlib.Path("_site/data/catalog/index.json"),
+              pathlib.Path("_site/data/releases/index.json"),
+              pathlib.Path("_site/data/awards/index.json"),
               pathlib.Path("_site/data/steam/manifest.json"),
           ]
+          for forbidden in ("_site/data/collection.json", "_site/data/catalog.json", "_site/data/releases.json"):
+              if pathlib.Path(forbidden).exists():
+                  sys.exit(f"Structural check failed: forbidden monolith/private file present {forbidden}")
           for rf in required_files:
               if not rf.is_file() or rf.stat().st_size == 0:
                   sys.exit(f"Structural check failed: missing or empty {rf}")
               if rf.suffix == ".json":
-                  json.loads(rf.read_text(encoding="utf-8"))
+                  doc = json.loads(rf.read_text(encoding="utf-8"))
+                  if rf.as_posix().endswith("data/catalog/index.json"):
+                      chunks = doc.get("chunks") or []
+                      if not chunks:
+                          sys.exit("Structural check failed: catalog/index.json has empty chunks list")
+                      for rel_p in chunks:
+                          cp = pathlib.Path("_site") / rel_p
+                          if not cp.is_file() or cp.stat().st_size == 0:
+                              sys.exit(f"Structural check failed: missing catalog chunk {cp}")
+                          json.loads(cp.read_text(encoding="utf-8"))
+                  elif rf.as_posix().endswith("data/releases/index.json"):
+                      shards = doc.get("shards") or []
+                      if not shards:
+                          sys.exit("Structural check failed: releases/index.json has empty shards list")
+                      for rel_p in shards:
+                          sp = pathlib.Path("_site") / rel_p
+                          if not sp.is_file() or sp.stat().st_size == 0:
+                              sys.exit(f"Structural check failed: missing release shard {sp}")
+                          json.loads(sp.read_text(encoding="utf-8"))
 
           raw_extra = [x.strip() for x in os.environ.get("EXTRA_PRIVATE_TOKENS", "").split(",") if len(x.strip()) >= 5]
           pats = [

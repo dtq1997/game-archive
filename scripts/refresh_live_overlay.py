@@ -96,12 +96,44 @@ class TargetGraph:
     valid_oc_works: set[str]
 
 
+def _load_sharded_catalog(data_dir: Path) -> dict:
+    idx_p = data_dir / "catalog" / "index.json"
+    if idx_p.is_file():
+        idx = json.loads(idx_p.read_text(encoding="utf-8"))
+        works, reach = [], []
+        for rel_p in idx.get("chunks") or ():
+            ch_p = data_dir.parent / rel_p if str(rel_p).startswith("data/") else data_dir / rel_p
+            ch = json.loads(ch_p.read_text(encoding="utf-8"))
+            works.extend(ch.get("works") or ())
+            reach.extend(ch.get("reach") or ())
+        out = dict(idx)
+        out["works"] = works
+        out["reach"] = reach
+        return out
+    return json.loads((data_dir / "catalog.json").read_text(encoding="utf-8"))
+
+
+def _load_sharded_releases(data_dir: Path) -> dict:
+    idx_p = data_dir / "releases" / "index.json"
+    if idx_p.is_file():
+        idx = json.loads(idx_p.read_text(encoding="utf-8"))
+        items = []
+        for rel_p in idx.get("shards") or ():
+            sh_p = data_dir.parent / rel_p if str(rel_p).startswith("data/") else data_dir / rel_p
+            sh = json.loads(sh_p.read_text(encoding="utf-8"))
+            items.extend(sh.get("items") or ())
+        out = dict(idx)
+        out["items"] = items
+        return out
+    rel_p = data_dir / "releases.json"
+    return json.loads(rel_p.read_text(encoding="utf-8")) if rel_p.is_file() else {"items": []}
+
+
 def load_target_graph(data_dir: Path) -> TargetGraph:
-    cat = json.loads((data_dir / "catalog.json").read_text(encoding="utf-8"))
+    cat = _load_sharded_catalog(data_dir)
     addons_path = data_dir / "addons.json"
     addons = json.loads(addons_path.read_text(encoding="utf-8")) if addons_path.is_file() else {"items": []}
-    releases_path = data_dir / "releases.json"
-    releases = json.loads(releases_path.read_text(encoding="utf-8")) if releases_path.is_file() else {"items": []}
+    releases = _load_sharded_releases(data_dir)
 
     baseline_st_code: dict[int, int] = {}
     awarded_work_ids: set[str] = set()

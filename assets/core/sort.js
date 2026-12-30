@@ -257,11 +257,11 @@ export function sortReleases(list, mode, batch) {
       const vb = useHomogeneous ? regComparableVal(ib) : approxCnyComparable(ib);
       if ((va != null) !== (vb != null)) return (va != null ? 0 : 1) - (vb != null ? 0 : 1);
       if (va !== vb) return dir * ((va ?? 0) - (vb ?? 0));
-      return cmpZh(a.name, b.name);
+      return cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
     });
   } else if (mode === "rating") {
     const rs = new Map(copy.map(r => [r, computeReleaseRatingScore(r)]));
-    copy.sort((a, b) => rs.get(b) - rs.get(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name));
+    copy.sort((a, b) => rs.get(b) - rs.get(a) || (b.scnt ?? 0) - (a.scnt ?? 0) || cmpZh(a.name, b.name) || a.id.localeCompare(b.id));
   } else if (mode === "reach") {
     const relReachTup = r => {
       const w = r.primaryWork;
@@ -269,7 +269,7 @@ export function sortReleases(list, mode, batch) {
     };
     copy.sort((a, b) => {
       const ta = relReachTup(a), tb = relReachTup(b);
-      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a.name, b.name);
+      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
     });
   } else if (mode === "dur_asc" || mode === "dur_desc") {
     const dir = mode === "dur_asc" ? 1 : -1;
@@ -282,13 +282,13 @@ export function sortReleases(list, mode, batch) {
     copy.sort((a, b) => {
       const ta = relDurTup(a);
       const tb = relDurTup(b);
-      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a.name, b.name);
+      return ta[0] - tb[0] || ta[1] - tb[1] || ta[2] - tb[2] || cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
     });
   } else if (mode === "awards") {
     copy.sort((a, b) => {
       const pa = (a.primaryWork?.wins ?? 0) * 5 + (a.primaryWork?.noms ?? 0);
       const pb = (b.primaryWork?.wins ?? 0) * 5 + (b.primaryWork?.noms ?? 0);
-      return (kindPrio[a.kind] ?? 9) - (kindPrio[b.kind] ?? 9) || pb - pa || (b.ownSt === "owned" ? 1 : 0) - (a.ownSt === "owned" ? 1 : 0) || (b.year ?? 0) - (a.year ?? 0);
+      return (kindPrio[a.kind] ?? 9) - (kindPrio[b.kind] ?? 9) || pb - pa || (b.ownSt === "owned" ? 1 : 0) - (a.ownSt === "owned" ? 1 : 0) || (b.year ?? 0) - (a.year ?? 0) || cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
     });
   } else if (mode === "acq_desc" || mode === "acq_asc") {
     const isDesc = mode === "acq_desc";
@@ -303,14 +303,14 @@ export function sortReleases(list, mode, batch) {
       const ba = ea != null ? 0 : a.acqOrd != null ? 1 : a.ownSt === "owned" ? 2 : 3;
       const bb = eb != null ? 0 : b.acqOrd != null ? 1 : b.ownSt === "owned" ? 2 : 3;
       if (ba !== bb) return ba - bb;
-      if (ba === 0) return dir * (ea - eb) || dir * ((a.acqOrd ?? ordFallback) - (b.acqOrd ?? ordFallback)) || cmpZh(a.name, b.name);
-      if (ba === 1) return dir * (a.acqOrd - b.acqOrd) || cmpZh(a.name, b.name);
-      return cmpZh(a.name, b.name);
+      if (ba === 0) return dir * (ea - eb) || dir * ((a.acqOrd ?? ordFallback) - (b.acqOrd ?? ordFallback)) || cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
+      if (ba === 1) return dir * (a.acqOrd - b.acqOrd) || cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
+      return cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
     });
   } else if (mode === "newest") {
-    copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (b.year ?? 0) - (a.year ?? 0) || cmpZh(a.name, b.name));
+    copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (b.year ?? 0) - (a.year ?? 0) || cmpZh(a.name, b.name) || a.id.localeCompare(b.id));
   } else if (mode === "oldest") {
-    copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (a.year ?? 0) - (b.year ?? 0) || cmpZh(a.name, b.name));
+    copy.sort((a, b) => Number(!a.year) - Number(!b.year) || (a.year ?? 0) - (b.year ?? 0) || cmpZh(a.name, b.name) || a.id.localeCompare(b.id));
   } else if (mode === "consensus") {
     const consRelScore = r => {
       const w = r.primaryWork;
@@ -322,15 +322,15 @@ export function sortReleases(list, mode, batch) {
     copy.sort((a, b) => {
       const sa = consRelScore(a), sb = consRelScore(b);
       for (let i = 0; i < sa.length; i++) if (sb[i] !== sa[i]) return sb[i] - sa[i];
-      return cmpZh(a.name, b.name);
+      return cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
     });
   } else if (mode === "title") {
-    copy.sort((a, b) => cmpZh(a.name, b.name));
+    copy.sort((a, b) => cmpZh(a.name, b.name) || a.id.localeCompare(b.id));
   } else {
     copy.sort((a, b) => {
       const pa = a.primaryWork ? getWorkRankScore(a.primaryWork) : -1;
       const pb = b.primaryWork ? getWorkRankScore(b.primaryWork) : -1;
-      return (kindPrio[a.kind] ?? 9) - (kindPrio[b.kind] ?? 9) || pb - pa || (b.ownSt === "owned" ? 1 : 0) - (a.ownSt === "owned" ? 1 : 0) || (b.year ?? 0) - (a.year ?? 0);
+      return (kindPrio[a.kind] ?? 9) - (kindPrio[b.kind] ?? 9) || pb - pa || (b.ownSt === "owned" ? 1 : 0) - (a.ownSt === "owned" ? 1 : 0) || (b.year ?? 0) - (a.year ?? 0) || cmpZh(a.name, b.name) || a.id.localeCompare(b.id);
     });
   }
   return copy;

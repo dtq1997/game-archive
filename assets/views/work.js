@@ -240,6 +240,10 @@ export async function hydrateWorkMultiStorePrices(main, ctx) {
 export async function render(ctx) {
   const { id, p } = ctx;
   const wid = CATALOG.work_redirects[id] || CATALOG.ed_wids[id] || id;
+  if (/^work:switch-700[0-9]{11}$/.test(wid)) {
+    const rid = makeReleaseId("nintendo_eshop", wid.slice(12));
+    return (await import("./release.js")).render({ ...ctx, id: rid });
+  }
   const [w] = await resolveWorks([wid]);
   if (!w) {
     const legacy = /^work:(?:(steam|gog)-([1-9][0-9]*)|switch-(?:ns_jp-)?([0-9a-f]{16}|700[0-9]{11}))$/.exec(wid);
