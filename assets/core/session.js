@@ -24,6 +24,8 @@ export const MAX_IMPORT_ITEMS = 20_000;
 
 const TOKEN_STORAGE_KEY = "ga_v3_auth_token";
 const ROLE_HINT_KEY = "ga_v3_role_hint";
+const PENDING_AUTH_NEXT_KEY = "ga_v3_pending_auth_next";
+const PENDING_AUTH_NEXT_TTL_MS = 15 * 60 * 1000;
 const IDB_NAME = "game_archive_multiuser_v1";
 const IDB_STORE = "steam_preview_cache";
 const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{2,29}$/i;
@@ -491,6 +493,27 @@ export function createSessionController(initialConfig = {}) {
     return { token, mePromise, overlayPromise, vaultPromise };
   }
 
+  function setPendingPostLoginHash(rawHash) {
+    const h = String(rawHash || "").trim();
+    if (!h || !/^#[a-zA-Z0-9_/?=&:%.,+-]{1,240}$/.test(h)) return;
+    try {
+      storage.set(PENDING_AUTH_NEXT_KEY, JSON.stringify({ hash: h, ts: Date.now() }));
+    } catch { /* ignore */ }
+  }
+
+  function consumePendingPostLoginHash() {
+    const raw = storage.get(PENDING_AUTH_NEXT_KEY);
+    storage.remove(PENDING_AUTH_NEXT_KEY);
+    if (!raw) return "";
+    try {
+      const parsed = JSON.parse(raw);
+      const h = String(parsed?.hash || "").trim();
+      const ts = Number(parsed?.ts || 0);
+      if (h.startsWith("#") && ts > 0 && Date.now() - ts <= PENDING_AUTH_NEXT_TTL_MS) return h;
+    } catch { /* ignore */ }
+    return "";
+  }
+
   function getLoginUrl(provider = "steam", returnTo = "") {
     const safeProvider = ["steam", "google", "github"].includes(provider) ? provider : "steam";
     let target = returnTo;
@@ -667,7 +690,8 @@ export function createSessionController(initialConfig = {}) {
   async function handleAuthCallback(rawHash) {
     const parsed = parseAuthCallbackHash(rawHash);
     if (!parsed) return null;
-    const redirectHash = parsed.next && parsed.next.startsWith("#") ? parsed.next : "#collection";
+    const pendingHash = consumePendingPostLoginHash();
+    const redirectHash = parsed.next && parsed.next.startsWith("#") ? parsed.next : (pendingHash || "#collection");
     cleanHashInBrowser(redirectHash, onCleanUrl);
     if (parsed.error || !parsed.code) {
       const msg = parsed.error ? "登录未能完成, 请重新登录." : "登录验证信息不完整, 请重新登录.";
@@ -884,6 +908,7 @@ export function createSessionController(initialConfig = {}) {
     const activeToken = state.token || state.savedBaseSession?.token || storage.get(TOKEN_STORAGE_KEY);
     // Clear local session & catalog ownership immediately so weak network never keeps private state visible.
     clearAuthCredentials();
+    storage.remove(PENDING_AUTH_NEXT_KEY);
     state.previewSteam = null;
     state.publicProfile = null;
     state.publicProfileOverlay = null;
@@ -901,6 +926,10 @@ export function createSessionController(initialConfig = {}) {
   return {
     configure, init, setCatalogContext, reapplyToCatalog, prefetchAuth,
     cancelPendingView, hasStoredAuthToken,
+    setPendingPostLoginHash, consumePendingPostLoginHash,
+    getApiBase: () => apiBase,
+    getFetchImpl: () => fetchImpl,
+    getTimeoutMs: () => timeoutMs,
     getSessionState, onSessionChange, isGuest, isOwner, isReadOnlyProfile, canMutateCollection,
     getDisplayBadge, getLoginUrl, loadOwnerCollection,
     getAuthToken: () => state.token,

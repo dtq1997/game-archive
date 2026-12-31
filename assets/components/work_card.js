@@ -11,6 +11,7 @@ import { workResults } from "../core/filter.js";
 import { path, to, layoutOf } from "../core/router.js";
 import { page, icon } from "./ui.js";
 import { filterBar } from "./filter_bar.js";
+import { formatShareModeLabel, getShareableFamilyInfoForWork, renderFamilyPill } from "../core/family.js";
 
 export function cover(code, title, hero = false) {
   const aid = /^st:([0-9]+)$/.exec(code)?.[1];
@@ -125,9 +126,28 @@ export function workCard(w, result, options = {}) {
   const versions = result.versions(w);
   const selected = acquired && versionAcqSortTuple(versions, result.sort === "acq_asc" ? "asc" : "desc")[3];
   const shareTag = share ? `<span class="spec-share">${share}</span>` : "";
-  const status = selected
-    ? `<span class="card-own-line">${esc(line(CATALOG.stores[selected[0]], acquisition(selected[4], selected[5])))}${shareTag}</span>`
-    : `<span class="card-own-line">${mark}${shareTag}</span>`;
+  const famRec = options.familyMap?.get?.(w.id) || null;
+  let status;
+  let famStrip = "";
+  if (famRec) {
+    const copyTag = famRec.nonShareableOnly
+      ? `<span class="fam-pill is-nonshareable" title="Steam 商店未开启家庭共享或当前平台不支持共享">不支持家庭共享</span>`
+      : `<span class="fam-pill is-copies${famRec.shareableCopies >= 2 ? " is-multi" : ""}">×${famRec.shareableCopies} 份可共享</span>`;
+    const recentTag = famRec.hasRecent ? `<span class="fam-pill is-recent">新加</span>` : "";
+    const ownerTags = famRec.owners.slice(0, 4)
+      .map(o => `<span class="fam-owner-tag${o.isMe ? " is-me" : ""}">${esc(o.isMe ? "我" : o.name)}</span>`)
+      .join("") + (famRec.owners.length > 4 ? `<span class="fam-owner-tag">+${famRec.owners.length - 4}</span>` : "");
+    const modeTags = famRec.shareModes
+      .map(m => `<span class="fam-mode-tag">${esc(formatShareModeLabel(m))}</span>`)
+      .join("");
+    famStrip = `<span class="fam-card-meta">${ownerTags}${modeTags}</span>`;
+    status = `<span class="card-own-line">${copyTag}${recentTag}${own ? mark : ""}</span>`;
+  } else {
+    const famPill = !own ? renderFamilyPill(getShareableFamilyInfoForWork(w)) : "";
+    status = selected
+      ? `<span class="card-own-line">${esc(line(CATALOG.stores[selected[0]], acquisition(selected[4], selected[5])))}${shareTag}</span>`
+      : `<span class="card-own-line">${mark}${shareTag}${famPill}</span>`;
+  }
   const awardBadge = w.wins > 0
     ? `<span class="badge-win" title="获奖 ${w.wins} 次 · 共 ${w.noms} 条荣誉记录">${TROPHY_SVG}<span>${w.wins}</span></span>`
     : w.noms > 0
@@ -150,6 +170,7 @@ export function workCard(w, result, options = {}) {
       <span class="card-name"><strong><a class="card-main-link" href="${esc(href)}">${esc(w.title)}</a></strong>${w.year || awardBadge ? `<span class="card-head-meta">${w.year ? `<span class="card-yr">${w.year}</span>` : ""}${awardBadge}</span>` : ""}</span>
       ${genresTxt || platsTxt ? `<span class="card-meta">${genresTxt ? `<span class="card-genre">${esc(genresTxt)}</span>` : ""}${platsTxt ? `<span class="card-plats">${esc(platsTxt)}</span>` : ""}</span>` : ""}
       ${specsRow(w)}
+      ${famStrip}
       ${extra ? `<span class="credit-note">${esc(extra)}</span>` : ""}
     </span>
     <span class="card-foot">${status}<span class="price-wrap">${priceHtml}</span></span></article>`;
@@ -190,6 +211,21 @@ export function refreshWorkCardsLive(main, ctx = null) {
       if (extra) extra.insertAdjacentHTML("beforebegin", freshSpecs);
       else cap?.insertAdjacentHTML("beforeend", freshSpecs);
     }
+  }
+}
+
+export function refreshWorkCardsFamily(main, ctx = null) {
+  if (!main) return;
+  if (ctx?.view === "collection" && ctx?.p?.get("mode") === "family") return;
+  for (const card of main.querySelectorAll("article.card[data-wid]")) {
+    const w = WORK_BY_ID.get(card.dataset.wid);
+    const ownLine = card.querySelector(".card-own-line");
+    if (!w || !ownLine) continue;
+    const existing = ownLine.querySelector(".badge-family");
+    const html = w.ownVers.length ? "" : renderFamilyPill(getShareableFamilyInfoForWork(w));
+    if (existing && !html) existing.remove();
+    else if (existing && html) existing.outerHTML = html;
+    else if (!existing && html) ownLine.insertAdjacentHTML("beforeend", html);
   }
 }
 

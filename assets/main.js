@@ -1,12 +1,14 @@
 if (typeof Object.hasOwn !== "function") {
   Object.hasOwn = (obj, prop) => Object.prototype.hasOwnProperty.call(obj, prop);
 }
-import { loadHeaders, refreshWorkCardsLive } from "./components/work_card.js";
+import { loadHeaders, refreshWorkCardsFamily, refreshWorkCardsLive } from "./components/work_card.js";
 import { topbar, bindRegionPicker, refreshTopbarStats } from "./components/topbar.js";
 import { initSearch } from "./components/omnisearch.js";
 import { bindFilters } from "./components/filter_bar.js";
 import { bindCustomizeModal } from "./components/customize_modal.js";
 import { bindAccountModal, renderPublicProfileBanner } from "./components/account_modal.js";
+import { bindFeedbackUi, renderDetailFeedbackStrip } from "./components/feedback.js";
+import { onFamilyChange } from "./core/family.js";
 import { defaultSavedViews } from "./core/saved_views.js";
 import {
   cancelPendingView,
@@ -170,6 +172,7 @@ async function render(priceAction) {
       await bootstrap().catch(() => {});
       try { await handleAuthCallback(location.hash); } catch { /* error shown in modal/state */ }
       if (seq !== sequence) return;
+      Object.assign(next, current());
     }
     if (pubHandle && defaultSession.getSessionState().publicProfile?.handle !== pubHandle) {
       await bootstrap().catch(() => {});
@@ -185,6 +188,8 @@ async function render(priceAction) {
     if (seq !== sequence) return;
     if (!["work", "release"].includes(next.view)) rememberList(location.hash || "#works");
     main.innerHTML = html;
+    const fbStrip = !main.querySelector(":scope > .notice") ? renderDetailFeedbackStrip(next) : "";
+    if (fbStrip) main.insertAdjacentHTML("beforeend", fbStrip);
     main.dataset.view = next.view;
     main.dataset.hash = location.hash;
     bar.innerHTML = topbar(next);
@@ -275,9 +280,28 @@ bindAccountModal(defaultSession, {
     userWorkStatus: defaultSession.getActiveUserWorkStatus(),
   }),
 });
+bindFeedbackUi(defaultSession, {
+  onNavigate: hash => { location.hash = hash; },
+});
 onSessionChange(() => {
   syncLoadedOwnership();
   if (banner) banner.innerHTML = renderPublicProfileBanner(defaultSession);
+});
+onFamilyChange(() => {
+  if (!context || main.getAttribute("aria-busy") === "true") return;
+  if (context.view === "collection" && context.p.get("mode") === "family") {
+    const active = document.activeElement;
+    if (active && main.contains(active) && active.matches("input, textarea, select")) return;
+    void render();
+    return;
+  }
+  if (["works", "tag", "series", "company", "person"].includes(context.view)) {
+    refreshWorkCardsFamily(main, context);
+  } else if (context.view === "work") {
+    void import("./views/work.js").then(m => m.refreshWorkFamily?.(main)).catch(() => {});
+  } else if (["awards", "pools", "resources"].includes(context.view)) {
+    void import("./views/awards.js").then(m => m.refreshAwardsFamily?.(main)).catch(() => {});
+  }
 });
 initSearch();
 bindFilters();

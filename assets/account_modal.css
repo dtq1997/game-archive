@@ -206,3 +206,204 @@
   .acct-chip-name { max-width: 92px; }
   .wc-rating { margin-left: 0; }
 }
+
+/* === Round 58: Family Group Shared Library & Quiet Feedback UI === */
+.fam-invite-guest-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.fam-invite-guest-code { margin-top: 14px; font-size: 13px; color: var(--soft); }
+.fam-invite-guest-code code { padding: 2px 7px; border-radius: 4px; background: var(--wash); color: var(--ink); }
+
+.fam-unjoined {
+  padding: 26px 28px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface, #fffefa); display: flex; flex-direction: column; gap: 14px;
+}
+.fam-unjoined h2 { font-family: var(--serif); font-size: 24px; margin: 0; }
+.fam-lead { max-width: 66ch; font-size: 14.5px; line-height: 1.7; color: var(--soft); margin: 0; }
+.fam-setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 4px; }
+.fam-setup-card {
+  padding: 20px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--paper, #f4f1ea); display: flex; flex-direction: column; gap: 12px;
+}
+.fam-setup-card h3 { font-family: var(--serif); font-size: 17px; margin: 0; }
+.fam-setup-card p { font-size: 13.5px; line-height: 1.6; color: var(--soft); margin: 0; }
+
+.fam-header-card {
+  padding: 18px 20px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface, #fffefa); margin-bottom: 16px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.fam-group-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+.fam-switch-pill {
+  padding: 4px 11px; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--wash); color: var(--soft); font-size: 12.5px;
+}
+.fam-switch-pill.is-active { border-color: var(--green); background: #edf6f3; color: var(--green); font-weight: 600; }
+
+.fam-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.fam-head-title h2 { font-family: var(--serif); font-size: 21px; margin: 0 0 4px; }
+.fam-head-stats { font-size: 13px; color: var(--soft); }
+.fam-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sync-btn.is-warn:hover, .sync-btn.is-armed { border-color: #c25547; color: #963d32; background: #fdf2f0; }
+
+.fam-notice {
+  padding: 9px 12px; border: 1px solid #b7d4cb; border-radius: 6px;
+  background: #f2f9f6; color: #165947; font-size: 13px; margin: 0;
+}
+
+.fam-members-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fam-member-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: 20px;
+  background: var(--paper, #f4f1ea); color: var(--ink); font-size: 13px;
+}
+.fam-member-pill:hover { border-color: var(--green); color: var(--green); }
+.fam-member-pill.is-active { border-color: var(--green); background: #edf6f3; color: var(--green); font-weight: 600; }
+.fam-member-pill b { font-size: 12px; color: var(--soft); font-weight: 500; }
+.fam-member-pill.is-active b { color: var(--green); }
+.fam-av { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; border: 1px solid var(--line); }
+.fam-av-mono { display: inline-grid; place-items: center; background: #edf6f3; color: var(--green); font: 600 11px var(--serif); }
+.fam-me-tag, .fam-role-tag {
+  font-style: normal; font-size: 11px; padding: 1px 5px; border-radius: 4px;
+  background: #e4f1ec; color: #175c4a;
+}
+.fam-role-tag { background: #f3ecda; color: #7a5415; }
+
+.fam-filter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+
+.fam-manage-panel {
+  padding-top: 14px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.fam-manage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.fam-manage-block {
+  padding: 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--wash); display: flex; flex-direction: column; gap: 8px;
+}
+.fam-manage-block h3 { font-family: var(--serif); font-size: 15px; margin: 0; }
+.fam-manage-block p { font-size: 12.5px; line-height: 1.55; color: var(--soft); margin: 0; }
+.fam-invite-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.fam-invite-row input {
+  flex: 1 1 180px; min-width: 0; padding: 7px 10px;
+  border: 1px solid var(--line); border-radius: 6px; font-size: 13px; background: var(--surface, #fffefa);
+}
+
+.fam-vault-toggle {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 8px; background: #f7faf8; cursor: pointer;
+}
+.fam-vault-toggle input { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--green); flex: none; }
+.fam-vault-toggle strong { display: block; font-size: 13.5px; color: var(--ink); }
+.fam-vault-toggle small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--soft); line-height: 1.55; }
+.fam-owner-personal-box { padding-top: 8px; border-top: 1px solid var(--line); }
+
+.fam-manage-members h3 { font-family: var(--serif); font-size: 15px; margin: 0 0 8px; }
+.fam-manage-members ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.fam-manage-members li {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13.5px; background: var(--surface, #fffefa);
+}
+.fam-manage-members li:last-child { border-bottom: 0; }
+.fam-mm-meta { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--soft); }
+.fam-del-btn, .fam-danger-btn {
+  padding: 3px 9px; border: 1px solid #e2c5bf; border-radius: 5px;
+  background: #fdf4f2; color: #963d32; font-size: 12px;
+}
+.fam-del-btn:hover, .fam-danger-btn:hover, .fam-del-btn.is-armed, .fam-danger-btn.is-armed {
+  background: #963d32; border-color: #963d32; color: #fff;
+}
+.fam-manage-danger { display: flex; justify-content: flex-end; }
+
+/* Card family metadata pills inside #collection?mode=family */
+.fam-pill {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 12px;
+  font-size: 11.5px; font-weight: 500; white-space: nowrap;
+}
+.fam-pill.is-copies { border: 1px solid #d6c59f; background: #fbf6e9; color: #7a5415; }
+.fam-pill.is-copies.is-multi { border-color: #9dc5b7; background: #edf6f2; color: #165947; }
+.fam-pill.is-recent { border: 1px solid #e0bf9f; background: #fff4e8; color: #994f14; margin-left: 4px; }
+.fam-pill.is-nonshareable { border: 1px solid var(--line); background: var(--wash); color: var(--soft); }
+.fam-card-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; align-items: center; }
+.fam-owner-tag {
+  padding: 1px 6px; border-radius: 4px; background: var(--wash); border: 1px solid var(--line);
+  font-size: 11.5px; color: var(--ink);
+}
+.fam-owner-tag.is-me { border-color: #b7d4cb; background: #eef7f4; color: var(--green); }
+.fam-mode-tag {
+  padding: 1px 6px; border-radius: 4px; background: #f8f4e8; border: 1px solid #e3d6b8;
+  font-size: 11px; color: #6e5018;
+}
+
+/* Visitor Feedback Modal & Owner Inbox */
+.fb-unread-badge {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px;
+  padding: 0 5px; border-radius: 10px; background: #b44332; color: #fff !important; font-size: 11px; font-weight: 600;
+}
+.fb-context { font-size: 12.5px; color: var(--soft); margin: 0; line-height: 1.55; word-break: break-word; }
+.fb-context strong { color: var(--ink); font-weight: 500; }
+.fb-context code { padding: 1px 5px; border-radius: 4px; background: var(--wash); color: var(--green); font-size: 12px; }
+.fb-form { display: flex; flex-direction: column; gap: 14px; }
+.fb-hp {
+  position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden;
+  opacity: 0; pointer-events: none;
+}
+.fb-field { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.fb-label { display: flex; align-items: center; justify-content: space-between; font-weight: 500; color: var(--ink); }
+.fb-label small { font-weight: 400; color: var(--soft); font-size: 12px; }
+.fb-cats { display: flex; flex-wrap: wrap; gap: 8px; }
+.fb-cat-pill {
+  padding: 5px 12px; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--surface, #fffefa); color: var(--ink); font-size: 13px;
+}
+.fb-cat-pill:hover { border-color: var(--green); color: var(--green); }
+.fb-cat-pill.is-active { border-color: var(--green); background: #edf6f3; color: var(--green); font-weight: 600; }
+.fb-field textarea, .fb-field input[type="text"] {
+  width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px;
+  font: 13.5px/1.6 var(--sans); background: var(--surface, #fffefa); color: var(--ink);
+}
+.fb-field textarea:focus, .fb-field input[type="text"]:focus { border-color: var(--green); }
+.fb-foot { display: flex; justify-content: flex-end; gap: 10px; }
+.fb-success { padding: 18px 8px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.fb-success-title { font-family: var(--serif); font-size: 20px; font-weight: 600; color: var(--green); margin: 0; }
+.fb-success-desc { font-size: 14px; color: var(--soft); margin: 0 0 6px; }
+
+.fb-inbox-dialog { width: min(720px, 94vw); }
+.fb-inbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.fb-inbox-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.fb-inbox-tab {
+  padding: 4px 11px; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--surface, #fffefa); color: var(--soft); font-size: 12.5px;
+}
+.fb-inbox-tab.is-active { border-color: var(--green); background: #edf6f3; color: var(--green); font-weight: 600; }
+.fb-refresh-btn { padding: 5px 11px; font-size: 12.5px; }
+.fb-inbox-list { display: flex; flex-direction: column; gap: 12px; }
+.fb-card {
+  padding: 13px 15px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface, #fffefa); display: flex; flex-direction: column; gap: 8px;
+}
+.fb-card.is-new { border-color: #b7d4cb; background: #f7fbf9; }
+.fb-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px; }
+.fb-tag { padding: 1px 7px; border-radius: 4px; font-size: 11.5px; font-weight: 500; }
+.fb-tag.is-cat { background: var(--wash); color: var(--ink); border: 1px solid var(--line); }
+.fb-tag.is-st-new { background: #fbeae7; color: #9c382a; }
+.fb-tag.is-st-read { background: #ecefe9; color: var(--soft); }
+.fb-tag.is-st-resolved { background: #e6f4ee; color: #165947; }
+.fb-card-who { font-weight: 500; color: var(--ink); }
+.fb-card-time { margin-left: auto; color: var(--soft); font-size: 12px; }
+.fb-card-msg { margin: 0; font-size: 14px; line-height: 1.65; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+.fb-card-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--soft); }
+.fb-card-meta code { padding: 1px 5px; border-radius: 3px; background: var(--wash); color: var(--green); }
+.fb-card-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+.fb-act-btn {
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--surface, #fffefa); color: var(--ink); font-size: 12px;
+}
+.fb-act-btn:hover { border-color: var(--green); color: var(--green); }
+.fb-act-btn.is-primary { border-color: #b7d4cb; background: #edf6f3; color: var(--green); font-weight: 500; }
+
+@media (max-width: 760px) {
+  .fam-setup-grid, .fam-manage-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .fam-unjoined { padding: 16px 14px; }
+  .fam-header-card { padding: 14px; }
+  .fb-card-time { margin-left: 0; width: 100%; }
+}

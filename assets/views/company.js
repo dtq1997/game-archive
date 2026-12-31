@@ -73,10 +73,12 @@ export async function render(ctx) {
   const mask = duty ? { dev: 1, pub: 2, port: 4, local: 8 }[duty] : 0;
   const pool = all.filter(w => !mask || roles.get(w.id) & mask);
   const note = w => mask ? duties[duty] : line(...["开发", "发行", "移植", "本地化"].filter((v, i) => roles.get(w.id) & (1 << i)));
-  const { parent, child, from, into } = c.rel || {};
+  const { parent, child, from, into, renamed, former } = c.rel || {};
   const active = child?.filter(([k]) => !index.byId.get(k)?.[6]);
   const lineageRows = connections("母公司", parent, "company", true, "↑")
     + connections("旗下子公司", active, "company", true, "↓")
+    + connections("前身", former, "company", true, "←")
+    + connections("更名为", renamed, "company", true, "→")
     + connections("合并自", from, "company", true, "←")
     + connections("并入", into, "company", true, "→");
   const family = lineageRows ? `<div class="lineage-band">${lineageRows}</div>` : "";

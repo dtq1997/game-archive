@@ -2,6 +2,7 @@ import { esc, languages, normSearch, validCompanyName, line, unique, external, f
 import { to } from "../core/router.js";
 import { MP_BITS } from "../core/fields.js";
 import { references } from "./profile.js";
+import { renderWorkInfoboxFamily } from "../core/family.js";
 
 export function factGroup(name,rows) {
   const body = rows.filter(([,v])=>v).map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("");
@@ -92,6 +93,7 @@ export function infobox(d,w,index) {
     ["Steam 评测",w.scnt && linkVal(fmtNum(w.scnt)+" 篇", steamUrl)],
     ["IGDB 评分人数",reach.ig && linkVal(fmtNum(reach.ig)+" 人", extBy("igdb"))],
     ["VNDB 评分人数",d.vndb_v && linkVal(fmtNum(d.vndb_v)+" 人", extBy("vndb"))]]);
-  return `<aside class="infobox">${companyFacts(d,index)}${langFacts(d)}${playFacts(d)}${techFacts(d,w)}${misc}
+  const famSlot = `<div class="infobox-family-slot" data-family-infobox="${esc(w.id)}">${renderWorkInfoboxFamily(w)}</div>`;
+  return `<aside class="infobox">${famSlot}${companyFacts(d,index)}${langFacts(d)}${playFacts(d)}${techFacts(d,w)}${misc}
     ${factGroup("外部档案",[["资料库",refs],["商店",links.join("、")]])}</aside>`;
 }

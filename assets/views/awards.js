@@ -8,6 +8,7 @@ import { renderRichInline } from "../components/profile.js";
 import { honorHexagon } from "../components/spectrum.js";
 import { countOwnedForIds } from "../core/overlay.js";
 import { getActiveOwnedWorkIds, isGuest } from "../core/session.js";
+import { getShareableFamilyInfoForWork, renderFamilyPill } from "../core/family.js";
 
 const names = { awards: "历届奖项", pools: "展映选集", resources: "典藏文献" };
 const seriesKeys = { awards: "series", pools: "pool", resources: "rseries" };
@@ -116,8 +117,12 @@ function record(view, d, r, compact = false, releaseId = "", ctx = null) {
   const target = ctx ? change(ctx, { series: source.id, edition: ed[0], year: null }) :
     path(view, { [seriesKeys[view]]: source.id, ...(ed ? { edition: ed[0] } : {}) });
   const isWin = ed && !r[15] && results.win_only.includes(r[8]);
+  const wRec = !compact && !isGuest() && linked ? WORK_BY_ID.get(wid) : null;
+  const famSlot = wRec && !wRec.ownVers?.length
+    ? `<span class="aw-family-slot" data-family-wid="${esc(wid)}">${renderFamilyPill(getShareableFamilyInfoForWork(wRec), { inline: true })}</span>`
+    : "";
   return `<article class="record${isWin ? " is-win" : ""}"><div><a href="${esc(target)}">${esc(line(source.short || source.name, year))}</a></div>
-    <div>${compact ? "" : `<strong>${link}</strong>`}${isWin ? `<b class="rec-win">${esc(info)}</b>` : esc(info)}${dualEnt}${ed && r[14] && !releaseId ? ` <a href="${to("release", r[14])}">参评版本</a>` : ""}${remark ? `<small>${esc(remark)}</small>` : ""}</div>${external(url, "来源")}</article>`;
+    <div>${compact ? "" : `<strong>${link}</strong>`}${famSlot}${isWin ? `<b class="rec-win">${esc(info)}</b>` : esc(info)}${dualEnt}${ed && r[14] && !releaseId ? ` <a href="${to("release", r[14])}">参评版本</a>` : ""}${remark ? `<small>${esc(remark)}</small>` : ""}</div>${external(url, "来源")}</article>`;
 }
 
 function honorSubgroup(title, subtitle, items, limit = 10) {
@@ -374,10 +379,13 @@ function nominee(r, shared) {
   const release = releaseId ? ` <a href="${to("release", releaseId)}">参评版本</a>` : "";
   const stores = unique(w?.ownVers.map(v => CATALOG.stores[v[0]]) || []);
   const ownership = stores.length ? "已拥有 " + stores.join(" / ") : w?.borrowedVers.length ? "家庭共享借入" : "";
+  const famSlot = !isGuest() && w && !stores.length
+    ? `<span class="aw-family-slot" data-family-wid="${esc(wid)}">${renderFamilyPill(getShareableFamilyInfoForWork(w), { inline: true })}</span>`
+    : "";
   const sub = line(note || (kind === "work" && w?.dev), ownership);
   const value = score(points);
   return `<div class="nominee-item${winner ? " is-winner" : ""}">
-    <div>${winner ? `<strong>${name}</strong>` : name}${dualEnt}${release}${sub ? `<small>${esc(sub)}</small>` : ""}</div>
+    <div>${winner ? `<strong>${name}</strong>` : name}${famSlot}${dualEnt}${release}${sub ? `<small>${esc(sub)}</small>` : ""}</div>
     <div>${revoked ? "已撤销 · " : ""}${winner ? `<b>${esc(rank)}</b>` : esc(rank)}${value ? `<small>${esc(value)}</small>` : ""}
       ${url && !shared.has(url) ? `<small>${external(url, "来源")}</small>` : ""}</div>
   </div>`;
@@ -502,9 +510,13 @@ function awardWorks(ctx, d, matches) {
   const work = rows => {
     const [, , , , , id, title] = rows[0];
     const label = id && !/^work:(proj|ost)-/.test(id) ? `<a href="${to("work", id)}">${esc(title)}</a>` : esc(title);
+    const wAw = !isGuest() && id ? WORK_BY_ID.get(id) : null;
+    const famSlot = wAw && !wAw.ownVers?.length
+      ? `<span class="aw-family-slot" data-family-wid="${esc(id)}">${renderFamilyPill(getShareableFamilyInfoForWork(wAw), { inline: true })}</span>`
+      : "";
     const item = r => record("awards", d, r, true, "", ctx);
     const rest = rows.length > 3 ? `<details><summary>其余 ${rows.length - 3} 条记录</summary>${rows.slice(3).map(item).join("")}</details>` : "";
-    return `<section class="award-work"><strong>${label}</strong> <small>匹配 ${rows.length} 条</small>${rows.slice(0, 3).map(item).join("")}${rest}</section>`;
+    return `<section class="award-work"><strong>${label}</strong>${famSlot} <small>匹配 ${rows.length} 条</small>${rows.slice(0, 3).map(item).join("")}${rest}</section>`;
   };
   return page(ctx, [...groups.values()], work, "records");
 }
@@ -540,6 +552,16 @@ function editionYearStrip(ctx, d) {
     return `<nav class="edition-strip" aria-label="年份快捷切换"><span class="edition-strip-label">年份</span><a class="edition-pill" href="${esc(allHref)}"${!activeYr ? ' aria-current="page"' : ""}>全部</a>${pills}</nav>`;
   }
   return "";
+}
+
+export function refreshAwardsFamily(main) {
+  if (!main) return;
+  for (const slot of main.querySelectorAll("[data-family-wid]")) {
+    const w = WORK_BY_ID.get(slot.dataset.familyWid);
+    slot.innerHTML = w && !w.ownVers?.length
+      ? renderFamilyPill(getShareableFamilyInfoForWork(w), { inline: true })
+      : "";
+  }
 }
 
 export async function render(ctx) {

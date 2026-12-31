@@ -110,7 +110,7 @@ export function connections(title, rows, view = "company", showCount = true, mar
 }
 export function coreScore(r) {
   const ratio = r[14]/(r[7]||1);
-  return (r[13]?40:0)+Math.min(r[14],50)*8+Math.min(r[10],60)*6+Math.min(r[8],40)*(ratio>=.4?4:1)+(r[11]?15:0)-(r[15]&&ratio<.25?250:0);
+  return (r[13]?40+Math.min(r[13],25)*12:0)+Math.min(r[14],50)*8+Math.min(r[10],60)*6+Math.min(r[8],40)*(ratio>=.4?4:1)+(r[11]?15:0)-(r[15]&&ratio<.25?250:0);
 }
 
 export function directoryEntry(url,title,sub,meta,description="",total="") {

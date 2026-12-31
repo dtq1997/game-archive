@@ -50,6 +50,7 @@ export function current() {
   if (view === "person" && p.get("own") === "all") p.delete("own");
   if (view === "collection" && !p.has("mode") &&
       (p.get("tab")==="items" || (p.get("kind") && p.get("kind")!=="game"))) p.set("mode","offers");
+  if (view === "collection" && p.get("join") && !p.has("mode")) p.set("mode", "family");
   if (p.get("deck")==="1" && !p.has("system")) p.set("system","__deck");
   selectRegion(p.get("reg"));
   return {view,p,id:p.get("id") || ""};

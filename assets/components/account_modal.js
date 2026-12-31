@@ -15,6 +15,7 @@ import { MAX_IMPORT_ITEMS, defaultSession } from "../core/session.js";
 import { normalizeStoreKey, VALID_PLAY_STATES } from "../core/overlay.js";
 import { ALL_WORKS, bootstrap } from "../core/data.js";
 import { esc, fmtNum, normSearch } from "../core/format.js";
+import { getUnreadFeedbackCount, refreshFeedbackUnreadBadge } from "./feedback.js";
 
 export const PLAY_STATE_META = [
   ["wishlist", "想玩"],
@@ -353,8 +354,11 @@ export function renderAccountTrigger(sessionOrState) {
     ? `<img class="acct-avatar" src="${esc(badge.avatarUrl)}" alt="" referrerpolicy="no-referrer">`
     : `<span class="acct-avatar acct-avatar-mono" aria-hidden="true">${esc(String(badge.label || "我").slice(0, 1))}</span>`;
   const publicOn = Boolean(st.user?.is_public_profile);
+  const unreadFb = st.isOwner ? getUnreadFeedbackCount() : 0;
   const menuItems = st.mode === "authenticated"
     ? `<a class="acct-menu-item" href="#collection" data-acct-close-menu>我的收藏 <b>${fmtNum(st.userOwnedWorkIds.size)}</b></a>
+       <a class="acct-menu-item" href="#collection?mode=family" data-acct-close-menu>家庭组共享库</a>
+       ${st.isOwner ? `<button type="button" class="acct-menu-item" data-feedback-open="inbox" data-acct-close-menu>读者反馈${unreadFb > 0 ? ` <b class="fb-unread-badge">${fmtNum(unreadFb)}</b>` : ""}</button>` : ""}
        <button type="button" class="acct-menu-item" data-acct-action="sync" ${st.busy ? "disabled" : ""}>同步 Steam 库</button>
        <button type="button" class="acct-menu-item" data-acct-open="manage" data-acct-tab="import">导入 / 导出清单</button>
        <button type="button" class="acct-menu-item" data-acct-open="manage" data-acct-tab="profile">公开收藏设置 <small>${publicOn ? "已公开" : "私密"}</small></button>
@@ -427,6 +431,21 @@ export function renderCollectionGuestView(stats = {}) {
         <button type="button" class="acct-btn-outline" data-acct-open="auth">登录后导入清单</button>
       </article>
     </div>
+  </section>`;
+}
+
+export function renderFamilyInviteGuestView(inviteCode) {
+  const safeCode = esc(inviteCode || "");
+  const postHash = `#collection?mode=family&join=${encodeURIComponent(inviteCode || "")}`;
+  return `<section class="coll-guest-card fam-invite-guest" aria-label="家庭组邀请">
+    <p class="eyebrow">家庭组邀请</p>
+    <h1>受邀加入家庭组共享库</h1>
+    <p class="coll-guest-lead">使用 Steam 账号登录后将自动加入该家庭组, 查看全组可共享的游戏库、可借玩作品及近期新加作品.</p>
+    <div class="fam-invite-guest-actions">
+      <button type="button" class="acct-btn-primary" data-acct-action="login-steam" data-post-login-hash="${esc(postHash)}">用 Steam 账号登录并加入</button>
+      <a class="acct-btn-outline" href="#works">先逛逛作品目录</a>
+    </div>
+    ${safeCode ? `<p class="fam-invite-guest-code">邀请码：<code>${safeCode}</code></p>` : ""}
   </section>`;
 }
 
@@ -648,10 +667,13 @@ function closeAccountMenu() {
   document.getElementById("btn-acct-menu")?.setAttribute("aria-expanded", "false");
 }
 
-async function handleAccountAction(action, session, callbacks) {
+async function handleAccountAction(action, session, callbacks, triggerEl = null) {
   const refresh = () => callbacks.onRouteRefresh?.();
   const navigate = hash => (typeof callbacks.onNavigate === "function" ? callbacks.onNavigate(hash) : (typeof location !== "undefined" && (location.hash = hash)));
   if (action.startsWith("login-")) {
+    const postHash = triggerEl?.dataset?.postLoginHash
+      || (typeof location !== "undefined" && /^#collection\?.*(?:mode=family|join=)/.test(location.hash) ? location.hash : "");
+    if (postHash) session.setPendingPostLoginHash(postHash);
     const url = session.getLoginUrl(action.slice(6));
     if (typeof callbacks.onExternalRedirect === "function") callbacks.onExternalRedirect(url);
     else if (typeof location !== "undefined") location.assign(url);
@@ -794,6 +816,7 @@ export function bindAccountModal(sessionOrNull = defaultSession, callbacks = {})
         if (headSmall) headSmall.textContent = `${badgeNow.sublabel} · 已拥有 ${cntStr} 部`;
         const collB = menu.querySelector('a.acct-menu-item[href="#collection"] b');
         if (collB) collB.textContent = cntStr;
+        if (session.isOwner()) void refreshFeedbackUnreadBadge();
       }
       menu.hidden = !open;
       menuTrig.setAttribute("aria-expanded", String(open));
@@ -822,7 +845,7 @@ export function bindAccountModal(sessionOrNull = defaultSession, callbacks = {})
       return;
     }
     const actionBtn = e.target.closest("[data-acct-action]");
-    if (actionBtn) { closeAccountMenu(); await handleAccountAction(actionBtn.dataset.acctAction, session, callbacks); return; }
+    if (actionBtn) { closeAccountMenu(); await handleAccountAction(actionBtn.dataset.acctAction, session, callbacks, actionBtn); return; }
     await handleWorkBarClick(e.target, session, callbacks);
   });
 

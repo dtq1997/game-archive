@@ -22,6 +22,7 @@ import { timeline } from "./series.js";
 import { honors } from "./awards.js";
 import { isGuest, isOwner, defaultSession } from "../core/session.js";
 import { renderWorkCollectionBar } from "../components/account_modal.js";
+import { renderWorkHeroFamilyBadge, renderWorkInfoboxFamily } from "../core/family.js";
 
 function firstPlatforms(w, d) {
   if (!w.year) return w.plats;
@@ -81,6 +82,9 @@ function workHeader(w, d, offer) {
   const guest = isGuest();
   const stores = unique(w.ownVers.map(v => CATALOG.stores[v[0]] || (v[0] === "physical" ? "实体版" : v[0])));
   const ownership = guest ? "" : (stores.length ? ownedMark("owned") + " " + esc(stores.join(" / ")) : w.borrowedVers.length ? "家庭共享借入" : "未拥有");
+  const familySlot = !guest && !stores.length
+    ? `<span class="hero-family-slot" data-family-hero="${esc(w.id)}">${renderWorkHeroFamilyBadge(w)}</span>`
+    : "";
   const price = offer ? `<span>${priceCell(offer, undefined, { showStore: true, hero: true })}</span>` :
     `<span class="hero-best" data-best="${esc(w.id)}">${lowest(w, d.offers)}</span>`;
   const devRec = (d.companies || []).find(r => r[2] & 1);
@@ -104,7 +108,7 @@ function workHeader(w, d, offer) {
     <h1>${esc(w.title)}</h1>${origLine ? `<p class="original">${esc(origLine)}</p>` : ""}
     ${links.length ? `<div class="hero-tags">${links.join("")}</div>` : ""}
     ${repItems ? `<div class="reputation">${repItems}</div>` : ""}
-    <div class="status">${ownership ? `<span>${ownership}</span>` : ""}${price}</div>
+    <div class="status">${ownership ? `<span>${ownership}</span>` : ""}${familySlot}${price}</div>
     ${collBar}
     </div></header>`;
 }
@@ -243,6 +247,15 @@ export function refreshWorkLive(main, ctx) {
   if (!snap || !main?.isConnected || main.dataset.view !== "work" || main.dataset.hash !== snap.hash || location.hash !== snap.hash) return;
   refreshWorkOfferPrices(main, snap.w, snap.d, { allStores: true, matrixOffers: snap.matrixOffers });
   upsertPriceNote(main, snap.postCtx || ctx);
+}
+
+export function refreshWorkFamily(main) {
+  const snap = lastRenderedWork;
+  if (!snap || !main?.isConnected || main.dataset.view !== "work" || main.dataset.hash !== snap.hash) return;
+  const heroSlot = main.querySelector("[data-family-hero]");
+  if (heroSlot) heroSlot.innerHTML = renderWorkHeroFamilyBadge(snap.w);
+  const boxSlot = main.querySelector("[data-family-infobox]");
+  if (boxSlot) boxSlot.innerHTML = renderWorkInfoboxFamily(snap.w);
 }
 
 export async function hydrateWorkPostPaint(main, ctx) {
