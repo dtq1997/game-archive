@@ -140,7 +140,8 @@ function mountDialog(id, html) {
 }
 
 export function openFeedbackModal({ source = "footer", defaultCategory = "" } = {}) {
-  const cat = defaultCategory || (source === "detail" ? "correction" : "suggestion");
+  const curView = typeof document !== "undefined" ? (document.querySelector("#main")?.dataset?.view || "") : "";
+  const cat = defaultCategory || (source === "detail" || (source === "topbar" && DETAIL_VIEWS.has(curView)) ? "correction" : "suggestion");
   const pageHash = typeof location !== "undefined" ? (location.hash || "#works") : "#works";
   const pageTitle = typeof document !== "undefined" ? (document.title || "游典 · Ludex") : "游典 · Ludex";
   const viewport = typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}` : "";

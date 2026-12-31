@@ -264,6 +264,7 @@ export function topbar(ctx) {
           </div>
         </div>
       </div>
+      <button type="button" id="btn-topbar-feedback" class="mast-feedback-btn" data-feedback-open="topbar" aria-label="意见反馈" title="意见反馈">${icon("feedback")}<span>反馈</span></button>
       ${renderAccountTrigger(defaultSession)}
     </div>
   </div>${statsStrip(ctx)}`;

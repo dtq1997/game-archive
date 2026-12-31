@@ -205,8 +205,8 @@ html:has(dialog[open]) {overflow:hidden}
   .primary::-webkit-scrollbar {display:none}
   .primary a {padding:10px 6px;height:auto;flex:none}
   .mast-tools {gap:10px}
-  #open-search span,.region span,.region svg:last-of-type,.mast-sync span {display:none}
-  #open-search,.mast-sync {border:0;padding:6px}
+  #open-search span,.region span,.region svg:last-of-type,.mast-sync span,.mast-feedback-btn span {display:none}
+  #open-search,.mast-sync,.mast-feedback-btn {border:0;padding:6px}
 }
 @media(max-width:760px){
   main {padding:28px 0 50px}
@@ -235,7 +235,7 @@ html:has(dialog[open]) {overflow:hidden}
   .group::-webkit-scrollbar {display:none}
   .group a {flex:none}
   input,select,textarea {font-size:16px}
-  #open-search,.region-btn,.layout a,.acct-close-btn,.cust-close-btn,.dialog-search button,.drawer summary,.order select,.pager a {min-width:36px;min-height:36px}
+  #open-search,.region-btn,.mast-feedback-btn,.layout a,.acct-close-btn,.cust-close-btn,.dialog-search button,.drawer summary,.order select,.pager a {min-width:36px;min-height:36px}
   .dialog-search button {display:inline-flex;align-items:center;justify-content:center}
   .layout a {display:inline-flex;align-items:center;justify-content:center}
   .pager a {display:inline-flex;align-items:center;justify-content:center;padding:4px 9px}
@@ -261,8 +261,8 @@ html:has(dialog[open]) {overflow:hidden}
   .mast {gap:8px;justify-content:space-between}
   .mast-tools {margin:0;gap:6px}
   .quick:has(.pill:nth-child(4):last-child) .pill {grid-column:span 3}
-  #open-search,.region-btn {padding:6px}
-  #open-search svg,.region-btn svg {width:19px;height:19px}
+  #open-search,.region-btn,.mast-feedback-btn {padding:6px}
+  #open-search svg,.region-btn svg,.mast-feedback-btn svg {width:19px;height:19px}
   .switch a {padding:4px 11px}
   .quick {gap:8px}
   .pill {padding:5px 12px}
@@ -686,7 +686,7 @@ td small {display:block;margin-top:4px;font-size:12px}
 @media(max-width:960px){
   .region-btn .reg-label,.region-btn svg:last-of-type {display:none}
   .region-btn {border:0;padding:6px}
-  #open-search,.region-btn {justify-content:center;color:var(--soft)}
+  #open-search,.region-btn,.mast-feedback-btn {justify-content:center;color:var(--soft)}
   .region-picker {position:static}
   .region-popover {top:calc(100% + 6px);right:5%;z-index:120}
 }
@@ -1835,7 +1835,25 @@ a.spec-note.is-open:hover {
   .skel-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}
 }
 
-/* === Round 58: Family Group Indicators & Quiet Feedback Entry Points === */
+/* === Round 58+61: Family Group Indicators & Calm Feedback Entry Points === */
+.mast-feedback-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--soft); font-size: 13px; white-space: nowrap;
+}
+.mast-feedback-btn svg { width: 15px; height: 15px; flex: none; }
+.mast-feedback-btn:hover { border-color: var(--green); color: var(--green); background: #f3f9f7; }
+@media (max-width: 960px) {
+  .mast-feedback-btn span { display: none; }
+  .mast-feedback-btn { border: 0; padding: 6px; background: transparent; justify-content: center; }
+}
+@media (max-width: 760px) {
+  .mast-feedback-btn { min-width: 36px; min-height: 36px; }
+}
+@media (max-width: 550px) {
+  .mast-feedback-btn svg { width: 19px; height: 19px; }
+}
+
 .colophon-link {
   padding: 0; border: 0; background: none; color: var(--green);
   font: inherit; cursor: pointer;

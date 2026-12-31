@@ -12,7 +12,8 @@ const icons = {
   list:'<path d="M4 5h16M4 12h16M4 19h16"/>', close:'<path d="m6 6 12 12M18 6 6 18"/>',
   down:'<path d="m6 9 6 6 6-6"/>',
   book:'<path d="M6 3h12v18l-6-4-6 4z"/>',
-  sync:'<path d="M20 11a8 8 0 0 0-14.5-4.5L3 9m0-5v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15m0 5v-5h-5"/>'
+  sync:'<path d="M20 11a8 8 0 0 0-14.5-4.5L3 9m0-5v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15m0 5v-5h-5"/>',
+  feedback:'<path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/>'
 };
 export const icon = name => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 export const tokens = q => normSearch(q).split(/\s+/).filter(Boolean);
