@@ -786,6 +786,15 @@ export function bindAccountModal(sessionOrNull = defaultSession, callbacks = {})
       const menu = document.getElementById("acct-menu");
       if (!menu) return;
       const open = menu.hidden;
+      if (open) {
+        const stNow = session.getSessionState();
+        const cntStr = fmtNum(stNow.userOwnedWorkIds.size);
+        const badgeNow = session.getDisplayBadge();
+        const headSmall = menu.querySelector(".acct-menu-head small");
+        if (headSmall) headSmall.textContent = `${badgeNow.sublabel} · 已拥有 ${cntStr} 部`;
+        const collB = menu.querySelector('a.acct-menu-item[href="#collection"] b');
+        if (collB) collB.textContent = cntStr;
+      }
       menu.hidden = !open;
       menuTrig.setAttribute("aria-expanded", String(open));
       return;

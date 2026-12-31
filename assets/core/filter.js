@@ -397,7 +397,8 @@ export async function workResults(ctx,pool,options) {
   ctx.priceFiltered = !!filtered;
   const byPrice = /^(price|disc)/.test(f.sort);
   const wantsMultiStore = f.stores.has("gog") || f.stores.has("nintendo_eshop") || f.xstores.has("steam")
-    || (f.stores.size > 0 && !f.stores.has("steam"));
+    || (f.stores.size > 0 && !f.stores.has("steam"))
+    || (ctx.view === "works" && SWITCH_NATIVE_REGS.has(activeRegion) && !["hk", "jp", "us"].includes(activeRegion));
   if (filtered || byPrice || wantsMultiStore) await commercialPrices(ctx,f);
   let loose;
   if (filtered || byPrice || ctx.view==="works" || f.stores.size) await cataloguePrices(ctx,f,function*(){

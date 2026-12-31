@@ -1,4 +1,4 @@
-import { bootstrap, priceLows, CATALOG, json, WORK_BY_ID, mainWorks } from "../core/data.js";
+import { adoptDataGen, bootstrap, ensureLive, priceLows, CATALOG, json, WORK_BY_ID, mainWorks } from "../core/data.js";
 import { FACET_CHIP_LABELS, SPEC_TAG_INDEX, RES_GROUP_LABELS, RES_ROLE_LABELS, ACQ_STORE_BITS } from "../core/fields.js";
 import { esc, external, normSearch, line, RESULT_LABELS, fmtNum, cmpZh, unique } from "../core/format.js";
 import { path, to, change } from "../core/router.js";
@@ -37,6 +37,7 @@ async function load(view) {
 }
 async function loadAwardsIndex() {
   const d = await json("awards/index");
+  if (d?.data_gen) adoptDataGen(d.data_gen);
   d.byId ??= new Map(d.series.map(s => [s.id, s]));
   return d;
 }
@@ -130,14 +131,15 @@ function honorSubgroup(title, subtitle, items, limit = 10) {
 
 export async function honors(detail, releaseId = "") {
   const hasEmbeddedAwards = Array.isArray(detail.aw_rows) && detail.aw_rows.length > 0;
+  const hasEmbeddedPools = Array.isArray(detail.pool_rows) && detail.pool_rows.length > 0 && Array.isArray(CATALOG?.pool_series);
   const [awards, pools] = await Promise.allSettled([
     !hasEmbeddedAwards && detail.awards?.length ? load("awards") : null,
-    !releaseId && detail.pools?.length ? load("pools") : null
+    !releaseId && !hasEmbeddedPools && detail.pools?.length ? load("pools") : null
   ]);
   const error = (task, name) => {
     if (task.status !== "rejected") return "";
     console.warn(`[honors] ${name}`, task.reason);
-    return `<p role="alert" class="muted">${name}暂时无法载入，请稍后刷新页面。</p>`;
+    return `<p role="alert" class="muted">${name}暂时无法载入, 请稍后刷新页面.</p>`;
   };
 
   let d = awards.value;
@@ -171,9 +173,16 @@ export async function honors(detail, releaseId = "") {
   const winCnt = awardRaw.filter(r => !r[15] && results.win_only.includes(r[8])).length;
   const awardItems = d ? awardRaw.map(r => record("awards", d, r, true, releaseId)) : [];
 
-  const pool = pools.value;
   const poolItems = [];
-  if (pool) {
+  if (!releaseId && hasEmbeddedPools) {
+    const poolCtx = { series: CATALOG.pool_series };
+    const poolRaw = [...detail.pool_rows].sort((a, b) => (b[1] || 0) - (a[1] || 0));
+    for (const pr of poolRaw) {
+      const r = [pr[0], pr[1] ?? null, pr[2] ?? null, pr[3] ?? null, "", pr[4] ?? null, detail.id, pr[5] ?? null, pr[6] ?? null];
+      poolItems.push(record("pools", poolCtx, r, true));
+    }
+  } else if (pools.value) {
+    const pool = pools.value;
     // Work details condense repeat appearances in polls. Keep each year from the full list.
     pool.byWork ??= groupBy(pool.items, r => r[6]);
     const poolRaw = [...(pool.byWork.get(detail.id) || [])].sort((a, b) => (b[1] || 0) - (a[1] || 0));
@@ -263,7 +272,7 @@ async function filteredRows(ctx, d, rows, ed) {
   const prices = priceFilter(f);
   const filter = own || store || xstore || prices;
   const history = [...f.deals, ...f.xdeals].some(v => v === "low" || v === "near");
-  if (ed || filter || search.length) await Promise.all([bootstrap(), history && priceLows()]);
+  if (ed || filter || search.length) await Promise.all([bootstrap(), prices && ensureLive({ blocking: true }), history && priceLows()]);
   const allowUnlinked = view !== "awards" && store === "no_steam" && !own && !xstore && !prices;
   const wid = { awards: 5, pools: 6, resources: 9 }[view], series = p.get(seriesKeys[view]);
   const category = p.get("category"), result = p.get("result");
@@ -317,7 +326,7 @@ function fields(view, d, p, categories) {
     [e[0], e[1] === "ludum-dare" ? e[3] + " (" + e[2] + ")" : e[3]]))) : years(editions.map(e => e[2]));
   const domains = { ...d.domains, ...Object.fromEntries(d.spec_tags.map(t => ["tag:" + t.id, t.name])) };
   return pick("sector", "奖项范围", byName(d.sectors)) + source + period + pick("domain", "全部类别", domains) +
-    pick("category", `全部具体奖项 (${categories.length})`, Object.fromEntries(categories.map(c => [c, c]))) +
+    (categories.length ? pick("category", `全部具体奖项 (${categories.length})`, Object.fromEntries(categories.map(c => [c, c]))) : "") +
     pick("result", "全部结果", { win_only: "获奖或入选", finalist: "提名或入围", top3: "前三名", mention: "荣誉提及或评审推荐", ranked: "榜单名次" }) + common;
 }
 
@@ -332,7 +341,7 @@ function ceremony(d, ed, rows, ctx) {
   const other = works.filter(w => !w.stAll.length && (w.acqMask & otherChannels)).length;
   const count = line(ctx.partial ? "" : fmtNum(rows.length) + " 条记录", works.length && `共 ${works.length} 部作品`,
     !guest && works.length && `已拥有 ${owned} 部`, works.length && `Steam 收录 ${steam} 部`, other && `其他平台或渠道 ${other} 部`);
-  const detail = line(name !== series.name && name, date, completeness[status] || status);
+  const detail = line(name !== series.name && name, date);
   const notice = note?.replace(/按 PROJECT\.md 第 \d+ 节/g, "");
   const sources = groupBy(rows, r => r[12] !== url && r[12]);
   const shared = [...sources].filter(([, items]) => items.length >= 4);
@@ -361,7 +370,7 @@ function nominee(r, shared) {
   const name = w
     ? `<a href="${to("work", wid)}">${esc(w.title)}</a>`
     : entHref ? `<a href="${entHref}">${esc(title)}</a>` : esc(title);
-  const dualEnt = w && entHref ? ` <a class="nominee-ent-link" href="${entHref}">${esc(entityLinkLabel(entId, kind, note))} ↗</a>` : "";
+  const dualEnt = w && entHref ? ` <a class="nominee-ent-link" href="${entHref}">${esc(entityLinkLabel(entId, kind, note))} ›</a>` : "";
   const release = releaseId ? ` <a href="${to("release", releaseId)}">参评版本</a>` : "";
   const stores = unique(w?.ownVers.map(v => CATALOG.stores[v[0]]) || []);
   const ownership = stores.length ? "已拥有 " + stores.join(" / ") : w?.borrowedVers.length ? "家庭共享借入" : "";

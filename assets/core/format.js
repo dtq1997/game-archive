@@ -109,7 +109,7 @@ export const REL_LABELS = {
   expansion_of: ["本体", "资料片"],
   dlc_of: ["本体", "追加内容 (DLC)"],
   orig_expansion: ["原作重制版", "原作资料片"],
-  orig_sequel: ["原作重制版", "原作续作"],
+  orig_sequel: ["前作重制版", "原作续作"],
   series_prev: ["系列前作", "系列后续作品"],
   soundtrack_of: ["对应作品", "游戏原声带"],
   requires: ["基础原作", "社区自制模组"],

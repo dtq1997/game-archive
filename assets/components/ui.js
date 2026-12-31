@@ -1,5 +1,5 @@
 import { esc, fmtNum, normSearch } from "../core/format.js";
-import { path, change, listOrigin } from "../core/router.js";
+import { path, change, listOrigin, routeOf } from "../core/router.js";
 
 const icons = {
   search:'<circle cx="10.5" cy="10.5" r="6.7"/><path d="m16 16 5 5"/>',
@@ -16,8 +16,9 @@ const icons = {
 };
 export const icon = name => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 export const tokens = q => normSearch(q).split(/\s+/).filter(Boolean);
-export function tabs(links, active, cls = "") {
-  return `<nav class="tabs ${esc(cls)}">${links.map(([v,label,url]) =>
+export function tabs(links, active, cls = "", ariaLabel = "") {
+  const labelAttr = ariaLabel ? ` aria-label="${esc(ariaLabel)}"` : "";
+  return `<nav class="tabs ${esc(cls)}"${labelAttr}>${links.map(([v,label,url]) =>
     `<a href="${esc(url || path(v))}" ${v === active ? 'aria-current="page"' : ""}>${esc(label)}</a>`).join("")}</nav>`;
 }
 
@@ -31,7 +32,7 @@ export function select(key, label, values, active, all = true) {
 export const searchInput = (p, label) => `<form class="find" role="search" data-search>${icon("search")}<input type="search" autocomplete="off" name="q" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(p.get("q") ?? "")}"></form>`;
 export function page(ctx, items, render, cls="rows", n=30, totalOverride=null) {
   if (!items.length && ctx.partial) return `<p class="notice">暂未找到符合条件的记录. ${ctx.retryPrices ? '<button id="retry">重新查询</button>' : ""}</p>`;
-  if (!items.length) return '<p class="notice">没有符合条件的记录. <a href="' + esc(path(ctx.view,ctx.id ? {id:ctx.id} : {})) + '">清除筛选</a></p>';
+  if (!items.length) return '<p class="notice">没有符合条件的记录. <a href="' + esc(path(routeOf(ctx),ctx.id ? {id:ctx.id} : {})) + '">清除筛选</a></p>';
   const totalCount = Number.isFinite(totalOverride) && totalOverride > items.length ? totalOverride : items.length;
   const max = Math.ceil(totalCount/n);
   const i = Math.max(1,Math.min(max,parseInt(ctx.p.get("page"),10)||1));

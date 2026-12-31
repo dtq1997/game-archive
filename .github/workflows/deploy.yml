@@ -256,6 +256,7 @@ jobs:
               pathlib.Path("_site/data/catalog/index.json"),
               pathlib.Path("_site/data/releases/index.json"),
               pathlib.Path("_site/data/awards/index.json"),
+              pathlib.Path("_site/data/credits/meta.json"),
               pathlib.Path("_site/data/steam/manifest.json"),
           ]
           for forbidden in ("_site/data/collection.json", "_site/data/catalog.json", "_site/data/releases.json"):

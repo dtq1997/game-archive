@@ -1,8 +1,9 @@
 import { EDGE } from "../core/regional.js";
-import { CATALOG, fetchJson } from "../core/data.js";
+import { CATALOG, WORK_BY_ID, fetchJson } from "../core/data.js";
+import { activeRegion, REGION_KEYS } from "../core/regions.js";
 import { coverUrl, isPortraitHint, monogramText } from "../core/cdn.js";
 import { esc, line, acquisition, shortPlatforms, OFFER_KIND_LABELS, SHARE_LABELS } from "../core/format.js";
-import { releasePriceInfo, low } from "../core/prices.js";
+import { bestPrice, releasePriceInfo, low } from "../core/prices.js";
 import { renderPrice, renderNsoPill, storeOfferUrl } from "./price.js";
 import { getWorkRatingScore } from "../core/scoring.js";
 import { versionAcqSortTuple } from "../core/sort.js";
@@ -110,6 +111,8 @@ function primaryStoreShortcut(w) {
   return "";
 }
 
+const TROPHY_SVG = `<svg class="ico-trophy" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13.5h6M8 10.5v3M4.5 2.5h7v3.8a3.5 3.5 0 0 1-7 0V2.5Z"/><path d="M4.5 4H2.5v1.3a2 2 0 0 0 2 2m7-3.3h2v1.3a2 2 0 0 1-2 2"/></svg>`;
+
 export function workCard(w, result, options = {}) {
   const own = w.ownVers.length > 0;
   const mark = ownedMark(own ? "owned" : w.borrowedVers.length ? "borrowed_family" : "");
@@ -126,7 +129,7 @@ export function workCard(w, result, options = {}) {
     ? `<span class="card-own-line">${esc(line(CATALOG.stores[selected[0]], acquisition(selected[4], selected[5])))}${shareTag}</span>`
     : `<span class="card-own-line">${mark}${shareTag}</span>`;
   const awardBadge = w.wins > 0
-    ? `<span class="badge-win" title="获奖 ${w.wins} 次 · 共 ${w.noms} 条荣誉记录">🏆 ${w.wins}</span>`
+    ? `<span class="badge-win" title="获奖 ${w.wins} 次 · 共 ${w.noms} 条荣誉记录">${TROPHY_SVG}<span>${w.wins}</span></span>`
     : w.noms > 0
       ? `<span class="badge-nom" title="共 ${w.noms} 条荣誉记录">入围</span>`
       : "";
@@ -149,7 +152,45 @@ export function workCard(w, result, options = {}) {
       ${specsRow(w)}
       ${extra ? `<span class="credit-note">${esc(extra)}</span>` : ""}
     </span>
-    <span class="card-foot">${status}${priceHtml ? `<span class="price-wrap">${priceHtml}</span>` : ""}</span></article>`;
+    <span class="card-foot">${status}<span class="price-wrap">${priceHtml}</span></span></article>`;
+}
+
+export function refreshWorkCardsLive(main, ctx = null) {
+  if (!main) return;
+  const p = ctx?.p;
+  const scopedOrRegional = !REGION_KEYS.includes(activeRegion)
+    || Boolean(p && (p.get("store") || p.get("xstore") || p.get("deal") || p.get("xdeal") || p.get("avail") || p.get("xavail") || /^(price|disc|acq)/.test(p.get("sort") || "")));
+  for (const card of main.querySelectorAll("article.card[data-wid]")) {
+    const w = WORK_BY_ID.get(card.dataset.wid);
+    if (!w) continue;
+    const wrap = card.querySelector(".price-wrap");
+    if (wrap && !scopedOrRegional) {
+      const own = w.ownVers.length > 0;
+      const bp = bestPrice(w);
+      const showPrice = !own || bp?.discPct;
+      if (showPrice && bp) {
+        const hist = bp.discPct > 0 && bp.finalVal > 0 ? low(bp) : null;
+        wrap.innerHTML = renderPrice(bp, {
+          showStore: false,
+          showOrig: true,
+          histLow: Boolean(hist && bp.finalVal <= hist[0]),
+          searchTitle: w.subtitle || w.title,
+        });
+      } else {
+        wrap.innerHTML = w.nso?.length ? renderNsoPill(w) : primaryStoreShortcut(w);
+      }
+    }
+    const freshSpecs = specsRow(w);
+    const specs = card.querySelector(".card-specs");
+    if (specs && freshSpecs) {
+      specs.outerHTML = freshSpecs;
+    } else if (!specs && freshSpecs) {
+      const cap = card.querySelector(".caption");
+      const extra = cap?.querySelector(".credit-note");
+      if (extra) extra.insertAdjacentHTML("beforebegin", freshSpecs);
+      else cap?.insertAdjacentHTML("beforeend", freshSpecs);
+    }
+  }
 }
 
 export function releaseCard(r, batch) {

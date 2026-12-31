@@ -3,6 +3,7 @@ import {
   mainWorks, releaseById, bootstrap, makeReleaseId, setOwnershipHook
 } from "./data.js";
 import { EDGE } from "./regional.js";
+import { markDirtyWork } from "./overlay.js";
 import { defaultSession, canMutateCollection, onSessionChange } from "./session.js";
 
 const NON_BASE_KINDS = new Set(["demo", "soundtrack", "dlc", "dlc_minor", "dlc_substantive", "other"]);
@@ -89,6 +90,7 @@ function applyWorksDelta(delta) {
         w.ownVers = w.vers.filter(v => v[8] === "owned");
         w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
         for (const s of w.stAll) if (Number(s[0]) === aid) s[6] = 0;
+        markDirtyWork(WORK_BY_ID, w);
         if (CATALOG?.stats) {
           if (hadAny && !w.ownVers.length) CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
           if (w.noms > 0 && hadSteam && !w.ownVers.some(v => v[0] === "steam")) {
@@ -121,6 +123,7 @@ function applyWorksDelta(delta) {
         w.ownVers = w.vers.filter(v => v[8] === "owned");
         w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
         if (stEntry) stEntry[6] = 1;
+        markDirtyWork(WORK_BY_ID, w);
         if (CATALOG?.stats) {
           if (!hadAny) CATALOG.stats.owned_works += 1;
           if (w.noms > 0 && !hadSteam) CATALOG.stats.awarded_steam_owned = (CATALOG.stats.awarded_steam_owned || 0) + 1;
@@ -142,6 +145,7 @@ function applyWorksDelta(delta) {
         w.ownVers = w.vers.filter(v => v[8] === "owned");
         w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
         for (const m of w.msAll) if (m[0] === store && String(m[1]) === extId) m[3] = 0;
+        markDirtyWork(WORK_BY_ID, w);
         if (CATALOG?.stats && hadAny && !w.ownVers.length) CATALOG.stats.owned_works = Math.max(0, CATALOG.stats.owned_works - 1);
         changed = true;
       }
@@ -164,6 +168,7 @@ function applyWorksDelta(delta) {
         w.ownVers = w.vers.filter(v => v[8] === "owned");
         w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
         for (const m of w.msAll) if (m[0] === store && String(m[1]) === extId) m[3] = 1;
+        markDirtyWork(WORK_BY_ID, w);
         if (CATALOG?.stats && !hadAny) CATALOG.stats.owned_works += 1;
         changed = true;
       }
@@ -302,12 +307,19 @@ export async function triggerSync(onRefresh) {
   updateButtons("busy", "正在同步…");
   try {
     const headers = { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` };
-    const resp = await fetch(`${EDGE}sync-owned`, {
-      method: "POST",
-      headers,
-      body: "{}",
-      signal: AbortSignal.timeout(15000),
-    });
+    const syncCtrl = new AbortController();
+    const syncTimer = setTimeout(() => syncCtrl.abort(), 15000);
+    let resp;
+    try {
+      resp = await fetch(`${EDGE}sync-owned`, {
+        method: "POST",
+        headers,
+        body: "{}",
+        signal: syncCtrl.signal,
+      });
+    } finally {
+      clearTimeout(syncTimer);
+    }
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     const steamOk = data?.steam_ok !== false;

@@ -54,7 +54,8 @@ export function current() {
   selectRegion(p.get("reg"));
   return {view,p,id:p.get("id") || ""};
 }
-export function change(ctx, updates, dest = ctx.view) {
+export const routeOf = ctx => (ctx?.publicHandle ? "u/" + ctx.publicHandle : ctx.view);
+export function change(ctx, updates, dest = routeOf(ctx)) {
   const p = new URLSearchParams(ctx.p);
   if (!("page" in updates)) p.delete("page");
   for (const [k,v] of Object.entries(updates)) {
@@ -64,3 +65,13 @@ export function change(ctx, updates, dest = ctx.view) {
   return path(dest,p);
 }
 export const to = (view,id) => path(view,{id});
+
+export function isCleanHome(ctx) {
+  if (!ctx || ctx.view !== "works") return false;
+  for (const [k, v] of ctx.p) {
+    if (k === "reg" || k === "layout") continue;
+    if (k === "page" && (!v || v === "1")) continue;
+    if (v) return false;
+  }
+  return true;
+}

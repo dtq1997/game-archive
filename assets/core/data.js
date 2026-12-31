@@ -509,7 +509,7 @@ export function matchesWorkTaxon(w, key) {
 }
 
 export let GAME_SERIES_DATA = null;
-export let GAME_SERIES_LIST = [];
+export const GAME_SERIES_LIST = [];
 export const GAME_SERIES_BY_ID = new Map();
 export const WORK_SERIES_MAP = new Map();
 export const WORK_ORIGIN_MAP = new Map();
@@ -518,7 +518,7 @@ export const WORK_ORIGIN_MAP = new Map();
 export function initGameSeriesIndex(raw) {
   if (!raw || typeof raw !== "object") return;
   GAME_SERIES_DATA = raw;
-  GAME_SERIES_LIST = [];
+  GAME_SERIES_LIST.length = 0;
   GAME_SERIES_BY_ID.clear();
   WORK_SERIES_MAP.clear();
   WORK_ORIGIN_MAP.clear();
@@ -681,8 +681,8 @@ export function makeReleaseId(store, extId) {
 }
 import { validCompanyName } from "./format.js";
 import { initScoring, isValidScoringConfig, seedBootScores } from "./scoring.js";
-import { initSession, isOwner, defaultSession } from "./session.js";
-import { reconcileWorkOffersWithWork, reconcileReleasesWithWorks, reconcileTaxonCounts } from "./overlay.js";
+import { initSession, prefetchAuth, isOwner, defaultSession, hasStoredAuthToken } from "./session.js";
+import { reconcileWorkOffersWithWork, reconcileReleasesWithWorks, reconcileTaxonCounts, stripCuratorBake } from "./overlay.js";
 
 const ASSET_VER = (() => {
   try {
@@ -690,12 +690,21 @@ const ASSET_VER = (() => {
     const m = /[?&]v=([^&#]+)/.exec(src);
     if (m) return m[1];
   } catch { /* non-browser */ }
-  return "20261231-r54";
+  return "20261231-r55";
 })();
-const CACHE_PREFIX = "ludex-data-";
-const CACHE_NAME = CACHE_PREFIX + ASSET_VER;
+let DATA_GEN = (() => {
+  try {
+    return document.querySelector('script[src*="assets/main.js"]')?.dataset?.gen || "";
+  } catch { /* non-browser */ }
+  return "";
+})();
+const STATIC_CACHE_PREFIX = "ludex-data-g-";
+const LEGACY_CACHE_PREFIX = "ludex-data-";
+const LIVE_CACHE_NAME = "ludex-live-v1";
+const staticCacheName = () => STATIC_CACHE_PREFIX + (DATA_GEN || ASSET_VER);
 const LIVE_DATA_NAMES = new Set(["live", "price_lows", "multistore_prices", "steam/bundles"]);
-const MANIFEST_NAMES = new Set(["catalog/index", "releases/index", "awards/index", "steam/manifest"]);
+const LIVE_TTL_MS = { live: 600_000, price_lows: 1_800_000, multistore_prices: 1_800_000, "steam/bundles": 1_800_000 };
+const MANIFEST_NAMES = new Set(["boot_catalog", "catalog/index", "releases/index", "awards/index", "steam/manifest"]);
 const RETRY_DELAYS_MS = [800, 2000, 4500];
 const BOOT_COVERED_SORTS = new Set(["prestige", "rating", "reach", "awards", "consensus", "newest", "oldest", "dur_asc", "dur_desc"]);
 
@@ -714,13 +723,39 @@ async function mapConcurrent(items, limit, fn) {
   return out;
 }
 
+function safeCaches() {
+  try { return typeof globalThis.caches !== "undefined" ? globalThis.caches : null; }
+  catch { return null; }
+}
+
 let cacheSweepStarted = false;
 function sweepOldCaches() {
-  if (cacheSweepStarted || typeof globalThis.caches === "undefined") return;
+  const c = safeCaches();
+  if (cacheSweepStarted || !c) return;
   cacheSweepStarted = true;
-  globalThis.caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map(k => globalThis.caches.delete(k))))
-    .catch(() => {});
+  try {
+    c.keys()
+      .then(keys => {
+        const keep = staticCacheName();
+        return Promise.all(
+          keys
+            .filter(k => k.startsWith(LEGACY_CACHE_PREFIX) && k !== keep)
+            .map(k => c.delete(k))
+        );
+      })
+      .catch(() => {});
+  } catch { /* ignore restricted WebView */ }
+}
+
+export function adoptDataGen(nextGen) {
+  const g = String(nextGen || "").trim();
+  if (!g || g === DATA_GEN) return false;
+  DATA_GEN = g;
+  tasks.delete("studios");
+  loadedCompanies = null;
+  cacheSweepStarted = false;
+  sweepOldCaches();
+  return true;
 }
 
 const loadStatusListeners = new Set();
@@ -757,13 +792,15 @@ function shouldRetryFetch(error) {
 
 export async function fetchJson(url, timeout = 15000, opts = {}) {
   const urlStr = String(url);
-  const useCache = Boolean(opts.cacheKey) && typeof globalThis.caches !== "undefined";
+  const cachesApi = safeCaches();
+  const useCache = Boolean(opts.cacheKey) && Boolean(cachesApi);
+  const cacheBucket = opts.cacheBucket || staticCacheName();
   const maxRetries = Number.isInteger(opts.retries) ? opts.retries : 0;
 
   if (useCache) {
     sweepOldCaches();
     try {
-      const cache = await globalThis.caches.open(CACHE_NAME);
+      const cache = await cachesApi.open(cacheBucket);
       const hit = await cache.match(urlStr);
       if (hit) {
         const text = await hit.text();
@@ -776,14 +813,16 @@ export async function fetchJson(url, timeout = 15000, opts = {}) {
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     if (attempt > 0) {
       const delay = RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
-      emitLoadStatus(`网络波动，正在第 ${attempt + 1} / ${maxRetries + 1} 次尝试读取档案…`);
+      emitLoadStatus(`网络波动, 正在第 ${attempt + 1} / ${maxRetries + 1} 次尝试读取档案…`);
       await sleep(delay);
     }
     const control = new AbortController();
     const timer = setTimeout(() => control.abort(), timeout);
     let text;
     try {
-      const res = await fetch(urlStr, { signal: control.signal, credentials: "omit" });
+      const fetchOpts = { signal: control.signal, credentials: "omit" };
+      if (opts.noCache) fetchOpts.cache = "no-cache";
+      const res = await fetch(urlStr, fetchOpts);
       if (!res.ok) {
         const err = new Error("请求失败 HTTP " + res.status);
         if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) err.noRetry = true;
@@ -797,8 +836,10 @@ export async function fetchJson(url, timeout = 15000, opts = {}) {
       text = await res.text();
     } catch (error) {
       clearTimeout(timer);
-      if (control.signal.aborted) lastError = new Error("请求超时");
-      else if (error instanceof TypeError) lastError = new Error("网络连接失败");
+      if (control.signal.aborted) {
+        lastError = new Error("请求超时");
+        lastError.name = "TimeoutError";
+      } else if (error instanceof TypeError) lastError = new Error("网络连接失败");
       else lastError = error;
       if (attempt < maxRetries && shouldRetryFetch(lastError)) continue;
       throw lastError;
@@ -813,27 +854,304 @@ export async function fetchJson(url, timeout = 15000, opts = {}) {
       if (attempt < maxRetries) continue;
       throw lastError;
     }
-    if (useCache) {
-      globalThis.caches.open(CACHE_NAME)
-        .then(cache => cache.put(urlStr, new Response(text, { headers: { "content-type": "application/json; charset=utf-8" } })))
-        .catch(() => {});
+    if (useCache && (opts.cacheBucket || cacheBucket === staticCacheName())) {
+      try {
+        cachesApi.open(cacheBucket)
+          .then(cache => cache.put(urlStr, new Response(text, { headers: { "content-type": "application/json; charset=utf-8" } })))
+          .catch(() => {});
+      } catch { /* ignore restricted WebView */ }
     }
     return parsed;
   }
   throw lastError || new Error("请求失败");
 }
 
-export const json = name => cached(name, () => {
-  const bypassCache = LIVE_DATA_NAMES.has(name) || MANIFEST_NAMES.has(name);
-  const rel = `../../data/${name}.json${bypassCache ? "" : "?v=" + encodeURIComponent(ASSET_VER)}`;
-  return fetchJson(new URL(rel, import.meta.url), 60000, {
-    cacheKey: bypassCache ? "" : name,
-    retries: 3,
-  });
-});
+const swrEntries = new Map();
+const liveListeners = new Set();
+export function onLiveUpdate(fn) {
+  if (typeof fn !== "function") return () => {};
+  liveListeners.add(fn);
+  return () => liveListeners.delete(fn);
+}
 
-function jsonGen(name, gen) {
-  const ver = gen || ASSET_VER;
+function swrUrl(name) {
+  return String(new URL(`../../data/${name}.json`, import.meta.url));
+}
+
+async function readSwrCache(name) {
+  const cachesApi = safeCaches();
+  if (!cachesApi) return null;
+  try {
+    const cache = await cachesApi.open(LIVE_CACHE_NAME);
+    const hit = await cache.match(swrUrl(name));
+    if (!hit) return null;
+    const text = await hit.text();
+    const data = JSON.parse(text);
+    const cachedAt = Number(hit.headers.get("X-Ludex-Cached-At")) || 0;
+    return {
+      data,
+      text,
+      cachedAt,
+      etag: hit.headers.get("ETag") || "",
+      lastMod: hit.headers.get("Last-Modified") || "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeSwrCache(name, text, etag, lastMod, cachedAt) {
+  const cachesApi = safeCaches();
+  if (!cachesApi) return;
+  try {
+    const headers = {
+      "content-type": "application/json; charset=utf-8",
+      "X-Ludex-Cached-At": String(cachedAt),
+    };
+    if (etag) headers.ETag = etag;
+    if (lastMod) headers["Last-Modified"] = lastMod;
+    const cache = await cachesApi.open(LIVE_CACHE_NAME);
+    await cache.put(swrUrl(name), new Response(text, { headers }));
+  } catch { /* quota or private mode */ }
+}
+
+function isValidSwrPayload(name, data) {
+  if (!data || typeof data !== "object") return false;
+  if (name === "live") return Boolean(data.steam && typeof data.steam === "object");
+  if (name === "multistore_prices") return Boolean(data.gog || data.switch);
+  if (name === "steam/bundles") return Array.isArray(data.items);
+  return !Array.isArray(data);
+}
+
+async function fetchAndCacheSwr(name, entry, conditional = false) {
+  const urlStr = swrUrl(name);
+  const maxRetries = conditional ? 0 : 3;
+  let lastError;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (attempt > 0) {
+      await sleep(RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)]);
+    }
+    const control = new AbortController();
+    const timer = setTimeout(() => control.abort(), 60000);
+    let res;
+    let text;
+    try {
+      const headers = {};
+      if (conditional && entry.etag) headers["If-None-Match"] = entry.etag;
+      if (conditional && entry.lastMod) headers["If-Modified-Since"] = entry.lastMod;
+      res = await fetch(urlStr, { signal: control.signal, credentials: "omit", cache: "no-cache", headers });
+      if (res.status === 304 && entry.text) {
+        clearTimeout(timer);
+        const now = Date.now();
+        entry.cachedAt = now;
+        void writeSwrCache(name, entry.text, res.headers.get("ETag") || entry.etag, res.headers.get("Last-Modified") || entry.lastMod, now);
+        return { data: entry.data, cachedAt: now, notModified: true };
+      }
+      if (!res.ok) {
+        const err = new Error("请求失败 HTTP " + res.status);
+        if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) err.noRetry = true;
+        throw err;
+      }
+      if (!res.headers.get("content-type")?.includes("json")) {
+        const err = new Error("数据格式错误");
+        err.noRetry = true;
+        throw err;
+      }
+      text = await res.text();
+    } catch (error) {
+      clearTimeout(timer);
+      if (control.signal.aborted) {
+        lastError = new Error("请求超时");
+        lastError.name = "TimeoutError";
+      } else if (error instanceof TypeError) lastError = new Error("网络连接失败");
+      else lastError = error;
+      if (attempt < maxRetries && shouldRetryFetch(lastError)) continue;
+      throw lastError;
+    }
+    clearTimeout(timer);
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      lastError = new Error("数据不完整");
+      if (attempt < maxRetries) continue;
+      throw lastError;
+    }
+    if (!isValidSwrPayload(name, data)) {
+      lastError = new Error("数据格式异常");
+      if (attempt < maxRetries) continue;
+      throw lastError;
+    }
+    const now = Date.now();
+    entry.data = data;
+    entry.text = text;
+    entry.cachedAt = now;
+    entry.lastFailAt = 0;
+    entry.etag = res.headers.get("ETag") || "";
+    entry.lastMod = res.headers.get("Last-Modified") || "";
+    void writeSwrCache(name, text, entry.etag, entry.lastMod, now);
+    return { data, cachedAt: now, notModified: false };
+  }
+  throw lastError || new Error("请求失败");
+}
+
+function getSwrEntry(name) {
+  let e = swrEntries.get(name);
+  if (!e) {
+    e = { data: null, text: "", cachedAt: 0, lastFailAt: 0, lastRevalFailAt: 0, etag: "", lastMod: "", cacheCheckTask: null, loadTask: null, revalTask: null };
+    swrEntries.set(name, e);
+  }
+  return e;
+}
+
+function revalidateSwr(name, entry, onFresh = null) {
+  if (entry.revalTask) return entry.revalTask;
+  if (entry.lastRevalFailAt && Date.now() - entry.lastRevalFailAt < 60_000) return Promise.resolve(null);
+  entry.revalTask = fetchAndCacheSwr(name, entry, true)
+    .then(res => {
+      entry.lastRevalFailAt = 0;
+      if (!res.notModified && onFresh) onFresh(res.data, res.cachedAt);
+      return res.data;
+    })
+    .catch(() => {
+      entry.lastRevalFailAt = Date.now();
+      return null;
+    })
+    .finally(() => { entry.revalTask = null; });
+  return entry.revalTask;
+}
+
+async function fetchSwrJson(name, onFresh = null) {
+  const entry = getSwrEntry(name);
+  const ttl = LIVE_TTL_MS[name] || 1_800_000;
+  if (entry.data) {
+    if (Date.now() - entry.cachedAt >= ttl) void revalidateSwr(name, entry, onFresh);
+    return entry.data;
+  }
+  if (!entry.cacheCheckTask) {
+    entry.cacheCheckTask = readSwrCache(name).then(hit => {
+      if (hit) {
+        entry.data = hit.data;
+        entry.text = hit.text;
+        entry.cachedAt = hit.cachedAt;
+        entry.etag = hit.etag;
+        entry.lastMod = hit.lastMod;
+        if (onFresh) onFresh(hit.data, hit.cachedAt);
+        if (Date.now() - hit.cachedAt >= ttl) void revalidateSwr(name, entry, onFresh);
+        return true;
+      }
+      return false;
+    }).catch(() => false);
+  }
+  const hit = await entry.cacheCheckTask;
+  if (hit && entry.data) return entry.data;
+  if (!entry.loadTask) {
+    entry.loadTask = fetchAndCacheSwr(name, entry, false)
+      .then(res => {
+        if (onFresh) onFresh(res.data, res.cachedAt);
+        return res.data;
+      })
+      .catch(err => {
+        entry.loadTask = null;
+        throw err;
+      });
+  }
+  return entry.loadTask;
+}
+
+function applyLivePayload(data, cachedAt) {
+  const prevTs = LIVE?.updated_at || "";
+  const hadLive = Boolean(LIVE);
+  LIVE = data;
+  const entry = getSwrEntry("live");
+  entry.data = data;
+  if (cachedAt) entry.cachedAt = cachedAt;
+  if (!hadLive || data?.updated_at !== prevTs) {
+    for (const w of ALL_WORKS) applyLiveToWork(w);
+    for (const w of SINGLE_WORK_BY_ID.values()) applyLiveToWork(w);
+    for (const r of releaseById.values()) applyLiveToRelease(r);
+    for (const fn of liveListeners) {
+      try { fn(LIVE); } catch { /* isolate listener */ }
+    }
+  }
+  return LIVE;
+}
+
+export async function ensureLive({ blocking = false, awaitCacheHit = false } = {}) {
+  const entry = getSwrEntry("live");
+  const ttl = LIVE_TTL_MS.live;
+  if (LIVE) {
+    if (Date.now() - entry.cachedAt >= ttl) void revalidateSwr("live", entry, applyLivePayload);
+    return LIVE;
+  }
+  if (!entry.cacheCheckTask) {
+    entry.cacheCheckTask = readSwrCache("live").then(hit => {
+      if (hit && isValidSwrPayload("live", hit.data)) {
+        entry.data = hit.data;
+        entry.text = hit.text;
+        entry.cachedAt = hit.cachedAt;
+        entry.etag = hit.etag;
+        entry.lastMod = hit.lastMod;
+        applyLivePayload(hit.data, hit.cachedAt);
+        if (Date.now() - hit.cachedAt >= ttl) void revalidateSwr("live", entry, applyLivePayload);
+        return true;
+      }
+      return false;
+    }).catch(() => false);
+  }
+  const ensureNetwork = () => entry.cacheCheckTask.then(hit => {
+    if (hit && LIVE) return LIVE;
+    if (!blocking && entry.lastFailAt && Date.now() - entry.lastFailAt < 15_000) return LIVE || null;
+    if (!entry.loadTask) {
+      entry.loadTask = fetchAndCacheSwr("live", entry, false)
+        .then(res => applyLivePayload(res.data, res.cachedAt))
+        .catch(err => {
+          entry.lastFailAt = Date.now();
+          entry.loadTask = null;
+          throw err;
+        });
+    }
+    return entry.loadTask;
+  });
+  if (blocking) return ensureNetwork();
+  if (awaitCacheHit) {
+    const hit = await entry.cacheCheckTask;
+    if (hit && LIVE) return LIVE;
+  }
+  void ensureNetwork().catch(() => {});
+  return LIVE || null;
+}
+
+export function routeRequiresLive(ctx) {
+  const { view, p } = ctx;
+  if (view === "releases") return true;
+  if (!p) return false;
+  if (view === "collection") {
+    return p.get("mode") === "low" || p.get("mode") === "offers" || /^(price|disc)/.test(p.get("sort") || "");
+  }
+  if (p.get("deal") || p.get("xdeal") || p.get("avail") || p.get("xavail")) return true;
+  if (p.get("deck") || p.get("xdeck")) return true;
+  if (p.get("pmin") || p.get("pmax") || p.get("price_min") || p.get("price_max") || p.get("dmin") || p.get("disc_min")) return true;
+  if (/^(price|disc)/.test(p.get("sort") || "")) return true;
+  return false;
+}
+
+export const json = name => {
+  if (name === "live") return ensureLive({ blocking: true });
+  if (LIVE_DATA_NAMES.has(name)) return fetchSwrJson(name);
+  if (MANIFEST_NAMES.has(name)) {
+    return cached(name, () => fetchJson(new URL(`../../data/${name}.json`, import.meta.url), 60000, {
+      cacheKey: "",
+      noCache: true,
+      retries: 3,
+    }));
+  }
+  const ver = DATA_GEN || ASSET_VER;
+  return jsonGen(name, ver);
+};
+
+export function jsonGen(name, gen) {
+  const ver = gen || DATA_GEN || ASSET_VER;
   const key = `${name}@${ver}`;
   return cached(key, () => {
     const rel = `../../data/${name}.json?v=${encodeURIComponent(ver)}`;
@@ -844,23 +1162,20 @@ function jsonGen(name, gen) {
   });
 }
 
+export const creditsMeta = () => jsonGen("credits/meta", DATA_GEN);
+
 export const mainWorks = [];
 export const releaseById = new Map();
 const coreReleaseIds = new Set();
+const SINGLE_WORK_BY_ID = new Map();
 let fastBootReady = false;
 let fullCatalogReady = false;
 let seriesLoaded = false;
-let sessionInitialized = false;
+let sessionInitTask = null;
+let loadedCompanies = null;
 
 export const isFullCatalogLoaded = () => fullCatalogReady;
-
-function hasStoredAuthToken() {
-  try {
-    return Boolean(typeof globalThis.localStorage !== "undefined" && globalThis.localStorage.getItem("ga_v3_auth_token"));
-  } catch {
-    return false;
-  }
-}
+export const getLoadedCompanies = () => loadedCompanies;
 
 export function isBootCoveredWorksRoute(p) {
   if (!p) return true;
@@ -881,8 +1196,14 @@ export const ensureSeries = () => cached("series_idx", async () => {
     const series = await json("series");
     initGameSeriesIndex(series);
     seriesLoaded = true;
+    const ownedIds = defaultSession.getActiveOwnedWorkIds();
     for (const s of GAME_SERIES_LIST) {
-      s.own = [...s.allWorkSet].filter(id => WORK_BY_ID.get(id)?.ownVers.length).length;
+      let cnt = 0;
+      for (const id of s.allWorkSet) if (ownedIds.has(id)) cnt += 1;
+      s.own = cnt;
+      for (const row of s.works) {
+        if (row.length > 5) row[5] = ownedIds.has(row[0]) ? 1 : 0;
+      }
     }
   }
   return GAME_SERIES_DATA;
@@ -907,15 +1228,29 @@ function hydrateMainRows(rows, reachArr, mainVnVotes = null) {
     ALL_WORKS.push(vn);
     WORK_BY_ID.set(vn.id, vn);
   }
+  for (const sw of SINGLE_WORK_BY_ID.values()) {
+    if (WORK_BY_ID.has(sw.id)) {
+      SINGLE_WORK_BY_ID.delete(sw.id);
+      continue;
+    }
+    WORK_BY_ID.set(sw.id, sw);
+    for (const s of sw.stAll) if (!WORK_BY_STEAM_AID.has(+s[0]) || !s[2]) WORK_BY_STEAM_AID.set(+s[0], sw);
+  }
   refreshCachedReleases();
 }
 
 export const bootstrapFast = () => cached("init_fast", async () => {
   emitLoadStatus("正在读取基础档案…");
-  const [boot, tax, live] = await Promise.all(["boot_catalog", "taxonomy", "live"].map(json));
+  const prefetchedAuth = sessionInitTask ? null : prefetchAuth();
+  void ensureLive({ blocking: false });
+  const genBefore = DATA_GEN;
+  let [boot, tax] = await Promise.all(["boot_catalog", "taxonomy"].map(json));
   if (fullCatalogReady) return CATALOG;
-  CATALOG = { ...boot, work_redirects: boot.work_redirects || {} };
-  LIVE = live;
+  if (boot.data_gen && (adoptDataGen(boot.data_gen) || DATA_GEN !== genBefore)) {
+    tax = await json("taxonomy");
+    if (fullCatalogReady) return CATALOG;
+  }
+  CATALOG = { ...boot, work_redirects: boot.work_redirects || {}, ed_wids: boot.ed_wids || {} };
   RES_SERIES_LIST = boot.res_series || [];
   initTaxonomyIndex(tax);
   seedBootScores(boot.boot_scores, boot.port_lag);
@@ -925,23 +1260,35 @@ export const bootstrapFast = () => cached("init_fast", async () => {
   (boot.desc_wids || []).forEach(id => DESC_WID_SET.add(id));
   hydrateMainRows(boot.works || [], boot.reach || []);
   fastBootReady = true;
-  if (!sessionInitialized && !hasStoredAuthToken()) {
-    sessionInitialized = true;
-    await initSession({ catalog: CATALOG, workById: WORK_BY_ID, seriesList: GAME_SERIES_LIST, taxonById: TAXON_BY_ID });
+  const bootCtx = { catalog: CATALOG, workById: WORK_BY_ID, seriesList: GAME_SERIES_LIST, taxonById: TAXON_BY_ID, isFullCatalog: false };
+  if (!sessionInitTask) {
+    sessionInitTask = initSession(bootCtx, { prefetchedAuth, skipPublicHash: true });
+    await sessionInitTask;
+  } else {
+    await sessionInitTask;
   }
+  syncLoadedOwnership();
   return CATALOG;
 });
 
 export const ensureFullCatalog = () => cached("init_full", async () => {
   if (!fastBootReady) emitLoadStatus("正在读取完整档案…");
-  const [boot, catIdx, tax, cfg, live] = await Promise.all([
+  const prefetchedAuth = sessionInitTask ? null : prefetchAuth();
+  void ensureLive({ blocking: false });
+  const genBefore = DATA_GEN;
+  let [boot, catIdx, tax, cfg] = await Promise.all([
     json("boot_catalog"),
     json("catalog/index"),
     json("taxonomy"),
     json("scoring_config"),
-    json("live"),
     ensureSeries(),
   ]);
+  const nextGen = catIdx.data_gen || boot.data_gen;
+  if (nextGen && (adoptDataGen(nextGen) || DATA_GEN !== genBefore)) {
+    seriesLoaded = false;
+    tasks.delete("series_idx");
+    [tax, cfg] = await Promise.all([json("taxonomy"), json("scoring_config"), ensureSeries()]);
+  }
   if (!isValidScoringConfig(cfg)) throw new Error("评分参数不完整");
   const chunkPaths = Array.isArray(catIdx.chunks) ? catIdx.chunks : [];
   let loadedChunks = 0;
@@ -960,8 +1307,7 @@ export const ensureFullCatalog = () => cached("init_full", async () => {
     for (const rc of (ch.reach || [])) reach.push(rc);
   }
   const cat = { ...catIdx, works, reach };
-  CATALOG = { ...cat, years: boot.years, plat_counts: boot.plat_counts };
-  LIVE = live;
+  CATALOG = { ...cat, data_gen: nextGen || cat.gen, years: boot.years, plat_counts: boot.plat_counts };
   RES_SERIES_LIST = cat.res_series;
   initTaxonomyIndex(tax);
   initScoring(cfg);
@@ -975,9 +1321,14 @@ export const ensureFullCatalog = () => cached("init_full", async () => {
   }
   fastBootReady = true;
   fullCatalogReady = true;
-  if (!sessionInitialized || defaultSession.getSessionState().mode === "guest") {
-    sessionInitialized = true;
-    await initSession({ catalog: CATALOG, workById: WORK_BY_ID, seriesList: GAME_SERIES_LIST, taxonById: TAXON_BY_ID });
+  const fullCtx = { catalog: CATALOG, workById: WORK_BY_ID, seriesList: GAME_SERIES_LIST, taxonById: TAXON_BY_ID, isFullCatalog: true };
+  if (sessionInitTask) {
+    defaultSession.setCatalogContext(fullCtx);
+    await sessionInitTask;
+    defaultSession.reapplyToCatalog(fullCtx);
+  } else {
+    sessionInitTask = initSession(fullCtx, { prefetchedAuth, skipPublicHash: true });
+    await sessionInitTask;
   }
   syncLoadedOwnership();
   return cat;
@@ -986,76 +1337,165 @@ export const ensureFullCatalog = () => cached("init_full", async () => {
 export const bootstrap = () => ensureFullCatalog();
 
 export function syncLoadedOwnership() {
+  if (!isOwner()) COLLECTION = null;
   reconcileReleasesWithWorks(releaseById.values(), WORK_BY_ID);
   ownershipHook?.reconcileReleases?.();
   reconcileTaxonCounts(TAXON_BY_ID, WORK_BY_ID, defaultSession.getActiveOwnedWorkIds());
 }
 
 export async function priceLows() {
-  PRICE_LOWS = await json("price_lows");
+  PRICE_LOWS = await fetchSwrJson("price_lows", data => { PRICE_LOWS = data; });
+  return PRICE_LOWS;
 }
 
-export async function commercialPrices(ctx,f) {
-  if (f && !["gog","nintendo_eshop"].some(s=>!f.xstores.has(s) && (!f.stores.size || f.stores.has(s)))) return;
+export async function commercialPrices(ctx, f) {
+  if (f && !["gog", "nintendo_eshop"].some(s => !f.xstores.has(s) && (!f.stores.size || f.stores.has(s)))) return;
   try {
-    MULTISTORE_PRICES = await json("multistore_prices");
+    MULTISTORE_PRICES = await fetchSwrJson("multistore_prices", data => { MULTISTORE_PRICES = data; });
   } catch (error) {
-    ctx.priceWarning = "GOG 和 Switch 价格记录读取失败 ("+error.message+").";
+    if (ctx) ctx.priceWarning = "GOG 和 Switch 价格记录读取失败 (" + error.message + ").";
   }
 }
 
+export async function resolveSingleWork(wid) {
+  if (!wid) return null;
+  if (WORK_BY_ID.has(wid)) return WORK_BY_ID.get(wid);
+  if (!(Number(CATALOG?.works_shards) > 0)) return null;
+  let detail;
+  try { detail = await entity("works", wid); } catch { return null; }
+  if (!detail) return null;
+  let w = null;
+  if (Array.isArray(detail.cat_row)) {
+    w = applyLiveToWork(hydrateWork(detail.cat_row, false, detail.cat_reach ?? 0));
+  } else if (Array.isArray(detail.vn_row)) {
+    w = hydrateWork(detail.vn_row, true);
+  }
+  if (!w) return null;
+  w.vndb_v = detail.vndb_v ?? null;
+  w.hasDesc = Boolean(detail.desc) || DESC_WID_SET.has(wid);
+  WORK_BY_ID.set(w.id, w);
+  SINGLE_WORK_BY_ID.set(w.id, w);
+  for (const s of w.stAll) {
+    if (!WORK_BY_STEAM_AID.has(+s[0]) || !s[2]) WORK_BY_STEAM_AID.set(+s[0], w);
+  }
+  if (defaultSession.isGuest()) {
+    stripCuratorBake(null, new Map([[w.id, w]]), null);
+  } else {
+    defaultSession.reapplyToCatalog({
+      catalog: CATALOG, workById: WORK_BY_ID, seriesList: GAME_SERIES_LIST, taxonById: TAXON_BY_ID, isFullCatalog: fullCatalogReady,
+    });
+    syncLoadedOwnership();
+  }
+  refreshCachedReleases();
+  return w;
+}
+
 export async function prepare(ctx) {
-  const {view,p} = ctx;
-  if (["people","companies","awards","pools","resources"].includes(view)) return;
-  if (view==="taxonomy") {
+  const { view, p } = ctx;
+  if (["people", "companies", "awards", "pools", "resources"].includes(view)) {
+    if (hasStoredAuthToken() && !sessionInitTask) await bootstrapFast();
+    return;
+  }
+  if (view === "taxonomy") {
+    if (hasStoredAuthToken() && !sessionInitTask) await bootstrapFast();
     if (!TAXONOMY) initTaxonomyIndex(await json("taxonomy"));
     reconcileTaxonCounts(TAXON_BY_ID, WORK_BY_ID, defaultSession.getActiveOwnedWorkIds());
     return;
   }
-  const history = p.get("mode")==="low" || [p.get("deal"),p.get("xdeal")].some(v=>v?.split(",").some(x=>x==="low" || x==="near"));
-  if (view==="works" && !hasStoredAuthToken() && !isFullCatalogLoaded() && isBootCoveredWorksRoute(p)) {
-    await bootstrapFast();
+  if (!LIVE) void ensureLive({ blocking: false });
+  const history = p.get("mode") === "low" || [p.get("deal"), p.get("xdeal")].some(v => v?.split(",").some(x => x === "low" || x === "near"));
+  const needsLive = routeRequiresLive(ctx);
+  if (view === "works" && !isFullCatalogLoaded() && isBootCoveredWorksRoute(p)) {
+    await Promise.all([bootstrapFast(), needsLive ? ensureLive({ blocking: true }) : null]);
     return;
   }
-  if (view==="series" && !ctx.id && !hasStoredAuthToken() && !isFullCatalogLoaded()) {
+  if (view === "series" && !ctx.id && !isFullCatalogLoaded()) {
     await Promise.all([bootstrapFast(), ensureSeries()]);
     return;
   }
-  if (view==="work") {
-    if (!hasStoredAuthToken() && !isFullCatalogLoaded()) {
-      await bootstrapFast();
+  if (view === "work") {
+    const liveTask = ensureLive({ blocking: false, awaitCacheHit: true });
+    if (!isFullCatalogLoaded()) {
+      await Promise.all([bootstrapFast(), liveTask]);
       const wid = CATALOG.work_redirects?.[ctx.id] || CATALOG.ed_wids?.[ctx.id] || ctx.id;
       if (WORK_BY_ID.has(wid)) return;
-      if (/^work:(?:(?:steam|gog)-[1-9][0-9]*|switch-(?:ns_jp-)?(?:[0-9a-f]{16}|700[0-9]{11}))$/.test(wid)) return;
+      if (/^work:switch-700[0-9]{11}$/.test(wid)) return;
+      if (!(Number(CATALOG?.works_shards) > 0)) {
+        await bootstrap();
+        return;
+      }
+      const hit = await resolveSingleWork(wid);
+      if (hit) return;
+      let rawDetail = null;
+      try { rawDetail = await entity("works", wid); } catch { rawDetail = null; }
+      if (rawDetail && !rawDetail.cat_row && !rawDetail.vn_row) {
+        await bootstrap();
+      }
+      return;
     }
-    await bootstrap();
+    await Promise.all([bootstrap(), liveTask]);
     return;
   }
-  if (view==="release") {
+  if (view === "release") {
     const needsMs = !ctx.id?.startsWith("steam:");
-    const baseTask = (!hasStoredAuthToken() && !isFullCatalogLoaded()) ? bootstrapFast() : bootstrap();
-    await Promise.all([baseTask, needsMs && commercialPrices(ctx), history && priceLows()]);
+    const baseTask = !isFullCatalogLoaded() ? bootstrapFast() : bootstrap();
+    await Promise.all([
+      baseTask,
+      ensureLive({ blocking: false, awaitCacheHit: true }),
+      needsMs && commercialPrices(ctx),
+      history && priceLows(),
+    ]);
     return;
   }
-  await Promise.all([bootstrap(), history && priceLows()]);
+  await Promise.all([
+    bootstrap(),
+    needsLive ? ensureLive({ blocking: true }) : null,
+    history && priceLows(),
+  ]);
 }
 
 export const novels = () => cached("novels", async () => {
   const cat = await bootstrap();
-  const chunks = await Promise.all(cat.vn_chunks.map(path => json(path.slice(5,-5))));
+  const chunks = await Promise.all(cat.vn_chunks.map(path => jsonGen(path.slice(5, -5), DATA_GEN)));
   const [cfg, votes] = await Promise.all([json("scoring_config"), json("vn_votes")]);
   initScoring(cfg, votes);
   for (const rows of chunks) for (const row of rows) {
-    if (WORK_BY_ID.has(row[0])) continue;
+    if (WORK_BY_ID.has(row[0])) {
+      const existing = WORK_BY_ID.get(row[0]);
+      if (existing.tier === "specialist_vn" && !ALL_WORKS.includes(existing)) {
+        ALL_WORKS.push(existing);
+      }
+      SINGLE_WORK_BY_ID.delete(row[0]);
+      continue;
+    }
     const w = hydrateWork(row, true);
     ALL_WORKS.push(w);
-    WORK_BY_ID.set(w.id,w);
+    WORK_BY_ID.set(w.id, w);
+  }
+  if (!defaultSession.isGuest()) {
+    defaultSession.reapplyToCatalog({
+      catalog: CATALOG, workById: WORK_BY_ID, seriesList: GAME_SERIES_LIST, taxonById: TAXON_BY_ID, isFullCatalog: fullCatalogReady,
+    });
   }
   refreshCachedReleases();
 });
 export async function resolveWorks(ids) {
-  if (fastBootReady && ids.length && ids.every(id => WORK_BY_ID.has(id))) {
+  if (!ids.length) return [];
+  if (fastBootReady && ids.every(id => WORK_BY_ID.has(id))) {
     return ids.map(id => WORK_BY_ID.get(id)).filter(Boolean);
+  }
+  const missing = ids.filter(id => !WORK_BY_ID.has(id));
+  if (fastBootReady && !isFullCatalogLoaded() && Number(CATALOG?.works_shards) > 0 && missing.length <= 8) {
+    await Promise.all(missing.map(id => resolveSingleWork(id)));
+    if (ids.every(id => WORK_BY_ID.has(id))) {
+      return ids.map(id => WORK_BY_ID.get(id)).filter(Boolean);
+    }
+    const stillMissing = ids.filter(id => !WORK_BY_ID.has(id));
+    const anyLegacy = (await Promise.all(stillMissing.map(id => entity("works", id).catch(() => null))))
+      .some(d => d && !d.cat_row && !d.vn_row);
+    if (!anyLegacy) {
+      return ids.map(id => WORK_BY_ID.get(id)).filter(Boolean);
+    }
   }
   await bootstrap();
   if (ids.some(id => !WORK_BY_ID.has(id))) await novels();
@@ -1218,13 +1658,18 @@ export async function release(id) {
   return releaseById.get(canonId);
 }
 
+export function confirmedOffersSync(detail) {
+  const rows = detail.offers || [];
+  const reconciled = reconcileWorkOffersWithWork(rows, WORK_BY_ID.get(detail.id));
+  return ownershipHook?.reconcileWorkOffers?.(reconciled) ?? reconciled;
+}
+
 export async function confirmedOffers(detail) {
   const rows = detail.offers || [];
   if (rows.some(o => o.rid?.startsWith("steam:bundle:"))) {
     await steamBundles().catch(() => {});
   }
-  const reconciled = reconcileWorkOffersWithWork(rows, WORK_BY_ID.get(detail.id));
-  return ownershipHook?.reconcileWorkOffers?.(reconciled) ?? reconciled;
+  return confirmedOffersSync(detail);
 }
 
 export const companies = () => cached("studios", async () => {
@@ -1234,11 +1679,12 @@ export const companies = () => cached("studios", async () => {
     const id = hex ? "agent:" + (r[3] ? "publisher:" : "studio:") + hex : r[0];
     return [id, ...r.slice(1),i];
   }).filter(r => validCompanyName(r[1]));
-  return {rows, titles:raw.titles, top:{dev:raw.top_dev,pub:raw.top_pub,owned:raw.top_owned}, byId:new Map(rows.map(r => [r[0],r])), byName:new Map(rows.flatMap(r => [r[1], r[2]].filter(Boolean).map(n => [normSearch(n),r])))};
+  loadedCompanies = {rows, titles:raw.titles, top:{dev:raw.top_dev,pub:raw.top_pub,owned:raw.top_owned}, byId:new Map(rows.map(r => [r[0],r])), byName:new Map(rows.flatMap(r => [r[1], r[2]].filter(Boolean).map(n => [normSearch(n),r])))};
+  return loadedCompanies;
 });
 
 export async function entity(type, id, index) {
-  const count = type === "companies" ? 64 : 128;
-  const data = await json(`${type}/${index ?? fnv1aShard(id, count)}`);
+  const count = type === "works" ? (CATALOG?.works_shards || 512) : type === "companies" ? 64 : 128;
+  const data = await jsonGen(`${type}/${index ?? fnv1aShard(id, count)}`, DATA_GEN);
   return Object.hasOwn(data, id) ? data[id] : null;
 }

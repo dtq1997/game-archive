@@ -84,7 +84,7 @@ export async function render(ctx) {
     const family = connections("所属系列", rel(s.parent ? [s.parent] : []), "series", true, "↑") + connections("子系列", rel(s.children), "series", true, "↓");
     const media = s.img ? entityMediaSlot(s.img, s.imgk || "l", s.disp) : seriesCoverCollage(s.covs, s.disp);
     const spanStr = span(s);
-    const eyebrow = line(s.kind === "ip_umbrella" ? "跨媒体系列" : "游戏系列", spanStr);
+    const eyebrow = s.kind === "ip_umbrella" ? "跨媒体系列" : "游戏系列";
     const leadCover = s.covs?.[0] ? coverUrl(s.covs[0], "card") : "";
     const guest = isGuest();
     const ownResolved = works.filter(w => w.ownVers?.length).length;

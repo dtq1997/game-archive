@@ -23,6 +23,7 @@ export const DEFAULT_PREVIEW_TTL_MS = 30 * 60 * 1000;
 export const MAX_IMPORT_ITEMS = 20_000;
 
 const TOKEN_STORAGE_KEY = "ga_v3_auth_token";
+const ROLE_HINT_KEY = "ga_v3_role_hint";
 const IDB_NAME = "game_archive_multiuser_v1";
 const IDB_STORE = "steam_preview_cache";
 const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{2,29}$/i;
@@ -100,9 +101,12 @@ function createPreviewCache(idbFactory, ttlMs) {
 
   function openDb() {
     if (dbPromise) return dbPromise;
-    const factory = idbFactory !== undefined
-      ? idbFactory
-      : (typeof globalThis.indexedDB !== "undefined" ? globalThis.indexedDB : null);
+    let factory = null;
+    try {
+      factory = idbFactory !== undefined
+        ? idbFactory
+        : (typeof globalThis.indexedDB !== "undefined" ? globalThis.indexedDB : null);
+    } catch { factory = null; }
     if (!factory || typeof factory.open !== "function") {
       dbPromise = Promise.resolve(null);
       return dbPromise;
@@ -287,7 +291,10 @@ async function fetchOwnerVaultJson({ apiBase, fetchImpl, timeoutMs, vaultKey, be
     if (res.status === 404 || res.status === 403 || res.status === 401) return null;
     if (!res.ok) throw new SessionHttpError(`个人收藏加载失败, 请稍后重试 (错误码 ${res.status}).`, { code: "HTTP_ERROR", status: res.status });
     const enc = (res.headers?.get?.("x-vault-encoding") || "gzip").toLowerCase();
-    if (enc === "gzip" && typeof DecompressionStream === "function" && res.body) {
+    if (enc === "gzip") {
+      if (typeof DecompressionStream !== "function" || !res.body) {
+        throw new SessionHttpError("当前浏览器版本较旧, 无法解压完整收藏数据, 请升级浏览器后重试.", { code: "UNSUPPORTED" });
+      }
       const ds = new DecompressionStream("gzip");
       const text = await new Response(res.body.pipeThrough(ds)).text();
       return JSON.parse(text);
@@ -327,7 +334,7 @@ export function createSessionController(initialConfig = {}) {
   const state = {
     mode: "guest", token: null, user: null, overlayPayload: null,
     ownerVaultWorks: null, ownerVaultCollection: null,
-    previewSteam: null, publicProfile: null, savedBaseSession: null,
+    previewSteam: null, publicProfile: null, publicProfileOverlay: null, savedBaseSession: null,
     userOwnedWorkIds: new Set(), borrowedWorkIds: new Set(), userWorkStatus: new Map(),
     playStateCounts: { wishlist: 0, playing: 0, completed: 0, dropped: 0 },
     busy: false, pendingAction: null, error: null, overlaySeq: 0, lastSyncAt: null,
@@ -392,9 +399,29 @@ export function createSessionController(initialConfig = {}) {
     state.overlaySeq += 1;
   }
 
-  const ctxOpts = () => ({ taxonById: catalogCtx.taxonById });
+  const ctxOpts = () => ({ taxonById: catalogCtx.taxonById, isFullCatalog: catalogCtx.isFullCatalog !== false });
   const applyGuestToCatalog = () =>
     applyOverlayResult(stripCuratorBake(catalogCtx.catalog, catalogCtx.workById, catalogCtx.seriesList, { ...ctxOpts(), fullScan: true }));
+
+  function setCatalogContext(nextCatalogCtx) {
+    if (nextCatalogCtx) catalogCtx = nextCatalogCtx;
+  }
+
+  function reapplyToCatalog(nextCatalogCtx = null) {
+    if (nextCatalogCtx) catalogCtx = nextCatalogCtx;
+    if (!catalogCtx?.workById) return getSessionState();
+    if (state.mode === "authenticated") {
+      applyPayloadToCatalog(state.overlayPayload || {}, isOwner());
+    } else if (state.mode === "preview_steam" && state.overlayPayload) {
+      applyPayloadToCatalog(state.overlayPayload, false);
+    } else if (state.mode === "viewing_public_profile" && state.publicProfileOverlay) {
+      applyPayloadToCatalog(state.publicProfileOverlay, false);
+    } else {
+      applyGuestToCatalog();
+    }
+    emit();
+    return getSessionState();
+  }
 
   const applyPayloadToCatalog = (payload, useOwnerVault = false) => {
     const normalized = normalizeOverlayPayload(payload);
@@ -440,12 +467,28 @@ export function createSessionController(initialConfig = {}) {
 
   function clearAuthCredentials() {
     storage.remove(TOKEN_STORAGE_KEY);
+    storage.remove(ROLE_HINT_KEY);
     state.token = null;
     state.user = null;
     state.overlayPayload = null;
     state.ownerVaultWorks = null;
     state.ownerVaultCollection = null;
     state.lastSyncAt = null;
+  }
+
+  function prefetchAuth() {
+    const token = state.token || storage.get(TOKEN_STORAGE_KEY);
+    if (!token) return null;
+    const roleHint = storage.get(ROLE_HINT_KEY);
+    const mePromise = requestWorker("/v1/me", { auth: true, tokenOverride: token });
+    const overlayPromise = requestWorker("/v1/me/overlay", { auth: true, tokenOverride: token });
+    const vaultPromise = roleHint === "owner" && !state.ownerVaultWorks
+      ? fetchOwnerVaultJson({ apiBase, fetchImpl, timeoutMs, vaultKey: "owner_works_v1", bearer: token }).catch(() => null)
+      : null;
+    // Prevent unhandled rejection noise if caller exits early
+    mePromise.catch(() => {});
+    overlayPromise.catch(() => {});
+    return { token, mePromise, overlayPromise, vaultPromise };
   }
 
   function getLoginUrl(provider = "steam", returnTo = "") {
@@ -457,7 +500,7 @@ export function createSessionController(initialConfig = {}) {
     return `${apiBase}/v1/auth/${safeProvider}/login${target ? `?return_to=${encodeURIComponent(target)}` : ""}`;
   }
 
-  async function hydrateAuthenticatedUser(token, userObj, overlayData, epoch) {
+  async function hydrateAuthenticatedUser(token, userObj, overlayData, epoch, prefetchedVault = null) {
     if (epoch !== authEpoch) return false;
     let vault = null;
     if (userObj?.role === "owner") {
@@ -465,9 +508,11 @@ export function createSessionController(initialConfig = {}) {
         vault = state.ownerVaultWorks;
       } else {
         try {
-          vault = await fetchOwnerVaultJson({
-            apiBase, fetchImpl, timeoutMs, vaultKey: "owner_works_v1", bearer: token,
-          });
+          vault = prefetchedVault
+            ? await prefetchedVault
+            : await fetchOwnerVaultJson({
+                apiBase, fetchImpl, timeoutMs, vaultKey: "owner_works_v1", bearer: token,
+              });
         } catch {
           vault = null;
         }
@@ -482,10 +527,12 @@ export function createSessionController(initialConfig = {}) {
     state.overlayPayload = normalized;
     state.previewSteam = null;
     state.publicProfile = null;
+    state.publicProfileOverlay = null;
     state.savedBaseSession = null;
     state.mode = "authenticated";
     state.lastSyncAt = overlayData?.updated_ts ?? state.ownerVaultWorks?.updated ?? null;
     storage.set(TOKEN_STORAGE_KEY, token);
+    storage.set(ROLE_HINT_KEY, userObj?.role === "owner" ? "owner" : "user");
     return true;
   }
 
@@ -516,7 +563,7 @@ export function createSessionController(initialConfig = {}) {
     }
     const storedToken = storage.get(TOKEN_STORAGE_KEY);
     if (storedToken) {
-      try { await restoreAuthenticatedSession(storedToken); } catch (err) {
+      try { await restoreAuthenticatedSession(storedToken, options.prefetchedAuth || null); } catch (err) {
         if (err?.code === "UNAUTHORIZED") {
           clearAuthCredentials();
           applyGuestToCatalog();
@@ -524,7 +571,7 @@ export function createSessionController(initialConfig = {}) {
         }
       }
     }
-    const publicHandle = parsePublicProfileHash(rawHash);
+    const publicHandle = options.skipPublicHash ? null : parsePublicProfileHash(rawHash);
     if (publicHandle) {
       try { await viewPublicProfile(publicHandle); } catch { /* state.error populated */ }
     }
@@ -532,10 +579,18 @@ export function createSessionController(initialConfig = {}) {
     return getSessionState();
   }
 
+  function cancelPendingView() {
+    viewSeq += 1;
+  }
+
+  function hasStoredAuthToken() {
+    return Boolean(storage.get(TOKEN_STORAGE_KEY));
+  }
+
   function enterGuestMode() {
     authEpoch += 1;
     viewSeq += 1;
-    state.publicProfile = state.savedBaseSession = state.previewSteam = state.error = null;
+    state.publicProfile = state.publicProfileOverlay = state.savedBaseSession = state.previewSteam = state.overlayPayload = state.lastSyncAt = state.error = null;
     state.mode = "guest";
     applyGuestToCatalog();
     emit();
@@ -566,8 +621,10 @@ export function createSessionController(initialConfig = {}) {
         });
       }
       if (seq !== viewSeq) return getSessionState();
+      if (state.token && state.mode !== "guest") clearAuthCredentials();
       const { normalized } = applyPayloadToCatalog({ owned_steam: cached.appIds, updated_ts: cached.updatedTs }, false);
       state.publicProfile = null;
+      state.publicProfileOverlay = null;
       state.savedBaseSession = null;
       state.overlayPayload = normalized;
       state.previewSteam = {
@@ -583,17 +640,18 @@ export function createSessionController(initialConfig = {}) {
     });
   }
 
-  async function restoreAuthenticatedSession(tokenOverride = null) {
+  async function restoreAuthenticatedSession(tokenOverride = null, prefetchedAuth = null) {
     const token = tokenOverride || state.token || storage.get(TOKEN_STORAGE_KEY);
     if (!token) throw new SessionHttpError("尚未登录.", { code: "UNAUTHORIZED", status: 401 });
     const epoch = authEpoch;
     return runAction("restore_auth", async () => {
       try {
+        const usePre = prefetchedAuth && prefetchedAuth.token === token;
         const [meData, overlayData] = await Promise.all([
-          requestWorker("/v1/me", { auth: true, tokenOverride: token }),
-          requestWorker("/v1/me/overlay", { auth: true, tokenOverride: token }),
+          usePre ? prefetchedAuth.mePromise : requestWorker("/v1/me", { auth: true, tokenOverride: token }),
+          usePre ? prefetchedAuth.overlayPromise : requestWorker("/v1/me/overlay", { auth: true, tokenOverride: token }),
         ]);
-        await hydrateAuthenticatedUser(token, meData?.user || meData, overlayData, epoch);
+        await hydrateAuthenticatedUser(token, meData?.user || meData, overlayData, epoch, usePre ? prefetchedAuth.vaultPromise : null);
         return getSessionState();
       } catch (err) {
         if (err?.code === "UNAUTHORIZED" && epoch === authEpoch) {
@@ -658,8 +716,9 @@ export function createSessionController(initialConfig = {}) {
           lastSyncAt: state.lastSyncAt,
         };
       }
-      const { res } = applyPayloadToCatalog(data, false);
+      const { normalized, res } = applyPayloadToCatalog(data, false);
       const profile = data.profile || data.user || {};
+      state.publicProfileOverlay = normalized;
       state.publicProfile = {
         handle: profile.handle || handle,
         display_name: profile.display_name || handle,
@@ -667,6 +726,7 @@ export function createSessionController(initialConfig = {}) {
         owned_count: res.userOwnedWorkIds.size,
         updated_ts: data.updated_ts ?? null,
       };
+      state.lastSyncAt = data.updated_ts ?? null;
       state.mode = "viewing_public_profile";
       return getSessionState();
     });
@@ -677,6 +737,7 @@ export function createSessionController(initialConfig = {}) {
     viewSeq += 1;
     const base = state.savedBaseSession;
     state.publicProfile = null;
+    state.publicProfileOverlay = null;
     state.savedBaseSession = null;
     state.error = null;
     if (base?.mode === "authenticated") {
@@ -821,30 +882,26 @@ export function createSessionController(initialConfig = {}) {
     authEpoch += 1;
     viewSeq += 1;
     const activeToken = state.token || state.savedBaseSession?.token || storage.get(TOKEN_STORAGE_KEY);
-    state.busy = true;
-    state.pendingAction = "logout";
+    // Clear local session & catalog ownership immediately so weak network never keeps private state visible.
+    clearAuthCredentials();
+    state.previewSteam = null;
+    state.publicProfile = null;
+    state.publicProfileOverlay = null;
+    state.savedBaseSession = null;
+    state.mode = "guest";
     state.error = null;
+    applyGuestToCatalog();
     emit();
-    try {
-      if (activeToken) {
-        await requestWorker("/v1/auth/logout", { method: "POST", body: {}, tokenOverride: activeToken }).catch(() => {});
-      }
-    } finally {
-      clearAuthCredentials();
-      state.previewSteam = null;
-      state.publicProfile = null;
-      state.savedBaseSession = null;
-      state.mode = "guest";
-      applyGuestToCatalog();
-      state.busy = false;
-      state.pendingAction = null;
-      emit();
+    if (activeToken) {
+      void requestWorker("/v1/auth/logout", { method: "POST", body: {}, tokenOverride: activeToken }).catch(() => {});
     }
     return getSessionState();
   }
 
   return {
-    configure, init, getSessionState, onSessionChange, isGuest, isOwner, isReadOnlyProfile, canMutateCollection,
+    configure, init, setCatalogContext, reapplyToCatalog, prefetchAuth,
+    cancelPendingView, hasStoredAuthToken,
+    getSessionState, onSessionChange, isGuest, isOwner, isReadOnlyProfile, canMutateCollection,
     getDisplayBadge, getLoginUrl, loadOwnerCollection,
     getAuthToken: () => state.token,
     getWorkStatus: wid => state.userWorkStatus.get(wid) || null,
@@ -861,6 +918,9 @@ export function createSessionController(initialConfig = {}) {
 export const defaultSession = createSessionController();
 export const configureSession = (...a) => defaultSession.configure(...a);
 export const initSession = (...a) => defaultSession.init(...a);
+export const prefetchAuth = () => defaultSession.prefetchAuth();
+export const cancelPendingView = () => defaultSession.cancelPendingView();
+export const hasStoredAuthToken = () => defaultSession.hasStoredAuthToken();
 export const getSessionState = () => defaultSession.getSessionState();
 export const onSessionChange = fn => defaultSession.onSessionChange(fn);
 export const isGuest = () => defaultSession.isGuest();

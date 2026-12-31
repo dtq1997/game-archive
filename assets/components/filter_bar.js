@@ -2,7 +2,7 @@ import { activeRegion, GLOBAL_REGIONS_LIST } from "../core/regions.js";
 import { CATALOG, FACET_BY_ID, TAXON_BY_ID, TAXON_CHILDREN, GAME_SERIES_LIST, GAME_SERIES_BY_ID } from "../core/data.js";
 import { esc, fmtNum, normSearch, OFFER_KIND_LABELS, SHARE_LABELS } from "../core/format.js";
 import { FACET_CHIP_LABELS } from "../core/fields.js";
-import { change, current, layoutOf, path } from "../core/router.js";
+import { change, current, layoutOf, path, routeOf } from "../core/router.js";
 import { parseFacetsFromParams, splitCsvSet } from "../core/filter.js";
 import { icon, searchInput, select } from "./ui.js";
 import { defaultSavedViews, cleanQueryString } from "../core/saved_views.js";
@@ -167,7 +167,7 @@ function drawer(ctx, labs, p, active) {
   const context = ["reg", "mode", "layout", "id", "tier", "duty"];
   if (view === "person") context.push("dept", "role", "scope");
   const keep = Object.fromEntries([...p].filter(([k]) => context.includes(k)));
-  const reset = path(view, keep);
+  const reset = path(routeOf(ctx), keep);
   const fieldsHtml = Object.entries(labs).map(([key, v]) => key === "tag" ? tagField(p) : field(p, key, v)).join("");
   return `<details class="drawer"><summary>${icon("filter")}筛选${active ? " (" + active + ")" : ""}</summary>
     <div class="drawer-body"><div class="drawer-head">${searchInput(p, "在结果中搜索")}<a href="${esc(reset)}">重置</a></div>

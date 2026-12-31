@@ -83,8 +83,7 @@ export async function render(ctx) {
   const facts = [companyCountry(c.cc), c.fy && c.fy + " 年成立", c.cy && c.cy + " 年停业", !guest && all.length && `已拥有 <b>${fmtNum(owned)} / ${fmtNum(all.length)}</b> 部`,
     c.qid && external("https://www.wikidata.org/wiki/" + c.qid, "Wikidata")];
   const media = entityMediaSlot(c.img, c.imgk || "l", c.zh || c.n);
-  const era = c.fy ? (c.cy ? `${c.fy}–${c.cy}` : `${c.fy} 年至今`) : (c.cy ? `至 ${c.cy} 年` : "");
-  const eyebrow = line("游戏厂商", companyCountry(c.cc), era);
+  const eyebrow = "游戏厂商";
   const honorsHtml = entityHonors("厂商荣誉", c.aw);
   const header = back("companies", "厂商目录") + profile(c.zh || c.n, c.zh && c.n, facts, entityBio(c.bio, c.bio_l) + family, media, { eyebrow, cls: "profile-company" }) + honorsHtml + connections("合作创作者", c.ppl, "person");
   const reset = p.has("duty") || p.has("own") || p.has("deal") ? `<a href="${esc(change(ctx, { duty: null, own: null, deal: null }))}">清除筛选</a>` : "";

@@ -213,6 +213,12 @@ function getOfferIndex(workById) {
   return index;
 }
 
+export function markDirtyWork(workById, work) {
+  if (!workById || !work) return;
+  const tracked = dirtyWorksByMap.get(workById);
+  if (tracked) tracked.dirty.push(work);
+}
+
 /**
  * Strip all personal ownership fields from in-memory catalog objects to produce
  * a pure public encyclopedia state (`guest`). Runs in <= 15 ms on 140k+ works.
@@ -663,8 +669,18 @@ export function applyOwnerVaultWorks(catalog, workById, seriesList, vaultPayload
     recordDirtyWorks(workById, touchedWorks);
   }
 
+  const isFull = options.isFullCatalog !== false;
   const userOwnedWorkIds = new Set();
   const borrowedWorkIds = new Set();
+  if (Array.isArray(vaultPayload?.works)) {
+    for (const row of vaultPayload.works) {
+      if (!Array.isArray(row) || !Array.isArray(row[1])) continue;
+      for (const v of row[1]) {
+        if (v?.[8] === "owned") userOwnedWorkIds.add(row[0]);
+        else if (v?.[8] === "borrowed_family") borrowedWorkIds.add(row[0]);
+      }
+    }
+  }
   for (const w of touchedWorks) {
     w.ownVers = w.vers.filter(v => v[8] === "owned");
     w.borrowedVers = w.vers.filter(v => v[8] === "borrowed_family");
@@ -676,7 +692,11 @@ export function applyOwnerVaultWorks(catalog, workById, seriesList, vaultPayload
   if (catalog?.stats && vaultPayload?.stats) {
     Object.assign(catalog.stats, vaultPayload.stats);
   }
-  const stats = recomputeStatsFromOwned(catalog, workById, userOwnedWorkIds);
+  const stats = isFull
+    ? recomputeStatsFromOwned(catalog, workById, userOwnedWorkIds)
+    : (catalog?.stats
+      ? (catalog.stats.owned_works = Math.max(catalog.stats.owned_works || 0, userOwnedWorkIds.size), { ...catalog.stats })
+      : {});
   const { userWorkStatus, playStateCounts } = parseWorkStatuses(extraOverlay?.work_status, catalog);
 
   return {

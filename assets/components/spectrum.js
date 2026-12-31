@@ -289,21 +289,24 @@ export function honorHexagon(awardRows) {
   if (activeAxes.length < 3) return "";
 
   const maxNoms = Math.max(2, ...HEX_AXES.map(([k]) => stats[k].noms));
-  const cx = 132, cy = 112, R = 74;
+  const cx = 142, cy = 114, R = 74;
   const pt = (idx, ratio) => {
     const ang = (-Math.PI / 2) + (idx * Math.PI * 2) / 6;
     return [cx + Math.cos(ang) * R * ratio, cy + Math.sin(ang) * R * ratio];
   };
+  const diamondPts = (x, y, r) =>
+    `${x.toFixed(1)},${(y - r).toFixed(1)} ${(x + r).toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${(y + r).toFixed(1)} ${(x - r).toFixed(1)},${y.toFixed(1)}`;
   const scaleVal = v => (v <= 0 ? 0.08 : 0.24 + 0.76 * (Math.log1p(v) / Math.log1p(maxNoms)));
 
-  const gridRings = [0.33, 0.66, 1].map(f => {
+  const gridRings = [1, 0.66, 0.33].map(f => {
     const pts = HEX_AXES.map((_, i) => pt(i, f).map(n => n.toFixed(1)).join(",")).join(" ");
-    return `<polygon points="${pts}" class="hex-ring"/>`;
+    return `<polygon points="${pts}" class="hex-ring${f === 1 ? " is-outer" : ""}"/>`;
   }).join("");
   const spokes = HEX_AXES.map((_, i) => {
     const [x, y] = pt(i, 1);
     return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" class="hex-spoke"/>`;
   }).join("");
+  const centerPin = `<polygon points="${diamondPts(cx, cy, 2.2)}" class="hex-center"/>`;
   const nomPts = HEX_AXES.map(([k], i) => pt(i, scaleVal(stats[k].noms)).map(n => n.toFixed(1)).join(",")).join(" ");
   const winPts = HEX_AXES.map(([k], i) => pt(i, stats[k].wins > 0 ? scaleVal(stats[k].wins) : 0.08).map(n => n.toFixed(1)).join(",")).join(" ");
   const anyWins = HEX_AXES.some(([k]) => stats[k].wins > 0);
@@ -312,27 +315,29 @@ export function honorHexagon(awardRows) {
     if (!stats[k].noms) return "";
     const [nx, ny] = pt(i, scaleVal(stats[k].noms));
     const [wx, wy] = pt(i, scaleVal(stats[k].wins));
-    return `<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="2.6" class="hex-dot-nom"/>`
-      + (stats[k].wins > 0 ? `<circle cx="${wx.toFixed(1)}" cy="${wy.toFixed(1)}" r="3.2" class="hex-dot-win"/>` : "");
+    return `<polygon points="${diamondPts(nx, ny, 3.4)}" class="hex-node-nom"/>`
+      + (stats[k].wins > 0
+        ? `<polygon points="${diamondPts(wx, wy, 6.6)}" class="hex-halo-win"/><polygon points="${diamondPts(wx, wy, 3.6)}" class="hex-node-win"/>`
+        : "");
   }).join("");
 
   const labels = HEX_AXES.map(([k, lbl], i) => {
     const [lx, ly] = pt(i, 1.24);
     const anchor = i === 0 || i === 3 ? "middle" : i < 3 ? "start" : "end";
-    const dy = i === 0 ? -2 : i === 3 ? 10 : 4;
+    const dy = i === 0 ? -3 : i === 3 ? 11 : 4;
     const hit = stats[k].noms > 0;
     return `<text x="${lx.toFixed(1)}" y="${(ly + dy).toFixed(1)}" text-anchor="${anchor}" class="hex-lbl${hit ? " is-hit" : ""}">${esc(lbl)}</text>`;
   }).join("");
 
   const summaryRows = HEX_AXES.filter(([k]) => stats[k].noms > 0).map(([k, lbl]) => {
     const { wins, noms } = stats[k];
-    const cnt = wins ? `入围 ${noms} 次 · 获奖 ${wins} 次` : `入围 ${noms} 次`;
+    const cnt = wins ? `入围 ${noms} 次 · <b class="hex-win-cnt">获奖 ${wins} 次</b>` : `入围 ${noms} 次`;
     return `<div class="hex-stat-item"><span>${esc(lbl)}</span><strong>${cnt}</strong></div>`;
   }).join("");
 
   return `<div class="honor-hex-wrap" aria-label="获奖领域分布">
-    <svg class="honor-hex-svg" viewBox="0 0 264 224" width="264" height="224" role="img" aria-label="各奖项领域的入围及获奖分布图">
-      ${gridRings}${spokes}
+    <svg class="honor-hex-svg" viewBox="0 0 284 228" width="284" height="228" role="img" aria-label="各奖项领域的入围和获奖分布图">
+      ${gridRings}${spokes}${centerPin}
       <polygon points="${nomPts}" class="hex-poly-nom"/>
       ${anyWins ? `<polygon points="${winPts}" class="hex-poly-win"/>` : ""}
       ${dots}${labels}

@@ -106,7 +106,7 @@ function group(key,rows,q,expanded) {
 
 export function initSearch() {
   const dialog = document.querySelector("#search");
-  dialog.innerHTML = `<div class="dialog-search">${icon("search")}<input type="search" placeholder="搜索游典" aria-label="搜索游典" autocomplete="off" autofocus><button aria-label="关闭搜索">Esc</button></div><div role="listbox" id="hits"></div><div class="keys">↑ ↓　选择　　 ↵　打开</div>`;
+  dialog.innerHTML = `<div class="dialog-search">${icon("search")}<input type="search" placeholder="搜索游典" aria-label="搜索游典" autocomplete="off" autofocus><button type="button" aria-label="关闭搜索">Esc</button></div><div role="listbox" id="hits"></div><div class="keys"><span>↑ ↓ 选择</span><span>↵ 打开</span></div>`;
   const input = dialog.querySelector("input"), hits = dialog.querySelector("#hits");
   let selected = 0, options = [], linked, lastQuery, expanded=false, allEntries, loading=false, failed=false;
   function mark(scroll=false) {
@@ -147,7 +147,7 @@ export function initSearch() {
     if (expanded) return html || '<p class="notice">全库未找到结果</p>';
     if (!html && !failed && !loading) includeNovels();
     const hint = failed ? "视觉小说库读取失败, 点击重试" : loading ? "正在检索视觉小说库…" : "同时检索视觉小说库";
-    return html+`<button class="vn-search" ${loading?"disabled":""}>${hint}</button>`;
+    return html+`<button type="button" class="vn-search" ${loading?"disabled":""}>${hint}</button>`;
   }
   function update() {
     const q = input.value.trim();
@@ -161,8 +161,15 @@ export function initSearch() {
     selected = Math.max(0,options.findIndex(a=>a.getAttribute("href")===active));
     mark(!!active);
   }
+  function closeDialog() {
+    if (typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+  }
   async function open() {
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      if (typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }
     input.value = "";
     input.focus();
     expanded = failed = false;
@@ -178,13 +185,13 @@ export function initSearch() {
   input.oninput = update;
   dialog.onclick = e => {
     if (e.target.closest(".vn-search")) includeNovels();
-    else if (e.target===dialog || e.target.closest("button,a")) dialog.close();
+    else if (e.target===dialog || e.target.closest("button,a")) closeDialog();
   };
   document.addEventListener("click",e=>{if (e.target.closest("#open-search")) open();});
   document.addEventListener("keydown",e=>{
     if (e.isComposing) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==="k") { e.preventDefault(); open(); return; }
-    if (dialog.open && e.key==="Escape") { e.preventDefault(); dialog.close(); return; }
+    if (dialog.open && e.key==="Escape") { e.preventDefault(); closeDialog(); return; }
     if (!dialog.open || !options.length) return;
     if (e.key==="Enter" && e.target===input) { e.preventDefault(); options[selected].click(); }
     if (["ArrowDown","ArrowUp"].includes(e.key)) {

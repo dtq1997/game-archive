@@ -119,7 +119,7 @@ export function directoryEntry(url,title,sub,meta,description="",total="") {
 }
 
 const databases = {official_site:"官方网站",wikipedia:"Wikipedia",steam_app:"Steam",wikidata:"Wikidata",igdb:"IGDB",mobygames:"MobyGames",vndb:"VNDB",bangumi:"Bangumi",pcgamingwiki:"PCGamingWiki",
-  hltb:"HowLongToBeat",vgmdb:"VGMdb",
+  hltb:"HowLongToBeat",vgmdb:"VGMdb",game_wiki:"专题百科",dice:"D.I.C.E. 奖项档案",thinky:"Thinky Games","strong-hof":"斯特朗游戏名人堂",
   steamdb:"SteamDB",opencritic:"OpenCritic",metacritic:"Metacritic",wikipedia_en:"Wikipedia",wikipedia_ja:"日文 Wikipedia",
   mobygames_person:"MobyGames",imdb_name:"IMDb",musicbrainz_artist:"MusicBrainz",vgmdb_artist:"VGMdb",vndb_staff:"VNDB",madb:"MADB"};
 export function references(rows=[],extra=[],separator=" ") {

@@ -62,12 +62,13 @@ export function lowest(w, offers = null) {
   });
   return `最低价 ${pill}`;
 }
-function updatePrices(o) {
+function updatePrices(o, root = document) {
   const selected = o.store + ":" + ext(o);
-  for (const el of document.querySelectorAll("[data-quote]")) {
+  const p = quote(o);
+  const histAny = low(p);
+  for (const el of root.querySelectorAll("[data-quote]")) {
     if (el.dataset.quote !== selected) continue;
-    const p = quote(o);
-    const hist = el.dataset.quoteNolow !== "1" && p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
+    const hist = el.dataset.quoteNolow !== "1" && p?.discPct > 0 && p?.finalVal > 0 ? histAny : null;
     el.innerHTML = renderPrice(p, {
       url: offerUrl(o, p),
       showStore: el.dataset.quoteStore === "1",
@@ -77,33 +78,61 @@ function updatePrices(o) {
       hero: el.dataset.quoteHero === "1",
     });
   }
-  for (const el of document.querySelectorAll("[data-q4]")) {
+  for (const td of root.querySelectorAll("[data-low]")) {
+    if (td.dataset.low !== selected) continue;
+    td.textContent = histAny ? fmtRegPrice(p.reg, histAny[0], false) : "";
+    if (histAny?.[2]) td.title = histAny[2];
+  }
+  for (const el of root.querySelectorAll("[data-q4]")) {
     if (el.dataset.q4.startsWith(selected + ":")) {
       const reg = el.dataset.q4.slice(selected.length + 1);
-      const p = quote(o, reg);
-      const html = quickValHtml(p);
+      const pq = quote(o, reg);
+      const html = quickValHtml(pq);
       if (html) {
         el.innerHTML = html;
         const cell = el.closest(".q4-cell");
-        const hist = p?.discPct > 0 && p?.finalVal > 0 ? low(p) : null;
-        cell?.classList.toggle("is-sale", Boolean(p?.discPct > 0));
+        const hist = pq?.discPct > 0 && pq?.finalVal > 0 ? low(pq) : null;
+        cell?.classList.toggle("is-sale", Boolean(pq?.discPct > 0));
         cell?.querySelector(".badge-low")?.remove();
-        if (hist && p.finalVal <= hist[0]) el.insertAdjacentHTML("afterend", `<i class="badge-low">史低</i>`);
-        const href = offerUrl(o, p, reg);
+        if (hist && pq.finalVal <= hist[0]) el.insertAdjacentHTML("afterend", `<i class="badge-low">史低</i>`);
+        const href = offerUrl(o, pq, reg);
         if (cell?.tagName === "A" && href) cell.href = href;
       }
     }
   }
-  const header = document.querySelector("[data-best]");
+  for (const el of root.querySelectorAll("[data-storefronts]")) {
+    if (el.dataset.storefronts !== selected) continue;
+    const html = storefronts(o, CATALOG.stores[o.store] || "商店");
+    if (html) el.outerHTML = html;
+  }
+  const header = root.querySelector("[data-best]");
   const w = header && WORK_BY_ID.get(header.dataset.best);
-  if (w) header.innerHTML = lowest(w, [o]);
+  if (w && root === document) header.innerHTML = lowest(w, [o]);
 }
 
-export function refreshWorkOfferPrices(root, w, d) {
+function matrixSnapshotNote(offers) {
+  const hasSteam = offers.some(o => o.store === "steam");
+  const snapshots = line(
+    hasSteam && LIVE?.updated_at && "Steam " + LIVE.updated_at.slice(0, 10),
+    offers.some(o => ["nintendo_eshop", "gog"].includes(o.store)) && MULTISTORE_PRICES?.updated && "GOG / Switch " + MULTISTORE_PRICES.updated
+  );
+  return snapshots ? `${REGION_META[activeRegion].name} · ${snapshots}${hasSteam && PRICE_LOWS?.since ? ` · 史低自 ${PRICE_LOWS.since} 起` : ""}` : "";
+}
+
+export function refreshWorkOfferPrices(root, w, d, opts = {}) {
   if (!root || !d?.offers?.length) return;
+  const stores = opts.allStores ? null : (opts.stores instanceof Set ? opts.stores : new Set(["gog", "nintendo_eshop"]));
+  const mOffers = opts.matrixOffers || d.offers;
   for (const o of d.offers) {
-    if (o.store === "gog" || o.store === "nintendo_eshop") updatePrices(o);
+    if (!stores || stores.has(o.store)) updatePrices(o, root);
   }
+  const q4Slot = root.querySelector("[data-q4-slot]");
+  if (q4Slot) {
+    const q4Html = quickFourRegions(mOffers);
+    if (q4Html) q4Slot.innerHTML = q4Html;
+  }
+  const noteEl = root.querySelector("[data-matrix-note]");
+  if (noteEl) noteEl.textContent = matrixSnapshotNote(mOffers);
   const header = root.querySelector("[data-best]");
   if (header && w) header.innerHTML = lowest(w, d.offers);
 }
@@ -127,7 +156,7 @@ export function storefronts(o, label = "商店页面") {
     const name = shopLabels[reg] || REGION_META[reg].name + " eShop";
     links.push(external(shopUrl(reg, id), name));
   }
-  return links.length ? `<span class="storefronts">${links.join("、")}</span>` : external(o.url, label);
+  return links.length ? `<span class="storefronts" data-storefronts="${esc(o.store + ":" + ext(o))}">${links.join("、")}</span>` : external(o.url, label);
 }
 
 const datePart = value => String(value || "").split("T")[0];
@@ -155,6 +184,7 @@ export function editionDate(o, ed, d) {
 }
 
 const columns = ["版本", "平台 / 日期", "中文", "配音", "现价", "史低", "收藏"];
+const columnClasses = ["col-ver", "col-plat", "col-cn", "col-voice", "col-price", "col-low", "col-own"];
 function platformDates(o, ed, date, currentId) {
   const systems = o?.systems || ed?.[4] || [];
   const dated = ed?.[6]?.filter(r => r[1]) || [];
@@ -174,7 +204,7 @@ function platformDates(o, ed, date, currentId) {
   }
   return [...groups].map(([day, plats]) => fmtEntry(plats, day)).join("<br>");
 }
-function row(o, ed, date, currentId) {
+function buildRowData(o, ed, date, currentId) {
   const q = o && quote(o);
   const hist = low(q);
   const label = o?.edition || ed?.[1] || o?.name;
@@ -199,9 +229,10 @@ function row(o, ed, date, currentId) {
     meta, esc(cn), esc(voice), o ? priceCell(o, q, { hideLow: true }) : "", hist ? fmtRegPrice(q.reg, hist[0], false) : "",
     guest ? "" : (ownedMark(o?.status) + (acq ? `<small>${esc(acq)}</small>` : ""))
   ];
-  const attrs = { 4: ' class="price"', 5: hist ? ` title="${esc(hist[2])}"` : "" };
-  const html = cells.map((value, i) => `<td data-label="${columns[i]}"${attrs[i] || ""}>${value}</td>`).join("");
-  return `<tr${current ? ' aria-current="page"' : ""}>${html}</tr>`;
+  const attrs = {
+    5: `${o ? ` data-low="${esc(o.store + ":" + ext(o))}"` : ""}${hist ? ` title="${esc(hist[2])}"` : ""}`,
+  };
+  return { current, cells, attrs };
 }
 function markets(offers) {
   const options = offers.filter(o => supported.includes(o.store) && ext(o)).sort((a, b) => supported.indexOf(a.store) - supported.indexOf(b.store));
@@ -252,16 +283,27 @@ export function editionMatrix(d, currentId = "") {
   if (!rows.length || rows.length === 1 && currentId === (rows[0][0]?.rid || rows[0][1]?.[0])) return "";
   const dated = rows.map(([o, e]) => [o, e, editionDate(o, e, d)]);
   dated.sort((a, b) => (a[2] || "9999").localeCompare(b[2] || "9999"));
-  const body = dated.map(([o, e, date]) => row(o, e, date, currentId)).join("");
-  const hasSteam = offers.some(o => o.store === "steam");
-  const snapshots = line(
-    hasSteam && LIVE?.updated_at && "Steam " + LIVE.updated_at.slice(0, 10),
-    offers.some(o => ["nintendo_eshop", "gog"].includes(o.store)) && MULTISTORE_PRICES?.updated && "GOG / Switch " + MULTISTORE_PRICES.updated
-  );
-  const note = snapshots ? `${REGION_META[activeRegion].name} · ${esc(snapshots)}${hasSteam && PRICE_LOWS?.since ? ` · 史低自 ${esc(PRICE_LOWS.since)} 起` : ""}` : "";
-  const heading = columns.map(c => `<th scope="col">${c}</th>`).join("");
+  const rowObjs = dated.map(([o, e, date]) => buildRowData(o, e, date, currentId));
+  const guest = isGuest();
+  const hasSupportedOffer = offers.some(o => supported.includes(o.store));
+  const activeCols = [0, 1, 2, 3, 4, 5, 6].filter(i => {
+    if (i === 0 || i === 1 || i === 4) return true;
+    if (i === 6 && guest) return false;
+    if (i === 5 && !PRICE_LOWS && hasSupportedOffer) return true;
+    return rowObjs.some(r => Boolean(r.cells[i]));
+  });
+  const body = rowObjs.map(({ current, cells, attrs }) => {
+    const tds = activeCols.map(i => {
+      const cls = i === 4 ? `price ${columnClasses[i]}` : columnClasses[i];
+      return `<td data-label="${columns[i]}" class="${cls}"${attrs[i] || ""}>${cells[i]}</td>`;
+    }).join("");
+    return `<tr${current ? ' aria-current="page"' : ""}>${tds}</tr>`;
+  }).join("");
+  const note = matrixSnapshotNote(offers);
+  const heading = activeCols.map(i => `<th scope="col" class="${columnClasses[i]}">${columns[i]}</th>`).join("");
+  const q4Block = currentId ? "" : `<div class="quick-4reg-slot" data-q4-slot="1">${quickFourRegions(offers)}</div>${markets(offers)}`;
   return section("各平台版本", `<table class="matrix"><thead><tr>${heading}</tr></thead><tbody>${body}</tbody></table>
-    ${note ? `<p class="muted">${note}</p>` : ""}${currentId ? "" : quickFourRegions(offers) + markets(offers)}`);
+    <p class="muted" data-matrix-note="1">${esc(note)}</p>${q4Block}`);
 }
 export const releaseMarkets = (r, offer) => markets([{ store: r.store, ext: r.extId, rid: r.id, saleCode: r.saleCode, edition: r.name, nsuids: offer?.nsuids }]);
 

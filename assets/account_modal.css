@@ -26,7 +26,7 @@
 .acct-chip-caret { color: var(--soft); font-size: 11px; }
 
 .acct-menu {
-  position: absolute; top: calc(100% + 8px); right: 0; z-index: 50; width: 236px; padding: 6px;
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; width: 236px; padding: 6px;
   background: var(--surface, #fffefa); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 12px 30px rgb(20 35 30 / 13%); display: flex; flex-direction: column; gap: 2px;
 }
@@ -60,17 +60,19 @@
 
 /* 3. Modal Dialogs (Auth + Manage) */
 .acct-dialog {
-  width: min(580px, 92vw); max-height: 86dvh; margin: 7vh auto 0; padding: 0;
+  max-width: none;
+  width: min(580px, 92vw); max-height: 86vh; max-height: 86dvh; margin: 7vh auto 0; padding: 0;
   border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #fffefa); color: var(--ink);
   box-shadow: 0 20px 50px rgb(18 30 26 / 20%); overflow: hidden;
 }
+.acct-dialog[open] { display: flex; flex-direction: column; }
 .acct-dialog::backdrop { background: rgb(20 30 28 / 32%); }
 .acct-dialog-head {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 18px 24px 15px; border-bottom: 1px solid var(--line);
 }
 .acct-dialog-head h2 { font-family: var(--serif); font-size: 21px; line-height: 1.3; color: var(--ink); }
-.acct-close-btn { width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 6px; color: var(--soft); font-size: 14px; flex: none; }
+.acct-close-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 6px; color: var(--soft); font-size: 14px; flex: none; }
 .acct-close-btn:hover { border-color: var(--green); color: var(--green); }
 
 .acct-dialog-tabs { display: flex; gap: 20px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--wash); }
@@ -78,7 +80,7 @@
 .acct-dialog-tabs button[aria-selected="true"] { color: var(--green); font-weight: 600; }
 .acct-dialog-tabs button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--green); }
 
-.acct-dialog-body { padding: 20px 24px 24px; overflow: auto; max-height: calc(86dvh - 96px); display: flex; flex-direction: column; gap: 14px; }
+.acct-dialog-body { padding: 20px 24px 24px; flex: 1 1 auto; min-height: 0; max-height: none; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
 .acct-alert { padding: 10px 12px; border: 1px solid #e6c5bf; border-radius: 6px; background: #fdf4f2; color: #8f352a; font-size: 13px; }
 .acct-privacy-note { font-size: 12.5px; line-height: 1.6; }
 
@@ -185,6 +187,10 @@
 .playlist-chip { padding: 5px 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface, #fffefa); font-size: 13px; color: var(--soft); }
 .playlist-chip.is-active { border-color: var(--green); background: #edf6f3; color: var(--green); font-weight: 600; }
 
+@media (max-width: 960px) {
+  .acct-slot { position: static; }
+  .acct-menu { top: calc(100% + 6px); right: 5%; z-index: 120; max-width: calc(100vw - 24px); }
+}
 @media (max-width: 900px) {
   .coll-guest-grid { grid-template-columns: 1fr; }
 }
@@ -192,7 +198,11 @@
   .acct-dialog { width: 94vw; margin-top: 4vh; }
   .acct-dialog-head, .acct-dialog-body { padding-inline: 16px; }
   .acct-inline-form { flex-direction: column; }
-  .coll-guest-card { padding: 22px 18px; }
+  .coll-guest-card { padding: 16px 14px; }
+  .coll-guest-lead { font-size: 14px; line-height: 1.65; margin-bottom: 16px; }
+  .coll-guest-grid { gap: 12px; }
+  .coll-guest-tier { padding: 14px; gap: 8px; }
+  .coll-guest-tier h2 { font-size: 16.5px; }
   .acct-chip-name { max-width: 92px; }
   .wc-rating { margin-left: 0; }
 }

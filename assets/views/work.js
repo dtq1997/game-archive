@@ -1,5 +1,9 @@
-import { CATALOG, confirmedOffers, resolveWorks, WORK_BY_ID, entity, companies, json, fetchJson, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId, ensureSeries, commercialPrices, MULTISTORE_PRICES } from "../core/data.js";
-import { detailPrices, EDGE, priceNote } from "../core/regional.js";
+import {
+  CATALOG, confirmedOffersSync, resolveWorks, WORK_BY_ID, entity, companies, getLoadedCompanies,
+  creditsMeta, fetchJson, TAXON_BY_NUM, GAME_SERIES_BY_ID, makeReleaseId, ensureSeries,
+  commercialPrices, MULTISTORE_PRICES, priceLows, PRICE_LOWS, steamBundles, BUNDLE_PRICE_MAP,
+} from "../core/data.js";
+import { refreshRegionalDetailPrices, EDGE, upsertPriceNote } from "../core/regional.js";
 import { activeRegion } from "../core/regions.js";
 import { getSteamRegionInfo, getMultiStoreOfferInfo, low } from "../core/prices.js";
 import { to, change } from "../core/router.js";
@@ -29,6 +33,17 @@ function firstPlatforms(w, d) {
     const dated = (ed[6] || []).filter(r => r[1]);
     if (dated.length) systems.push(...dated.filter(r => r[1].startsWith(first)).map(r => r[0]));
     else if (ed[2] === "original" && ed[3]?.startsWith(first)) systems.push(...ed[4] || []);
+  }
+  if (!systems.length && first !== year) {
+    for (const ed of d.editions || []) {
+      const dated = (ed[6] || []).filter(r => r[1]);
+      if (dated.length) systems.push(...dated.filter(r => r[1].startsWith(year)).map(r => r[0]));
+      else if (ed[2] === "original" && ed[3]?.startsWith(year)) systems.push(...ed[4] || []);
+    }
+  }
+  if (!systems.length) {
+    const orig = (d.editions || []).find(ed => ed[2] === "original");
+    if (orig?.[4]?.length) systems.push(...orig[4]);
   }
   return unique(systems);
 }
@@ -82,12 +97,13 @@ function workHeader(w, d, offer) {
     playerParts && `<span>${playerParts}</span>`,
     prizes && `<span class="${w.wins ? "rep-honor" : ""}">${esc(prizes)}</span>`,
   ].filter(Boolean).join("");
+  const origLine = line(original, shortPlatforms(platforms));
   const collBar = renderWorkCollectionBar(w.id, defaultSession, { ownedVers: w.ownVers });
   return `<header class="hero${backdrop ? " has-backdrop" : ""}">${backdrop}${cover(w.cov, w.title, true)}<div class="hero-body">
     <p class="eyebrow">${eyebrow}</p>
-    <h1>${esc(w.title)}</h1><p class="original">${esc(line(original, w.year, shortPlatforms(platforms)))}</p>
-    <div class="hero-tags">${links.join("")}</div>
-    <div class="reputation">${repItems}</div>
+    <h1>${esc(w.title)}</h1>${origLine ? `<p class="original">${esc(origLine)}</p>` : ""}
+    ${links.length ? `<div class="hero-tags">${links.join("")}</div>` : ""}
+    ${repItems ? `<div class="reputation">${repItems}</div>` : ""}
     <div class="status">${ownership ? `<span>${ownership}</span>` : ""}${price}</div>
     ${collBar}
     </div></header>`;
@@ -95,12 +111,20 @@ function workHeader(w, d, offer) {
 
 export function related(d) {
   const series = (d.series || []).map(([id, name]) => {
-    const s = GAME_SERIES_BY_ID.get(id);
+    const mini = d.series_mini?.[id];
+    const s = mini
+      ? { works: mini.map(([wid, title, yr]) => [wid, 0, null, title, yr]) }
+      : GAME_SERIES_BY_ID.get(id);
     return s ? `<h3><a href="${to("series", id)}">${esc(name)}</a></h3>${timeline(s, d.id)}` : "";
   });
   const info = new Map((d.rel_works || []).map(r => [r.id, r]));
   const rels = (d.rels || []).map(([id, title, rel, dir]) => {
-    const type = REL_LABELS[rel]?.[dir] || ({ spiritual_successor: ["精神前作", "精神续作"], same_universe: ["同一世界观", "同一世界观"] })[rel]?.[dir];
+    const type = REL_LABELS[rel]?.[dir] || ({
+      spiritual_successor: ["精神前作", "精神续作"],
+      spiritual_successor_of: ["精神前作", "精神续作"],
+      same_universe: ["同一世界观", "同一世界观"],
+      same_universe_as: ["同一世界观", "同一世界观"],
+    })[rel]?.[dir];
     if (!type) return "";
     const r = info.get(id);
     const extra = line(r?.yr, shortPlatforms(r?.plats), r?.w && "获奖 " + r.w + " 次");
@@ -167,28 +191,17 @@ export function addons(d, currentId = "") {
 
 async function credits(wid) {
   try {
-    const data = await entity("credits", wid);
+    const [data, meta] = await Promise.all([entity("credits", wid), creditsMeta()]);
     if (!data || ![data.k, data.c, data.v].some(rows => rows?.length)) return "";
-    return creditsPanel(data, await json("people/index"));
+    return creditsPanel(data, meta);
   } catch (error) {
-    return `<p class="muted" role="alert">制作人员名单暂时无法加载，请稍后刷新重试。</p>`;
+    return `<p class="muted" role="alert">制作人员名单暂时无法加载, 请稍后刷新重试.</p>`;
   }
-}
-
-async function facts(d, w) {
-  if (!needsCompanyIndex(d)) return infobox(d, w);
-  let index;
-  try {
-    index = await companies();
-  } catch (error) {
-    console.warn("厂商链接读取失败", error);
-  }
-  return infobox(d, w, index);
 }
 
 const ccuCache = new Map();
 
-export async function loadWorkCcu(main) {
+export async function loadWorkCcu(main, isStale = () => false) {
   const slot = main.querySelector("[data-ccu-aid]");
   if (!slot) return;
   const aid = slot.dataset.ccuAid;
@@ -205,7 +218,7 @@ export async function loadWorkCcu(main) {
       return;
     }
   }
-  if (ccu > 0 && slot.isConnected) {
+  if (ccu > 0 && slot.isConnected && !isStale()) {
     slot.innerHTML = `<span class="live-ccu-badge"><span class="live-ccu-dot"></span>Steam 当前在线 ${fmtNum(ccu)} 人</span>`;
   }
 }
@@ -222,19 +235,123 @@ function nsoBanner(d, w) {
   return `<div class="nso-banner" aria-label="Switch 会员经典库收录"><strong>Switch 会员经典库</strong><div class="nso-items">${items}</div></div>`;
 }
 
+let workRenderSeq = 0;
 let lastRenderedWork = null;
 
-export async function hydrateWorkMultiStorePrices(main, ctx) {
+export function refreshWorkLive(main, ctx) {
   const snap = lastRenderedWork;
-  if (!snap || !main?.isConnected) return;
-  if (MULTISTORE_PRICES?.updated) return;
-  if (!snap.d.offers.some(o => o.store === "gog" || o.store === "nintendo_eshop")) return;
-  await commercialPrices(ctx);
-  if (!main.isConnected || main.dataset.hash !== snap.hash) return;
-  refreshWorkOfferPrices(main, snap.w, snap.d);
-  const existingNote = main.querySelector(".hero .status .price-note");
-  if (existingNote) existingNote.remove();
-  priceNote(main, ctx);
+  if (!snap || !main?.isConnected || main.dataset.view !== "work" || main.dataset.hash !== snap.hash || location.hash !== snap.hash) return;
+  refreshWorkOfferPrices(main, snap.w, snap.d, { allStores: true, matrixOffers: snap.matrixOffers });
+  upsertPriceNote(main, snap.postCtx || ctx);
+}
+
+export async function hydrateWorkPostPaint(main, ctx) {
+  if (!ctx?._workSnap || !main?.isConnected) {
+    lastRenderedWork = null;
+    workRenderSeq += 1;
+    return;
+  }
+  const seq = ++workRenderSeq;
+  const postCtx = { ...ctx, pending: null };
+  const snap = { ...ctx._workSnap, seq, hash: main.dataset.hash, postCtx };
+  lastRenderedWork = snap;
+  const isStale = () => !main?.isConnected
+    || main.dataset.view !== "work"
+    || main.dataset.hash !== snap.hash
+    || location.hash !== snap.hash
+    || workRenderSeq !== snap.seq
+    || activeRegion !== snap.region;
+  const { w, d, matrixOffers } = snap;
+  const hasSteam = d.offers.some(o => o.store === "steam");
+  const hasSteamBundle = d.offers.some(o => o.rid?.startsWith("steam:bundle:"));
+  const hasMs = d.offers.some(o => o.store === "gog" || o.store === "nintendo_eshop");
+  const needsSeriesFallback = Boolean(d.series?.some(([sid]) => !d.series_mini?.[sid] && !GAME_SERIES_BY_ID.has(sid)));
+
+  const tasks = [loadWorkCcu(main, isStale)];
+
+  if (hasSteam && !PRICE_LOWS) {
+    tasks.push(
+      priceLows()
+        .then(() => {
+          if (isStale()) return;
+          refreshWorkOfferPrices(main, w, d, { stores: new Set(["steam"]), matrixOffers });
+          upsertPriceNote(main, postCtx);
+        })
+        .catch(() => {
+          if (isStale()) return;
+          postCtx.historyError = "史低记录暂时无法加载.";
+          upsertPriceNote(main, postCtx);
+        })
+    );
+  }
+
+  tasks.push(
+    refreshRegionalDetailPrices(postCtx, d.offers)
+      .then(() => {
+        if (isStale()) return;
+        refreshWorkOfferPrices(main, w, d, { allStores: true, matrixOffers });
+        upsertPriceNote(main, postCtx);
+      })
+      .catch(() => {})
+  );
+
+  if (hasSteamBundle && !BUNDLE_PRICE_MAP.size) {
+    tasks.push(
+      steamBundles()
+        .then(() => {
+          if (isStale()) return;
+          refreshWorkOfferPrices(main, w, d, { stores: new Set(["steam"]), matrixOffers });
+        })
+        .catch(() => {})
+    );
+  }
+
+  if (hasMs && !MULTISTORE_PRICES?.updated) {
+    tasks.push(
+      commercialPrices(postCtx)
+        .then(() => {
+          if (isStale()) return;
+          refreshWorkOfferPrices(main, w, d, { stores: new Set(["gog", "nintendo_eshop"]), matrixOffers });
+          upsertPriceNote(main, postCtx);
+        })
+        .catch(() => {})
+    );
+  }
+
+  if (needsCompanyIndex(d) && !getLoadedCompanies()) {
+    tasks.push(
+      companies()
+        .then(index => {
+          if (isStale() || !index) return;
+          const box = main.querySelector(".infobox");
+          if (box) box.outerHTML = infobox(d, w, index);
+        })
+        .catch(() => {})
+    );
+  }
+
+  if (needsSeriesFallback) {
+    tasks.push(
+      ensureSeries()
+        .then(() => {
+          if (isStale()) return;
+          const slot = main.querySelector("[data-related-slot]");
+          if (slot) slot.innerHTML = related(d);
+        })
+        .catch(() => {})
+    );
+  }
+
+  await Promise.allSettled(tasks);
+}
+
+async function renderDelegatedRelease(ctx, rid) {
+  const sub = { ...ctx, id: rid };
+  const html = await (await import("./release.js")).render(sub);
+  for (const k of ["coverage", "priceError", "priceWarning", "historyError", "partial", "retryPrices"]) {
+    if (sub[k] !== undefined) ctx[k] = sub[k];
+  }
+  return html;
 }
 
 export async function render(ctx) {
@@ -242,29 +359,25 @@ export async function render(ctx) {
   const wid = CATALOG.work_redirects[id] || CATALOG.ed_wids[id] || id;
   if (/^work:switch-700[0-9]{11}$/.test(wid)) {
     const rid = makeReleaseId("nintendo_eshop", wid.slice(12));
-    return (await import("./release.js")).render({ ...ctx, id: rid });
+    return renderDelegatedRelease(ctx, rid);
   }
   const [w] = await resolveWorks([wid]);
   if (!w) {
     const legacy = /^work:(?:(steam|gog)-([1-9][0-9]*)|switch-(?:ns_jp-)?([0-9a-f]{16}|700[0-9]{11}))$/.exec(wid);
     if (!legacy) return missing("works");
     const rid = makeReleaseId(legacy[1] || "nintendo_eshop", legacy[2] || legacy[3]);
-    return (await import("./release.js")).render({ ...ctx, id: rid });
+    return renderDelegatedRelease(ctx, rid);
   }
-  const detail = await entity("works", wid, w.shard);
+  // Start work detail + credits shards in parallel (eliminates serial waterfall!)
+  const [detail, staff] = await Promise.all([
+    entity("works", wid, w.shard),
+    credits(wid),
+  ]);
   if (!detail) return missing("works");
   const d = { ...detail, id: wid };
-  d.offers = await confirmedOffers(d);
-  const wantsMs = Boolean(p.get("store")?.split(",").some(s => s === "gog" || s === "nintendo_eshop"));
-  const [staff, info, awards] = await Promise.all([
-    credits(wid),
-    facts(d, w),
-    honors(d).catch(error => { console.warn("作品奖项加载失败", error); return ""; }),
-    detailPrices(ctx, d.offers).catch(error => { console.warn("区域价格加载失败", error); }),
-    d.series?.length ? ensureSeries().catch(() => {}) : null,
-    wantsMs ? commercialPrices(ctx) : null,
-  ]);
-  lastRenderedWork = { hash: location.hash, w, d };
+  d.offers = confirmedOffersSync(d);
+  const info = infobox(d, w, getLoadedCompanies());
+  const awards = await honors(d).catch(error => { console.warn("作品奖项加载失败", error); return ""; });
   const introText = d.desc || d.origin || "";
   const introLinks = d.desc ? d.desc_l : d.origin_l;
   const intro = introText ? section("作品介绍", renderRichProse(introText, introLinks), "prose") : "";
@@ -278,13 +391,17 @@ export async function render(ctx) {
     (!offer || String(o.ext) === offer || "b:" + o.ext === offer) &&
     (!own || (o.status === "owned") === (own === "owned")));
   const scoped = filtered && selected.length > 0;
+  ctx._workSnap = { w, d, region: activeRegion, matrixOffers: scoped ? selected : d.offers };
   const matrix = scoped
     ? `<a class="back" href="${esc(change(ctx, { store: null, deal: null, own: null, offer: null }))}">查看全部版本</a>` +
       editionMatrix({ ...d, offers: selected, editions: d.editions?.filter(e => selected.some(o => o.ed_id === e[0])) })
-    : (filtered ? `<p class="muted">没有符合当前筛选条件的版本，以下显示全部版本。</p>` : "") + editionMatrix(d);
+    : (filtered ? `<p class="muted">没有符合当前筛选条件的版本, 以下显示全部版本.</p>` : "") + editionMatrix(d);
   const liveSteam = (w.stAll || []).find(s => /^\d+$/.test(String(s[0])) && s[1] !== 2 && s[1] !== 3 && s[5] !== 2 && s[5] !== 4);
   const topBar = `<div class="detail-top-bar">${detailBack()}${liveSteam ? `<span class="live-ccu-slot" data-ccu-aid="${esc(liveSteam[0])}"></span>` : ""}</div>`;
+  const relatedHtml = related(d);
+  const needsSeriesFallback = Boolean(d.series?.some(([sid]) => !d.series_mini?.[sid] && !GAME_SERIES_BY_ID.has(sid)));
+  const relBlock = needsSeriesFallback ? `<div data-related-slot="1">${relatedHtml}</div>` : relatedHtml;
   return topBar + workHeader(w, d, scoped && offer ? selected[0] : null) + nsoBanner(d, w) + `<div class="columns"><div class="reading">
-    ${intro}${spectrumPanel}${taxPanel}${matrix}${addons(d)}${staff}${related(d)}${awards}
+    ${intro}${spectrumPanel}${taxPanel}${matrix}${addons(d)}${staff}${relBlock}${awards}
     </div>${info}</div>`;
 }

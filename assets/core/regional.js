@@ -1,5 +1,5 @@
 import { LIVE, MULTISTORE_PRICES, fetchJson, priceLows } from "./data.js";
-import { activeRegion, REGION_META, REGION_KEYS, SWITCH_NATIVE_REGS, effSteamLiveReg, switchNsuidForMarket } from "./regions.js";
+import { activeRegion, REGION_META, REGION_KEYS, AMERICAS_SWITCH_CC, PAL_SWITCH_MKTS, SWITCH_NATIVE_REGS, effSteamLiveReg, switchNsuidForMarket } from "./regions.js";
 import { fmtNum } from "./format.js";
 import { currentQuote, rememberQuote } from "./prices.js";
 
@@ -27,12 +27,18 @@ function steamQuote(item,cc) {
   }
   return raw;
 }
-async function requestBatch(store,ids,reg,batch) {
+function offerNsuidForMarket(nsuids, cc) {
+  if (!nsuids || !cc) return "";
+  const grp = AMERICAS_SWITCH_CC[cc] ? "us" : PAL_SWITCH_MKTS[cc] ? "eu" : cc === "tw" ? "hk" : cc;
+  return String(nsuids[cc] || nsuids[grp] || "");
+}
+
+async function requestBatch(store,ids,reg,batch,nsuidMap=null) {
   const steam = store==="steam", cc = steam ? effSteamLiveReg(reg) : reg;
   const query = new Map();
   for (const id of ids) {
     if (!batch && currentQuote(store,id,cc)) continue;
-    const key = store==="nintendo_eshop" && switchNsuidForMarket(MULTISTORE_PRICES.switch[id],cc);
+    const key = store==="nintendo_eshop" && (offerNsuidForMarket(nsuidMap?.get(id), cc) || switchNsuidForMarket(MULTISTORE_PRICES.switch[id],cc));
     query.set(id,key || id);
   }
   if (!query.size) return;
@@ -51,12 +57,12 @@ async function requestBatch(store,ids,reg,batch) {
   }
 }
 
-async function refresh(ctx,batches,reg,batch) {
+async function refresh(ctx,batches,reg,batch,nsuidMap=null) {
   const entries = Object.entries(batches).filter(([,ids])=>ids.size);
   if (!entries.length) return;
   const name = REGION_META[reg].name;
   ctx.pending?.("正在查询"+name+"商店报价…");
-  const outcome = await Promise.allSettled(entries.map(([store,ids])=>requestBatch(store,ids,reg,batch)));
+  const outcome = await Promise.allSettled(entries.map(([store,ids])=>requestBatch(store,ids,reg,batch,nsuidMap)));
   const error = outcome.find(r=>r.status==="rejected")?.reason;
   if (batch) {
     if (error) ctx.priceError = quoteErrorText(error);
@@ -75,16 +81,25 @@ async function refresh(ctx,batches,reg,batch) {
     : name+"暂未获取到商店报价"+(error?" ("+quoteErrorText(error)+")":"")+", 该区价格可能不全.";
 }
 
-export async function detailPrices(ctx,offers) {
+export async function refreshRegionalDetailPrices(ctx, offers) {
   const region = activeRegion;
-  const batches = Object.fromEntries(missingStores(null,region).map(s=>[s,new Set()]));
-  for (const {store,ext,rid} of offers) {
+  const batches = Object.fromEntries(missingStores(null, region).map(s => [s, new Set()]));
+  const nsuidMap = new Map();
+  for (const { store, ext, rid, nsuids } of offers) {
     const ids = batches[store];
-    if (!ids || !ext || ids.size>=(store==="steam"?4:6)) continue;
-    ids.add(rid?.startsWith("steam:bundle:") ? "b:"+rid.slice(13) : String(ext));
+    if (!ids || !ext || ids.size >= (store === "steam" ? 4 : 6)) continue;
+    const key = rid?.startsWith("steam:bundle:") ? "b:" + rid.slice(13) : String(ext);
+    ids.add(key);
+    if (store === "nintendo_eshop" && nsuids) nsuidMap.set(key, nsuids);
   }
-  await Promise.all([refresh(ctx,batches,region),offers.some(o=>o.store==="steam") &&
-    priceLows().catch(()=>{ctx.historyError="史低记录暂时无法加载."})]);
+  await refresh(ctx, batches, region, null, nsuidMap);
+}
+
+export async function detailPrices(ctx, offers) {
+  await Promise.all([
+    refreshRegionalDetailPrices(ctx, offers),
+    offers.some(o => o.store === "steam") && priceLows().catch(() => { ctx.historyError = "史低记录暂时无法加载."; }),
+  ]);
 }
 
 // Keep progress for paging and returning from details, within the quote lifetime.
@@ -148,7 +163,7 @@ export function priceNote(main,ctx) {
     main.querySelector(".infobox [data-quote]")?.dataset.quote.split(":")[0];
   const catalogue = count && (ctx.priceFiltered || main.querySelector(".card .price:not(:empty)"));
   const snapshots = [];
-  if ((catalogue && (!store || store==="steam") && (!ctx.coverage || REGION_KEYS.includes(activeRegion))) || (!count && store==="steam" && !ctx.coverage))
+  if (LIVE?.updated_at && ((catalogue && (!store || store==="steam") && (!ctx.coverage || REGION_KEYS.includes(activeRegion))) || (!count && store==="steam" && !ctx.coverage)))
     snapshots.push("Steam "+LIVE.updated_at.slice(0,10));
   if (MULTISTORE_PRICES?.updated && !ctx.coverage && (catalogue && !store || (!count || catalogue) && ["gog","nintendo_eshop"].includes(store)))
     snapshots.push((store ? (store==="gog"?"GOG ":"Switch ") : "GOG / Switch ")+MULTISTORE_PRICES.updated);
@@ -166,4 +181,10 @@ export function priceNote(main,ctx) {
     note.append(button);
   }
   target.append(note);
+}
+
+export function upsertPriceNote(main, ctx) {
+  if (!main) return;
+  for (const old of main.querySelectorAll(".result-count > .price-note, .hero .status > .price-note")) old.remove();
+  priceNote(main, ctx);
 }

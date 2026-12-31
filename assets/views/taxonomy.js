@@ -178,7 +178,7 @@ function flatCard(n, prefix = "") {
   const cntLbl = n.isRelOnly && offCnt > 0
     ? `${fmtNum(n.totalCnt)} 部作品 · ${fmtNum(offCnt)} 条商品`
     : `${fmtNum(n.totalCnt)} 部`;
-  const ownLbl = n.ownCnt > 0 ? `<span class="tax-own-cnt">已拥有 ${fmtNum(n.ownCnt)}</span>` : "";
+  const ownLbl = !isGuest() && n.ownCnt > 0 ? `<span class="tax-own-cnt">已拥有 ${fmtNum(n.ownCnt)}</span>` : "";
   return `<a class="tax-flat-card" href="${to("tag", n.id)}">
     <div class="tax-flat-card-top">
       <strong>${prefix}${esc(n.nameZh)}${n.nameEn ? ` <small class="tax-en-inline">${esc(n.nameEn)}</small>` : ""}</strong>
@@ -212,7 +212,7 @@ function renderAtlasBody(qRaw, facetFilter = "") {
     matchedL2 += shownChildren.length;
     const pillsHtml = shownChildren.length
       ? `<div class="tax-children-pills">${shownChildren.map(c => {
-          const tip = [c.summaryZh, c.ownCnt ? `已拥有 ${fmtNum(c.ownCnt)} 部` : ""].filter(Boolean).join("\n");
+          const tip = [c.summaryZh, !isGuest() && c.ownCnt ? `已拥有 ${fmtNum(c.ownCnt)} 部` : ""].filter(Boolean).join("\n");
           return `<a class="tax-sub-pill" href="${to("tag", c.id)}" title="${esc(tip)}">${esc(c.nameZh)} <small>${fmtNum(c.totalCnt)}</small></a>`;
         }).join("")}</div>`
       : "";
@@ -225,7 +225,7 @@ function renderAtlasBody(qRaw, facetFilter = "") {
         </div>
         <span class="tax-card-counts">
           <span class="tax-l1-cnt">${fmtNum(p.totalCnt)} 部</span>
-          ${p.ownCnt > 0 ? `<span class="tax-own-cnt">已拥有 ${fmtNum(p.ownCnt)} 部</span>` : ""}
+          ${!isGuest() && p.ownCnt > 0 ? `<span class="tax-own-cnt">已拥有 ${fmtNum(p.ownCnt)} 部</span>` : ""}
         </span>
       </div>
       <p class="tax-l1-summary">${esc(p.summaryZh)}</p>
@@ -269,8 +269,8 @@ function renderAtlasBody(qRaw, facetFilter = "") {
   const natureBlock = [renderFlatFacet("theme"), renderFlatFacet("device"), renderFlatFacet("form"), renderFlatFacet("origin")].filter(Boolean).join("");
   if (!playBlock && !natureBlock) {
     return qToks.length
-      ? `<p class="notice">没有找到匹配「${esc(qRaw)}」的分类标签或别称。</p>`
-      : `<p class="notice">这一维度暂无分类标签。</p>`;
+      ? `<p class="notice">没有找到匹配「${esc(qRaw)}」的分类标签或别称.</p>`
+      : `<p class="notice">这一维度暂无分类标签.</p>`;
   }
   return `
     ${playBlock ? `<div class="tax-group-banner"><h2>一、玩法相关分类</h2><span>游戏类型 · 游戏视角 · 游戏结构</span></div>${playBlock}` : ""}
@@ -328,8 +328,8 @@ export async function render(ctx) {
     const tagTabs = guest ? [["all", "全部收录"], ["awarded", "奖项记录"]] : [["all", "全部收录"], ["owned", "已拥有"], ["awarded", "奖项记录"]];
     return breadcrumb + heading(t.nameZh, t.totalCnt, `<span class="muted">${esc([t.nameEn, ownBadge].filter(Boolean).join(" · "))}</span>`) +
       `<div class="prose">${t.summaryZh ? `<p>${esc(t.summaryZh)}</p>` : ""}${aliases}${rules}${notes}</div>${relCards}
-      <div class="tools">${tabs(tagTabs.map(([k, v]) => [k, v, change(ctx, { tab: k })]), guest && p.get("tab") === "owned" ? "all" : (p.get("tab") || "all"), "switch")}
-      ${t.isRelOnly ? `<a href="${path("releases", { tag: t.id })}">按发行版本查看 ↗</a>` : ""}</div>` +
+      <div class="tools">${tabs(tagTabs.map(([k, v]) => [k, v, change(ctx, { tab: k })]), guest && p.get("tab") === "owned" ? "all" : (p.get("tab") || "all"), "switch", "收录视图")}
+      ${t.isRelOnly ? `<a href="${path("releases", { tag: t.id })}">按发行版本查看 →</a>` : ""}</div>` +
       await workList(ctx, pool, { params });
   }
 
@@ -342,7 +342,7 @@ export async function render(ctx) {
   const initQ = p.get("q") || "";
   const activeFacet = p.get("facet") || "";
   const sel = select("facet", "全部分组", Object.fromEntries(facets.map(f => [f.id, f.name_zh])), activeFacet);
-  const searchBox = `<form class="find tax-search-form" data-search>${icon("search")}<input id="tax-atlas-q" type="search" autocomplete="off" name="q" aria-label="搜索分类名称、英文名或别称" placeholder="搜索分类、英文名或别称…" value="${esc(initQ)}"></form>`;
+  const searchBox = `<form class="find tax-search-form" role="search" data-search>${icon("search")}<input id="tax-atlas-q" type="search" autocomplete="off" name="q" aria-label="搜索分类名称、英文名或别称" placeholder="搜索分类、英文名或别称…" value="${esc(initQ)}"></form>`;
 
   return `<div class="tax-atlas-header">
     ${heading("游戏分类目录", TAXON_BY_ID.size, `<div class="tax-head-tools">${sel}${searchBox}</div>`)}

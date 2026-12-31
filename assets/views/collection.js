@@ -15,7 +15,7 @@ function offerRow(o) {
   const [store, kind, name, sec, year, systems, deck, ownSt, shareMode, url, cov, wid, acqAt, acqOrd, acqPrec, edition, id, members, mpPacked, rtaxMask] = o;
   const extId = id?.slice(store.length + 1).replace(/^app:/, "").replace(/^bundle:/, "b:");
   const allWorks = (members?.length ? members : [wid]).map(k => WORK_BY_ID.get(k)).filter(Boolean);
-  const live = store === "steam" && LIVE.steam[extId];
+  const live = store === "steam" && LIVE?.steam?.[extId];
   return {
     store, kind, name, secName: sec || edition, year, systems: systems || [], ownSt, shareMode, url, cov, id, acqAt, acqOrd, acqPrec,
     extId, saleCode: releaseById.get(id)?.saleCode ?? null, deck: ["", "playable", "verified"][live?.[3]] || deck, allWorks, primaryWork: WORK_BY_ID.get(wid), mpPacked, rtaxMask,
@@ -110,17 +110,17 @@ async function playlistView(ctx) {
   };
   if (!matchedWorks.length) {
     const msg = counts.all ? "该状态下暂无作品." : "暂无游玩清单记录, 可在任意作品页标记想玩、在玩或已通关.";
-    return `<div class="playlist-chips">${chips}</div><p class="notice">${msg}</p>`;
+    return `<div class="playlist-chips" role="group" aria-label="游玩状态筛选">${chips}</div><p class="notice">${msg}</p>`;
   }
-  return `<div class="playlist-chips">${chips}</div>` + await workList(ctx, matchedWorks, { layout: "list", note });
+  return `<div class="playlist-chips" role="group" aria-label="游玩状态筛选">${chips}</div>` + await workList(ctx, matchedWorks, { layout: "list", note });
 }
 
 export async function render(ctx) {
   const st = defaultSession.getSessionState();
+  if (ctx.publicHandle && (st.mode !== "viewing_public_profile" || st.publicProfile?.handle !== ctx.publicHandle)) {
+    return `<p class="notice">${esc(st.error || "未找到该公开收藏主页, 或对方尚未开启公开分享.")}</p>`;
+  }
   if (isGuest()) {
-    if (ctx.publicHandle) {
-      return `<p class="notice">${esc(st.error || "未找到该公开收藏主页, 或对方尚未开启公开分享.")}</p>`;
-    }
     return renderCollectionGuestView(CATALOG?.stats);
   }
 
@@ -129,9 +129,11 @@ export async function render(ctx) {
   const rawMode = ctx.p.get("mode") || "works";
   const mode = ["works", "playlist", "low", ...(ownerMode ? ["offers"] : [])].includes(rawMode) ? rawMode : "works";
   const offers = ownerMode ? await collection() : [];
-  const stamp = ownerMode
-    ? (getSyncStamp() || COLLECTION?.updated || CATALOG.updated)
-    : (localDay(st.lastSyncAt) || CATALOG.updated);
+  const stamp = st.mode === "viewing_public_profile"
+    ? (localDay(st.publicProfile?.updated_ts) || CATALOG.updated)
+    : ownerMode
+      ? (getSyncStamp() || COLLECTION?.updated || CATALOG.updated)
+      : (localDay(st.lastSyncAt) || CATALOG.updated);
   const canEdit = canMutateCollection();
   const titleText = st.mode === "viewing_public_profile"
     ? `${st.publicProfile?.display_name || st.publicProfile?.handle || "用户"} 的公开收藏`

@@ -2,7 +2,7 @@ import { CATALOG, DESC_WID_SET, mainWorks, ALL_WORKS, novels, releases, commerci
 import { coverUrl } from "../core/cdn.js";
 import { parseFacetsFromParams, releaseResults } from "../core/filter.js";
 import { sortReleases, setSortFilters, rebuildSwitchOrdAnchors } from "../core/sort.js";
-import { layoutOf, change, to } from "../core/router.js";
+import { layoutOf, change, to, isCleanHome } from "../core/router.js";
 import { supplement } from "../core/supplement.js";
 import { esc, fmtNum, line } from "../core/format.js";
 import { tabs, page, searchInput } from "../components/ui.js";
@@ -149,16 +149,6 @@ export function cycleFrontispiece(root) {
   void loadFrontispieceExcerpt(root);
 }
 
-function isCleanHome(ctx) {
-  if (ctx.view !== "works") return false;
-  for (const [k, v] of ctx.p) {
-    if (k === "reg" || k === "layout") continue;
-    if (k === "page" && (!v || v === "1")) continue;
-    if (v) return false;
-  }
-  return true;
-}
-
 function frontispiece() {
   const s = CATALOG?.stats;
   if (!s) return "";
@@ -197,7 +187,7 @@ export async function render(ctx) {
     const expanded = f.incVn || f.quals.has("has_desc") || [...f.genres].some(t => t === "visual_novel" || t.startsWith("vn."));
     if (expanded) await novels();
     const pool = expanded ? ALL_WORKS : mainWorks;
-    const totalOverride = !expanded && !isFullCatalogLoaded() && isBootCoveredWorksRoute(p) && !p.get("sort")
+    const totalOverride = !expanded && !isFullCatalogLoaded() && isBootCoveredWorksRoute(p)
       ? (CATALOG?.stats?.mainstream_games || null)
       : null;
     const [suggestions, list] = await Promise.all([directoryLinks(f.q), workList(ctx, pool, { catalog: true, totalOverride })]);
@@ -216,7 +206,7 @@ export async function render(ctx) {
   const sorted = sortReleases(items, f.sort, f.batch);
   const exact = extra.exact && sorted.indexOf(extra.exact);
   if (exact > 0) sorted.unshift(...sorted.splice(exact, 1));
-  const warning = extra.incomplete ? '<p class="muted">部分补充搜索结果未能加载，列表可能不完整。</p>' : "";
+  const warning = extra.incomplete ? '<p class="muted">部分补充搜索结果未能加载, 列表可能不完整.</p>' : "";
   return title + warning + filterBar(ctx, items.length, { unit: "个发行版本", layout: "list" })
     + page(ctx, sorted, r => releaseCard(r, f.batch), layoutOf(ctx, "list"));
 }

@@ -1,4 +1,4 @@
-import { json, entity, resolveWorks, WORK_BY_ID } from "../core/data.js";
+import { json, entity, creditsMeta, resolveWorks, WORK_BY_ID } from "../core/data.js";
 import { esc, departments, RESULT_LABELS, normSearch, unique, line, companyCountry, languageLabel, fmtNum } from "../core/format.js";
 import { to, change, path } from "../core/router.js";
 import { coreScore, connections, directoryEntry, entityBio, entityMediaSlot, profile, references } from "../components/profile.js";
@@ -80,7 +80,7 @@ async function directory(ctx, index) {
     const count = duty ? duty + " " + n + " 部" : n + " 部" + (scopes[scope] || "作品");
     const lead = duty ? scopes[scope] : line(...(primary != null ? [primary] : r[5].slice(0, 2)).map(i => index.roles[i][1]));
     const winsUnit = scoped || ["award", "awards"].includes(effSort) ? "部" : "次";
-    const winsTxt = wins > 0 && scope !== "award" ? (winsUnit === "部" ? wins + " 部获奖作品" : "获奖 " + wins + " 次") : "";
+    const winsTxt = wins > 0 && scope !== "award" ? (winsUnit === "部" ? `${wins}\u00A0部获奖作品` : `获奖\u00A0${wins}\u00A0次`) : "";
     const repTitles = scoped ? title : unique((r[12] || []).slice(0, 3)).join(" · ");
     const sub = line(r[2] && r[1], companyCountry(r[4]));
     return directoryEntry(path("person", { id: r[0], ...params }), r[2] || r[1], sub, line(lead, count, winsTxt), repTitles, n !== r[7] ? "共 " + r[7] + " 部" : "");
@@ -147,10 +147,9 @@ function timeline(ctx, index, works) {
 }
 
 export async function render(ctx) {
-  const index = await json("people/index");
   const { id, p } = ctx;
-  if (!id) return directory(ctx, index);
-  const d = await entity("people", id);
+  if (!id) return directory(ctx, await json("people/index"));
+  const [d, index] = await Promise.all([entity("people", id), creditsMeta()]);
   if (!d) return missing("people");
   d.w ||= [];
   const label = d.zh || d.n;
@@ -161,7 +160,7 @@ export async function render(ctx) {
   const guest = isGuest();
   const owned = countOwnedForIds(d.w.map(r => r[0]), getActiveOwnedWorkIds());
   const media = entityMediaSlot(d.img, d.imgk || "p", label);
-  const eyebrow = line("创作者", companyCountry(d.cc));
+  const eyebrow = "创作者";
   const head = profile(label, alt, [companyCountry(d.cc), d.by && d.by + " 年出生", d.dy && d.dy + " 年逝世", fmtNum(d.w.length) + " 部作品", !guest && owned > 0 && "已拥有 " + fmtNum(owned) + " 部"],
     entityBio(d.bio, d.bio_l) + connections("合作厂商", studios) + more + awards(d.aw), media, { eyebrow, cls: "profile-person" });
   const { pills, rows } = timeline(ctx, index, d.w);

@@ -1,10 +1,10 @@
 import { icon, tabs } from "./ui.js";
-import { CATALOG, LIVE, MULTISTORE_PRICES, ALL_WORKS, WORK_BY_ID, mainWorks } from "../core/data.js";
+import { CATALOG, LIVE, MULTISTORE_PRICES, ALL_WORKS, WORK_BY_ID, mainWorks, isFullCatalogLoaded } from "../core/data.js";
 import { getSyncSeq } from "../core/sync.js";
 import { defaultSession, getOverlaySeq, isGuest } from "../core/session.js";
 import { filterWorks } from "../core/filter.js";
 import { getSteamRegionInfo, getMultiStoreOfferInfo } from "../core/prices.js";
-import { path } from "../core/router.js";
+import { path, isCleanHome } from "../core/router.js";
 import {
   activeRegion, GLOBAL_REGIONS_LIST, REGION_META, QUICK_REGION_KEYS, REGION_KEYS,
   STEAM_NATIVE_REGS, SWITCH_NATIVE_REGS
@@ -45,8 +45,8 @@ let saleCache = { key: "", val: null };
 let statsCache = { key: "", html: "" };
 
 function countUnownedAwardedSale() {
-  if (!CATALOG || !LIVE?.steam || !mainWorks.length || !REGION_KEYS.includes(activeRegion)) return null;
-  const key = `${activeRegion}:${getSyncSeq()}:${getOverlaySeq()}:${CATALOG.stats?.owned_works || 0}:${LIVE.updated_at || ""}`;
+  if (!CATALOG || !LIVE?.steam || !isFullCatalogLoaded() || !mainWorks.length || !REGION_KEYS.includes(activeRegion)) return null;
+  const key = `${activeRegion}:${getSyncSeq()}:${getOverlaySeq()}:${CATALOG.stats?.owned_works || 0}:${mainWorks.length}:${LIVE.updated_at || ""}`;
   if (saleCache.key === key) return saleCache.val;
   let cnt = 0;
   for (const w of mainWorks) {
@@ -70,10 +70,11 @@ function runViewFilter(pool, params) {
   return filterWorks(pool, params, { catalog: true }).items;
 }
 
-function statsStrip() {
+function statsStrip(ctx = null) {
   const s = CATALOG?.stats;
   if (!s) return "";
   if (isGuest()) {
+    if (isCleanHome(ctx)) return "";
     return `<div class="topbar-stats-bar"><div class="wrap topbar-stats" id="topbar-stats">
       <a href="#works">收录 <b>${fmtNum(s.total_works)}</b> 部作品</a>
       <a href="#series"><b>${fmtNum(s.game_series)}</b> 个游戏系列</a>
@@ -224,7 +225,8 @@ const NAV_EMBLEM_SVG = `<svg class="brand-mark" viewBox="-11.791 -11.791 23.582 
   </g>
 </svg>`;
 
-export function topbar({ view }) {
+export function topbar(ctx) {
+  const { view } = ctx;
   const key = NAV_KEY_BY_VIEW[view] || "works";
   const cur = REGION_META[activeRegion] || REGION_META.cn;
   const lists = regionListsHtml("", activeStoreTab);
@@ -233,7 +235,7 @@ export function topbar({ view }) {
       ${NAV_EMBLEM_SVG}
       <span class="brand-wordmark"><strong>游典</strong><span class="brand-en" aria-hidden="true"><i>·</i>LUDEX</span></span>
     </a>
-    ${tabs(PRIMARY_NAV, key, "primary")}
+    ${tabs(PRIMARY_NAV, key, "primary", "主导航")}
     <div class="mast-tools">
       <button id="open-search" type="button" aria-label="全站搜索">${icon("search")}<span>全站搜索</span><kbd>⌘ K</kbd></button>
       <div class="region-picker" id="region-picker">
@@ -264,7 +266,21 @@ export function topbar({ view }) {
       </div>
       ${renderAccountTrigger(defaultSession)}
     </div>
-  </div>${statsStrip()}`;
+  </div>${statsStrip(ctx)}`;
+}
+
+export function refreshTopbarStats(ctx = null) {
+  const bar = typeof document !== "undefined" ? document.querySelector("#topbar") : null;
+  if (!bar) return;
+  const nextHtml = statsStrip(ctx);
+  const existing = bar.querySelector(".topbar-stats-bar");
+  if (!nextHtml) {
+    existing?.remove();
+  } else if (existing) {
+    existing.outerHTML = nextHtml;
+  } else {
+    bar.insertAdjacentHTML("beforeend", nextHtml);
+  }
 }
 
 let regionPickerBound = false;
@@ -311,7 +327,9 @@ export function bindRegionPicker(onPickRegion) {
       trig.setAttribute("aria-expanded", String(open));
       if (open) {
         refreshPop();
-        document.querySelector("#reg-filter-q")?.focus();
+        if (window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches) {
+          document.querySelector("#reg-filter-q")?.focus();
+        }
       }
       return;
     }

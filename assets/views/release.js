@@ -1,4 +1,4 @@
-import { CATALOG, release, entity, resolveWorks, confirmedOffers, MULTISTORE_PRICES, makeReleaseId, releasePrimaryId, ensureSeries, commercialPrices } from "../core/data.js";
+import { CATALOG, GAME_SERIES_BY_ID, release, entity, resolveWorks, confirmedOffersSync, MULTISTORE_PRICES, makeReleaseId, releasePrimaryId, ensureSeries, commercialPrices } from "../core/data.js";
 import { detailPrices } from "../core/regional.js";
 import { to } from "../core/router.js";
 import { esc, line, unique, languages, shortPlatforms, SHARE_LABELS, EDITION_KIND_LABELS, OFFER_KIND_LABELS, acquisition, fmtRegPrice, external } from "../core/format.js";
@@ -8,6 +8,7 @@ import { section, missing, detailBack } from "../components/ui.js";
 import { renderRichInline } from "../components/profile.js";
 import { releaseMarkets, editionMatrix, editionDate, storefronts, priceCell } from "../components/edition_matrix.js";
 import { cover, ownedMark } from "../components/work_card.js";
+import { coverUrl } from "../core/cdn.js";
 import { storeOfferUrl } from "../components/price.js";
 import { factGroup, companyLink, playModes } from "../components/infobox.js";
 import { related, addons } from "./work.js";
@@ -19,7 +20,7 @@ async function workData(w) {
   const data = await entity("works",w.id,w.shard);
   if (!data) return;
   const d = {...data,id:w.id};
-  d.offers = await confirmedOffers(d);
+  d.offers = confirmedOffersSync(d);
   return d;
 }
 
@@ -37,7 +38,7 @@ function worksPanel(works,hostIds) {
   const hosts = hostIds || [];
   const links = works.map(w=>{
     const role = hosts.includes(w.id) ? "<span>本体</span>" : "";
-    return `<a class="pair" href="${to("work",w.id)}">${role}${esc(line(w.title,w.year))} ↗</a>`;
+    return `<a class="pair" href="${to("work",w.id)}">${role}${esc(line(w.title,w.year))} →</a>`;
   });
   return section(works.length>1 && !hosts.length?"收录作品":"所属作品",links.join(""));
 }
@@ -67,9 +68,13 @@ async function editionPage(ctx,w,d,ed) {
   const sameDay = ed[3] ? dates.filter(r=>String(r[1]).startsWith(String(ed[3]))).map(r=>r[0]) : [];
   const systems = sameDay.length ? sameDay : ed[4];
   const info = line(ed[3],shortPlatforms(systems));
-  return detailBack()+`<header class="hero">${cover(ed[5]||w.cov,w.title,true)}<div class="hero-body">
-    <h1>${esc(line(w.title,ed[1]!==w.title && ed[1]))}</h1><p class="original">${esc(info)}</p>
-    <p class="hero-tags">${esc(kind)}</p></div></header>
+  const bgUrl = (ed[5]||w.cov) && !/^st:([0-9]+)$/.test(ed[5]||w.cov) ? coverUrl(ed[5]||w.cov, "hero") : "";
+  const backdrop = bgUrl && /^https:\/\//.test(bgUrl)
+    ? `<div class="hero-backdrop" aria-hidden="true"><img src="${esc(bgUrl)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"></div>` : "";
+  return detailBack()+`<header class="hero has-backdrop">${backdrop}${cover(ed[5]||w.cov,w.title,true)}<div class="hero-body">
+    <p class="eyebrow">收录版本</p>
+    <h1>${esc(line(w.title,ed[1]!==w.title && ed[1]))}</h1>${info ? `<p class="original">${esc(info)}</p>` : ""}
+    ${kind ? `<p class="hero-tags">${esc(kind)}</p>` : ""}</div></header>
     <div class="columns"><div class="reading">${versionNotes(ed[7], ed[9])}${worksPanel([w])}
     ${section("发行记录",records)}${siblings(d,ctx.id,awards)}</div>
     <aside class="infobox">${production(d,null,ed)}</aside></div>`;
@@ -101,9 +106,14 @@ function releaseHeader(r,d,offer,date) {
   const guest = isGuest();
   const status = guest ? "" : line(acquisition(r.acqAt,r.acqOrd),SHARE_LABELS[r.shareMode]);
   const actions = [!guest && ownedMark(r.ownSt), status && `<span>${esc(status)}</span>`, hasPriceHtml && heroPrice, shop].filter(Boolean).join(" ");
-  return `<header class="hero">${cover(r.cov,r.name,true)}<div class="hero-body">
-    <h1>${esc(r.name)}</h1><p class="original">${esc(meta)}</p><p class="hero-tags">${esc(kind)}</p>
-    ${rating?`<p>${esc(rating)}</p>`:""}${actions?`<div class="status">${actions}</div>`:""}
+  const bgCode = r.cov || d?.cov || "";
+  const bgUrl = bgCode && !/^st:([0-9]+)$/.test(bgCode) ? coverUrl(bgCode, "hero") : "";
+  const backdrop = bgUrl && /^https:\/\//.test(bgUrl)
+    ? `<div class="hero-backdrop" aria-hidden="true"><img src="${esc(bgUrl)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer"></div>` : "";
+  return `<header class="hero has-backdrop">${backdrop}${cover(r.cov,r.name,true)}<div class="hero-body">
+    <p class="eyebrow">发行版本</p>
+    <h1>${esc(r.name)}</h1>${meta ? `<p class="original">${esc(meta)}</p>` : ""}${kind ? `<p class="hero-tags">${esc(kind)}</p>` : ""}
+    ${rating?`<div class="reputation"><span>${esc(rating)}</span></div>`:""}${actions?`<div class="status">${actions}</div>`:""}
     </div></header>`;
 }
 
@@ -139,8 +149,9 @@ async function storePage(ctx,r) {
   const diff = offer?.diff_note_zh || offer?.diff || ed?.[7];
   const diffLinks = (offer?.diff_note_zh || offer?.diff) ? offer?.diff_l : ed?.[9];
   const date = offer ? editionDate(offer,ed,d) || r.year : r.year;
+  const needsSeries = Boolean(d?.series?.some(([sid]) => !d.series_mini?.[sid] && !GAME_SERIES_BY_ID.has(sid)));
   const [awards] = d
-    ? await Promise.all([honors(d,r.id).catch(()=>""), d.series?.length ? ensureSeries().catch(()=>{}) : null])
+    ? await Promise.all([honors(d,r.id).catch(()=>""), needsSeries ? ensureSeries().catch(()=>{}) : null])
     : [""];
   return detailBack()+releaseHeader(r,d,offer,date)+`<div class="columns"><div class="reading">
     ${versionNotes(diff, diffLinks)}${worksPanel(works,r.addonHostIds)}${releaseMarkets(r,offer)}
