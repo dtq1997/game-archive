@@ -36,6 +36,7 @@ const banner = document.querySelector("#mode-banner");
 let sequence = 0;
 let context;
 let idleFullScheduled = false;
+let pendingFamilyRender = false;
 
 function ensureProgressBar() {
   let el = document.querySelector("#nav-progress");
@@ -219,6 +220,10 @@ async function render(priceAction) {
         prog.classList.remove("is-active");
         prog.classList.add("is-done");
       }
+      if (pendingFamilyRender) {
+        pendingFamilyRender = false;
+        queueMicrotask(() => applyFamilyChangeToView());
+      }
     }
   }
 }
@@ -287,8 +292,12 @@ onSessionChange(() => {
   syncLoadedOwnership();
   if (banner) banner.innerHTML = renderPublicProfileBanner(defaultSession);
 });
-onFamilyChange(() => {
-  if (!context || main.getAttribute("aria-busy") === "true") return;
+function applyFamilyChangeToView() {
+  if (!context) return;
+  if (main.getAttribute("aria-busy") === "true") {
+    pendingFamilyRender = true;
+    return;
+  }
   if (context.view === "collection" && context.p.get("mode") === "family") {
     const active = document.activeElement;
     if (active && main.contains(active) && active.matches("input, textarea, select")) return;
@@ -302,7 +311,8 @@ onFamilyChange(() => {
   } else if (["awards", "pools", "resources"].includes(context.view)) {
     void import("./views/awards.js").then(m => m.refreshAwardsFamily?.(main)).catch(() => {});
   }
-});
+}
+onFamilyChange(applyFamilyChangeToView);
 initSearch();
 bindFilters();
 bindWorkPrefetch();

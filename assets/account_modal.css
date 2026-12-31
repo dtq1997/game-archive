@@ -207,40 +207,46 @@
   .wc-rating { margin-left: 0; }
 }
 
-/* === Round 58: Family Group Shared Library & Quiet Feedback UI === */
-.fam-invite-guest-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.fam-invite-guest-code { margin-top: 14px; font-size: 13px; color: var(--soft); }
-.fam-invite-guest-code code { padding: 2px 7px; border-radius: 4px; background: var(--wash); color: var(--ink); }
-
+/* === Round 60: Local-First Family Group Shared Library & Quiet Feedback UI === */
 .fam-unjoined {
   padding: 26px 28px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--surface, #fffefa); display: flex; flex-direction: column; gap: 14px;
 }
 .fam-unjoined h2 { font-family: var(--serif); font-size: 24px; margin: 0; }
-.fam-lead { max-width: 66ch; font-size: 14.5px; line-height: 1.7; color: var(--soft); margin: 0; }
-.fam-setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 4px; }
-.fam-setup-card {
-  padding: 20px; border: 1px solid var(--line); border-radius: 8px;
-  background: var(--paper, #f4f1ea); display: flex; flex-direction: column; gap: 12px;
+.fam-lead { max-width: 68ch; font-size: 14.5px; line-height: 1.75; color: var(--soft); margin: 0; }
+
+.fam-entry-form { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
+.fam-field-label { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.fam-textarea {
+  width: 100%; min-height: 138px; padding: 11px 13px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--paper, #f4f1ea); color: var(--ink);
+  font: 14px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, var(--sans);
+  resize: vertical;
 }
-.fam-setup-card h3 { font-family: var(--serif); font-size: 17px; margin: 0; }
-.fam-setup-card p { font-size: 13.5px; line-height: 1.6; color: var(--soft); margin: 0; }
+.fam-textarea:focus { outline: none; border-color: var(--green); background: var(--surface, #fffefa); }
+.fam-input-hint { font-size: 12.5px; line-height: 1.65; color: var(--soft); margin: 0; max-width: 74ch; }
+.fam-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; }
+
+.fam-warn-box {
+  padding: 10px 13px; border: 1px solid #e2cfa9; border-radius: 7px;
+  background: #fdf9ee; color: #755013; font-size: 13px; line-height: 1.6;
+}
+.fam-warn-box > strong { display: block; margin-bottom: 4px; font-weight: 600; }
+.fam-warn-box ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.fam-warn-box code { padding: 1px 5px; border-radius: 3px; background: #f3ead3; font-size: 12px; color: var(--ink); }
 
 .fam-header-card {
   padding: 18px 20px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--surface, #fffefa); margin-bottom: 16px;
   display: flex; flex-direction: column; gap: 12px;
 }
-.fam-group-switch { display: flex; flex-wrap: wrap; gap: 8px; }
-.fam-switch-pill {
-  padding: 4px 11px; border: 1px solid var(--line); border-radius: 16px;
-  background: var(--wash); color: var(--soft); font-size: 12.5px;
-}
-.fam-switch-pill.is-active { border-color: var(--green); background: #edf6f3; color: var(--green); font-weight: 600; }
 
 .fam-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.fam-head-title h2 { font-family: var(--serif); font-size: 21px; margin: 0 0 4px; }
-.fam-head-stats { font-size: 13px; color: var(--soft); }
+.fam-head-title { display: flex; flex-direction: column; gap: 4px; }
+.fam-head-title h2 { font-family: var(--serif); font-size: 21px; margin: 0; }
+.fam-head-stats { font-size: 13px; color: var(--ink); }
+.fam-local-subnote { font-size: 12.5px; color: var(--soft); }
 .fam-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sync-btn.is-warn:hover, .sync-btn.is-armed { border-color: #c25547; color: #963d32; background: #fdf2f0; }
 
@@ -257,60 +263,32 @@
 }
 .fam-member-pill:hover { border-color: var(--green); color: var(--green); }
 .fam-member-pill.is-active { border-color: var(--green); background: #edf6f3; color: var(--green); font-weight: 600; }
+.fam-member-pill.is-error { border-color: #e4c8c2; background: #fdf5f3; color: #8c3a2f; cursor: default; }
+.fam-member-pill.is-error:hover { border-color: #e4c8c2; color: #8c3a2f; }
 .fam-member-pill b { font-size: 12px; color: var(--soft); font-weight: 500; }
 .fam-member-pill.is-active b { color: var(--green); }
 .fam-av { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; border: 1px solid var(--line); }
 .fam-av-mono { display: inline-grid; place-items: center; background: #edf6f3; color: var(--green); font: 600 11px var(--serif); }
-.fam-me-tag, .fam-role-tag {
+.fam-me-tag, .fam-err-tag {
   font-style: normal; font-size: 11px; padding: 1px 5px; border-radius: 4px;
   background: #e4f1ec; color: #175c4a;
 }
-.fam-role-tag { background: #f3ecda; color: #7a5415; }
+.fam-err-tag { background: #f8e3df; color: #963d32; }
 
 .fam-filter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 
-.fam-manage-panel {
+.fam-edit-panel {
   padding-top: 14px; border-top: 1px solid var(--line);
-  display: flex; flex-direction: column; gap: 14px;
+  display: flex; flex-direction: column; gap: 10px;
 }
-.fam-manage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.fam-manage-block {
-  padding: 14px; border: 1px solid var(--line); border-radius: 8px;
-  background: var(--wash); display: flex; flex-direction: column; gap: 8px;
+.fam-edit-lead { font-size: 13px; line-height: 1.65; color: var(--soft); margin: 0; }
+.fam-danger-btn {
+  padding: 7px 13px; border: 1px solid #e2c5bf; border-radius: 6px;
+  background: #fdf4f2; color: #963d32; font-size: 13px; margin-left: auto;
 }
-.fam-manage-block h3 { font-family: var(--serif); font-size: 15px; margin: 0; }
-.fam-manage-block p { font-size: 12.5px; line-height: 1.55; color: var(--soft); margin: 0; }
-.fam-invite-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.fam-invite-row input {
-  flex: 1 1 180px; min-width: 0; padding: 7px 10px;
-  border: 1px solid var(--line); border-radius: 6px; font-size: 13px; background: var(--surface, #fffefa);
-}
-
-.fam-vault-toggle {
-  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
-  border: 1px solid var(--line); border-radius: 8px; background: #f7faf8; cursor: pointer;
-}
-.fam-vault-toggle input { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--green); flex: none; }
-.fam-vault-toggle strong { display: block; font-size: 13.5px; color: var(--ink); }
-.fam-vault-toggle small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--soft); line-height: 1.55; }
-.fam-owner-personal-box { padding-top: 8px; border-top: 1px solid var(--line); }
-
-.fam-manage-members h3 { font-family: var(--serif); font-size: 15px; margin: 0 0 8px; }
-.fam-manage-members ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.fam-manage-members li {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 13.5px; background: var(--surface, #fffefa);
-}
-.fam-manage-members li:last-child { border-bottom: 0; }
-.fam-mm-meta { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--soft); }
-.fam-del-btn, .fam-danger-btn {
-  padding: 3px 9px; border: 1px solid #e2c5bf; border-radius: 5px;
-  background: #fdf4f2; color: #963d32; font-size: 12px;
-}
-.fam-del-btn:hover, .fam-danger-btn:hover, .fam-del-btn.is-armed, .fam-danger-btn.is-armed {
+.fam-danger-btn:hover, .fam-danger-btn.is-armed {
   background: #963d32; border-color: #963d32; color: #fff;
 }
-.fam-manage-danger { display: flex; justify-content: flex-end; }
 
 /* Card family metadata pills inside #collection?mode=family */
 .fam-pill {
@@ -399,11 +377,10 @@
 .fb-act-btn:hover { border-color: var(--green); color: var(--green); }
 .fb-act-btn.is-primary { border-color: #b7d4cb; background: #edf6f3; color: var(--green); font-weight: 500; }
 
-@media (max-width: 760px) {
-  .fam-setup-grid, .fam-manage-grid { grid-template-columns: 1fr; }
-}
 @media (max-width: 600px) {
   .fam-unjoined { padding: 16px 14px; }
   .fam-header-card { padding: 14px; }
+  .fam-textarea { font-size: 16px; }
+  .fam-danger-btn { margin-left: 0; }
   .fb-card-time { margin-left: 0; width: 100%; }
 }

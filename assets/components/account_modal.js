@@ -368,6 +368,7 @@ export function renderAccountTrigger(sessionOrState) {
       ? `<button type="button" class="acct-menu-item" data-acct-action="exit-public">${st.hasSavedBaseSession ? "返回我的收藏" : "返回公共目录"}</button>
          <button type="button" class="acct-menu-item" data-acct-open="auth">登录账号</button>`
       : `<a class="acct-menu-item" href="#collection" data-acct-close-menu>查看预览收藏 <b>${fmtNum(st.userOwnedWorkIds.size)}</b></a>
+         <a class="acct-menu-item" href="#collection?mode=family" data-acct-close-menu>家庭组共享库</a>
          <button type="button" class="acct-menu-item" data-acct-open="auth">登录后保存</button>
          <hr class="acct-menu-sep">
          <button type="button" class="acct-menu-item" data-acct-action="exit-preview">退出预览</button>`;
@@ -431,21 +432,6 @@ export function renderCollectionGuestView(stats = {}) {
         <button type="button" class="acct-btn-outline" data-acct-open="auth">登录后导入清单</button>
       </article>
     </div>
-  </section>`;
-}
-
-export function renderFamilyInviteGuestView(inviteCode) {
-  const safeCode = esc(inviteCode || "");
-  const postHash = `#collection?mode=family&join=${encodeURIComponent(inviteCode || "")}`;
-  return `<section class="coll-guest-card fam-invite-guest" aria-label="家庭组邀请">
-    <p class="eyebrow">家庭组邀请</p>
-    <h1>受邀加入家庭组共享库</h1>
-    <p class="coll-guest-lead">使用 Steam 账号登录后将自动加入该家庭组, 查看全组可共享的游戏库、可借玩作品及近期新加作品.</p>
-    <div class="fam-invite-guest-actions">
-      <button type="button" class="acct-btn-primary" data-acct-action="login-steam" data-post-login-hash="${esc(postHash)}">用 Steam 账号登录并加入</button>
-      <a class="acct-btn-outline" href="#works">先逛逛作品目录</a>
-    </div>
-    ${safeCode ? `<p class="fam-invite-guest-code">邀请码：<code>${safeCode}</code></p>` : ""}
   </section>`;
 }
 

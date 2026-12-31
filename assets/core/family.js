@@ -1,22 +1,26 @@
 /**
- * Universal Family Group & Shared Library state store for Ludex.
+ * Local-First Family Group & Shared Library state store for Ludex.
  *
- * Strictly authenticated: zero network calls in guest, Steam preview, or
- * public profile modes. Separates `shareableCopies` from `totalCopies` using
- * dual-layer Steam Family Sharing (category 62) truth: Worker D1 cache first,
- * catalog static bit 8 (`work.support & 256`) fallback.
+ * Valve restricts direct access to Steam Family Groups (IFamilyGroupsService)
+ * behind private account credentials. Rather than requesting user cookies or
+ * maintaining a server-side invite group, members are entered manually (one per
+ * line), fetched via the existing public Steam library proxy
+ * (`/v1/public-steam-library?id=...`), and persisted strictly in localStorage.
+ *
+ * Enforces strict Steam Family Sharing (category 62) separation via catalog
+ * static bit 8 (`work.support & 256`) so non-shareable titles (e.g. RDR2,
+ * GTA V) are honestly marked and never leak into borrowable views or badges.
  */
 
-import {
-  defaultSession,
-  isOwner,
-  onSessionChange,
-  parseSteamIdentifier,
-} from "./session.js";
+import { defaultSession, onSessionChange } from "./session.js";
 import { esc, SHARE_LABELS } from "./format.js";
 
+const STORAGE_KEY = "ga_v3_local_family_v1";
 const STEAM_FAMILY_BIT = 256; // work.support bit 8 from export_site_data.py
-const INVITE_CODE_RE = /^[A-Z2-9]{6,16}$/;
+const STEAM_ID64_BASE = 0x0110000100000000n; // Universe 1 | AccountType Individual | Instance Desktop
+const MAX_LOCAL_MEMBERS = 10;
+const FETCH_CONCURRENCY = 2;
+
 const SHAREABLE_MODES = new Set([
   "steam_family",
   "switch_virtual_card",
@@ -31,42 +35,57 @@ const MODE_LABELS = {
   gog_drm_free: SHARE_LABELS?.gog_drm_free || "GOG 无 DRM",
 };
 
+const BOILERPLATE_LABEL_RE = /^(?:steam|steam\s*id|steamid|steamid64|id|url|link|profile|好友代码|好友码|主页|个人主页|主页地址|主页链接|链接|地址|账号|成员|用户)$/i;
+const STEAM_URL_GLOBAL_RE = /(?:steam:\/\/openurl\/)?(?:https?:\/\/)?(?:www\.)?steamcommunity\.com\/(profiles|id)\/([^\s/?#,，;；<>()（）[\]【】"'`]+)/gi;
+const STEAM_ID64_GLOBAL_RE = /(?<!\d)(\d{17})(?!\d)/g;
+const STEAM_INVITE_SHORT_RE = /(?:https?:\/\/)?(?:www\.)?s\.team\/p\/[^\s]+/i;
+const STEAM3_RE = /\[?U:1:(\d{1,10})\]?/i;
+const STEAM2_RE = /STEAM_[0-5]:([01]):(\d{1,10})/i;
+const VANITY_TOKEN_RE = /^@?([A-Za-z0-9_-]{2,64})$/;
+const OTHER_URL_RE = /(?:https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|net|org|cn|gg|io|tv|me|jp|co)\/)/i;
+
 const listeners = new Set();
 
 const state = {
   loaded: false,
-  loading: false,
   busy: false,
+  progressDone: 0,
+  progressTotal: 0,
   error: "",
   notice: "",
-  groups: [],
-  activeGroupId: null,
-  gamesBySteam: {},
-  gamesByWork: {},
-  recentGames: [],
-  summary: { total_steam: 0, total_non_steam_works: 0, recent_count: 0 },
+  rawText: "",
+  members: [],
+  parseErrors: [],
+  updatedAt: "",
   seq: 0,
-  lastFetchedAt: 0,
 };
 
-let memberById = new Map();
+let memberAppSets = new Map();
 let workInfoCache = new Map();
-let inFlightLoad = null;
-let authGeneration = 0;
+let opSeq = 0;
 
-function activeGroup() {
-  if (!state.groups.length) return null;
-  return state.groups.find(g => g.id === state.activeGroupId) || state.groups[0] || null;
+function readStorage(key) {
+  try {
+    return typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
 }
 
-function rebuildMemberLookup() {
-  memberById = new Map();
-  const g = activeGroup();
-  if (!g?.members) return;
-  for (let i = 0; i < g.members.length; i += 1) {
-    const m = g.members[i];
-    memberById.set(m.id, { ...m, order: i });
+function writeStorage(key, val) {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return false;
+    globalThis.localStorage.setItem(key, val);
+    return true;
+  } catch {
+    return false;
   }
+}
+
+function removeStorage(key) {
+  try {
+    if (typeof globalThis.localStorage !== "undefined") globalThis.localStorage.removeItem(key);
+  } catch { /* ignore */ }
 }
 
 function emit() {
@@ -78,81 +97,467 @@ function emit() {
   }
 }
 
-function resetState({ notify = true } = {}) {
-  inFlightLoad = null;
-  const hadData = state.loaded || state.groups.length > 0 || state.error || state.notice;
-  state.loaded = false;
-  state.loading = false;
-  state.busy = false;
-  state.error = "";
-  state.notice = "";
-  state.groups = [];
-  state.activeGroupId = null;
-  state.gamesBySteam = {};
-  state.gamesByWork = {};
-  state.recentGames = [];
-  state.summary = { total_steam: 0, total_non_steam_works: 0, recent_count: 0 };
-  state.lastFetchedAt = 0;
-  memberById.clear();
+function rebuildAppSets() {
+  memberAppSets = new Map();
+  for (const m of state.members) {
+    if (m.status === "ok" && Array.isArray(m.appIds) && m.appIds.length > 0) {
+      memberAppSets.set(m.id, new Set(m.appIds.map(n => String(n))));
+    }
+  }
   workInfoCache.clear();
-  if (notify && hadData) emit();
 }
 
-function applyPayload(data) {
-  state.groups = Array.isArray(data?.groups) ? data.groups : [];
-  state.activeGroupId = data?.active_group_id || state.groups[0]?.id || null;
-  state.gamesBySteam = data?.games_by_steam && typeof data.games_by_steam === "object" ? data.games_by_steam : {};
-  state.gamesByWork = data?.games_by_work && typeof data.games_by_work === "object" ? data.games_by_work : {};
-  state.recentGames = Array.isArray(data?.recent_games) ? data.recent_games : [];
-  state.summary = data?.summary || { total_steam: 0, total_non_steam_works: 0, recent_count: 0 };
+function persistLocalState() {
+  if (!state.members.length && !state.rawText.trim()) {
+    removeStorage(STORAGE_KEY);
+    return true;
+  }
+  const payload = {
+    v: 1,
+    rawText: state.rawText,
+    updatedAt: state.updatedAt,
+    members: state.members.map(m => ({
+      id: m.id,
+      input: m.input,
+      query: m.query,
+      kind: m.kind,
+      steamId: m.steamId || "",
+      label: m.label,
+      customLabel: m.customLabel || "",
+      fallbackLabel: m.fallbackLabel || "",
+      appIds: Array.isArray(m.appIds) ? m.appIds : [],
+      gameCount: Number(m.gameCount || 0),
+      status: m.status,
+      errorCode: m.errorCode || "",
+      error: m.error || "",
+      syncedAt: m.syncedAt || "",
+    })),
+  };
+  return writeStorage(STORAGE_KEY, JSON.stringify(payload));
+}
+
+function hydrateFromStorage() {
+  if (state.loaded) return;
   state.loaded = true;
-  state.lastFetchedAt = Date.now();
-  rebuildMemberLookup();
+  const raw = readStorage(STORAGE_KEY);
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return;
+    state.rawText = typeof parsed.rawText === "string" ? parsed.rawText : "";
+    state.updatedAt = typeof parsed.updatedAt === "string" ? parsed.updatedAt : "";
+    state.members = Array.isArray(parsed.members)
+      ? parsed.members
+          .filter(m => m && typeof m === "object" && m.id && m.query)
+          .slice(0, MAX_LOCAL_MEMBERS)
+          .map(m => ({
+            id: String(m.id),
+            input: String(m.input || m.query),
+            query: String(m.query),
+            kind: String(m.kind || "vanity"),
+            steamId: String(m.steamId || ""),
+            label: String(m.label || m.customLabel || m.fallbackLabel || m.query),
+            customLabel: String(m.customLabel || ""),
+            fallbackLabel: String(m.fallbackLabel || ""),
+            appIds: Array.isArray(m.appIds) ? m.appIds.map(Number).filter(n => Number.isInteger(n) && n > 0) : [],
+            gameCount: Number(m.gameCount || 0),
+            status: m.status === "ok" ? "ok" : "error",
+            errorCode: String(m.errorCode || ""),
+            error: String(m.error || ""),
+            syncedAt: String(m.syncedAt || ""),
+          }))
+      : [];
+    rebuildAppSets();
+  } catch {
+    state.members = [];
+    state.rawText = "";
+    state.updatedAt = "";
+  }
 }
 
-function isAuthed() {
+function cleanLabelFragment(raw) {
+  let s = String(raw || "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/^\s*(?:\d{1,2}\s*[.、)\]]|[-*•·])\s*/, "")
+    .trim();
+  // Strip outer quotes, brackets, and separator punctuation repeatedly
+  let prev = "";
+  while (s && s !== prev) {
+    prev = s;
+    s = s
+      .replace(/^[\s:：\-—–|,，;；"'`<>（）()[\]【】]+/, "")
+      .replace(/[\s:：\-—–|,，;；"'`<>（）()[\]【】]+$/, "")
+      .trim();
+  }
+  if (!s || BOILERPLATE_LABEL_RE.test(s)) return "";
+  return s.slice(0, 40);
+}
+
+function defaultSteamLabel(steamId) {
+  const s = String(steamId || "");
+  return /^\d{17}$/.test(s) ? `Steam …${s.slice(-4)}` : (s || "家庭成员");
+}
+
+function parseSingleEntry(rawLine, lineNo) {
+  const cleaned = String(rawLine || "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .trim();
+  if (!cleaned || cleaned.startsWith("#") || cleaned.startsWith("//")) {
+    return { skip: true };
+  }
+
+  if (STEAM_INVITE_SHORT_RE.test(cleaned)) {
+    return {
+      error: {
+        lineNo,
+        raw: cleaned,
+        reason: "暂不支持 s.team 好友邀请短链，请改贴对方的 Steam 主页链接、17 位 SteamID 或好友代码。",
+      },
+    };
+  }
+
+  // 1. Steam profile / vanity URL (full, scheme-less, or steam://openurl/...)
+  STEAM_URL_GLOBAL_RE.lastIndex = 0;
+  const urlMatch = STEAM_URL_GLOBAL_RE.exec(cleaned);
+  if (urlMatch) {
+    const kindSeg = urlMatch[1].toLowerCase();
+    let ident = "";
+    try { ident = decodeURIComponent(urlMatch[2]).trim(); } catch { ident = urlMatch[2].trim(); }
+    ident = ident.replace(/[.,;!?]+$/, "");
+    // Remove the full URL (including trailing path/query such as /games/?tab=all) from leftover label text
+    const urlStart = urlMatch.index;
+    const afterStart = cleaned.slice(urlStart);
+    const fullUrlToken = /^[^\s,，;；<>()（）[\]【】"'`]+/.exec(afterStart)?.[0] || urlMatch[0];
+    const leftover = `${cleaned.slice(0, urlStart)} ${cleaned.slice(urlStart + fullUrlToken.length)}`;
+    const customLabel = cleanLabelFragment(leftover);
+    if (kindSeg === "profiles" && /^\d{17}$/.test(ident)) {
+      return {
+        entry: {
+          lineNo,
+          raw: cleaned,
+          kind: "steamid64",
+          query: ident,
+          steamId: ident,
+          customLabel,
+          fallbackLabel: defaultSteamLabel(ident),
+        },
+      };
+    }
+    if (kindSeg === "id" && /^[A-Za-z0-9_-]{2,64}$/.test(ident) && !/^\d+$/.test(ident)) {
+      return {
+        entry: {
+          lineNo,
+          raw: cleaned,
+          kind: "vanity",
+          query: ident,
+          steamId: "",
+          customLabel,
+          fallbackLabel: ident,
+        },
+      };
+    }
+    return {
+      error: {
+        lineNo,
+        raw: cleaned,
+        reason: "Steam 主页链接格式不完整，请确认包含 /profiles/17位数字 或 /id/自定义名。",
+      },
+    };
+  }
+
+  // 2. Steam3 [U:1:accountId] or Steam2 STEAM_X:Y:Z
+  const s3 = STEAM3_RE.exec(cleaned);
+  if (s3) {
+    const acc = BigInt(s3[1]);
+    if (acc >= 1n && acc <= 4294967294n) {
+      const sid = (STEAM_ID64_BASE + acc).toString();
+      const leftover = cleaned.replace(s3[0], " ");
+      return {
+        entry: {
+          lineNo,
+          raw: cleaned,
+          kind: "steam3",
+          query: sid,
+          steamId: sid,
+          customLabel: cleanLabelFragment(leftover),
+          fallbackLabel: defaultSteamLabel(sid),
+        },
+      };
+    }
+  }
+  const s2 = STEAM2_RE.exec(cleaned);
+  if (s2) {
+    const acc = BigInt(s2[2]) * 2n + BigInt(s2[1]);
+    if (acc >= 1n && acc <= 4294967294n) {
+      const sid = (STEAM_ID64_BASE + acc).toString();
+      const leftover = cleaned.replace(s2[0], " ");
+      return {
+        entry: {
+          lineNo,
+          raw: cleaned,
+          kind: "steam2",
+          query: sid,
+          steamId: sid,
+          customLabel: cleanLabelFragment(leftover),
+          fallbackLabel: defaultSteamLabel(sid),
+        },
+      };
+    }
+  }
+
+  // 3. 17-digit SteamID64 anywhere on the line
+  STEAM_ID64_GLOBAL_RE.lastIndex = 0;
+  const sidMatch = STEAM_ID64_GLOBAL_RE.exec(cleaned);
+  if (sidMatch) {
+    const sid = sidMatch[1];
+    const leftover = `${cleaned.slice(0, sidMatch.index)} ${cleaned.slice(sidMatch.index + sid.length)}`;
+    return {
+      entry: {
+        lineNo,
+        raw: cleaned,
+        kind: "steamid64",
+        query: sid,
+        steamId: sid,
+        customLabel: cleanLabelFragment(leftover),
+        fallbackLabel: defaultSteamLabel(sid),
+      },
+    };
+  }
+
+  // Reject unrelated non-Steam URLs clearly
+  if (OTHER_URL_RE.test(cleaned)) {
+    return {
+      error: {
+        lineNo,
+        raw: cleaned,
+        reason: "仅支持 Steam 主页链接、17 位 SteamID、好友代码或自定义 ID。",
+      },
+    };
+  }
+
+  // Strip leading list bullet/number (e.g. "1. ", "2、", "- ") before token checks
+  const body = cleaned.replace(/^\s*(?:\d{1,2}\s*[.、)\]]|[-*•·])\s*/, "").trim();
+  if (!body) return { skip: true };
+
+  // 4. Steam 32-bit friend code (5-10 standalone digits in [10000, 4294967294])
+  const fcMatch = /(?:^|[\s:：\-—–|,，;；"'`<>（）()[\]【】])(\d{5,10})(?=$|[\s:：\-—–|,，;；"'`<>（）()[\]【】])/.exec(body);
+  if (fcMatch) {
+    const digits = fcMatch[1];
+    const acc = BigInt(digits);
+    if (acc >= 10000n && acc <= 4294967294n) {
+      const sid = (STEAM_ID64_BASE + acc).toString();
+      const digitStart = fcMatch.index + fcMatch[0].indexOf(digits);
+      const leftover = `${body.slice(0, digitStart)} ${body.slice(digitStart + digits.length)}`;
+      return {
+        entry: {
+          lineNo,
+          raw: cleaned,
+          kind: "friend_code",
+          query: sid,
+          steamId: sid,
+          customLabel: cleanLabelFragment(leftover),
+          fallbackLabel: defaultSteamLabel(sid),
+        },
+      };
+    }
+  }
+
+  // 5. Bare vanity handle (optionally paired with a nickname on the same line)
+  const singleVanity = VANITY_TOKEN_RE.exec(body.replace(/^["'`<>]+|["'`<>]+$/g, ""));
+  if (singleVanity && !/^\d+$/.test(singleVanity[1])) {
+    return {
+      entry: {
+        lineNo,
+        raw: cleaned,
+        kind: "vanity",
+        query: singleVanity[1],
+        steamId: "",
+        customLabel: "",
+        fallbackLabel: singleVanity[1],
+      },
+    };
+  }
+
+  // Explicit delimiter split (e.g. "小明：gabelogannewell", "Alice - alice_id", "gabelogannewell（小明）")
+  const explicitParts = body.split(/\s*(?:[:：=|,，]|—|–|\s-\s)\s*/).map(s => s.trim()).filter(Boolean);
+  if (explicitParts.length === 2) {
+    const [left, right] = explicitParts;
+    const rightMatch = VANITY_TOKEN_RE.exec(right);
+    const leftMatch = VANITY_TOKEN_RE.exec(left);
+    if (rightMatch && !/^\d+$/.test(rightMatch[1])) {
+      return {
+        entry: {
+          lineNo,
+          raw: cleaned,
+          kind: "vanity",
+          query: rightMatch[1],
+          steamId: "",
+          customLabel: cleanLabelFragment(left),
+          fallbackLabel: rightMatch[1],
+        },
+      };
+    }
+    if (leftMatch && !/^\d+$/.test(leftMatch[1])) {
+      return {
+        entry: {
+          lineNo,
+          raw: cleaned,
+          kind: "vanity",
+          query: leftMatch[1],
+          steamId: "",
+          customLabel: cleanLabelFragment(right),
+          fallbackLabel: leftMatch[1],
+        },
+      };
+    }
+  }
+
+  // Whitespace-separated label + ASCII vanity handle (e.g. "小明 gabelogannewell" or "gabelogannewell (小明)")
+  const wsTokens = body.split(/\s+/).filter(Boolean);
+  if (wsTokens.length >= 2) {
+    const vanityHits = [];
+    for (let i = 0; i < wsTokens.length; i += 1) {
+      const stripped = wsTokens[i].replace(/^["'`<>]+|["'`<>.,;]+$/g, "");
+      const m = VANITY_TOKEN_RE.exec(stripped);
+      if (m && /[A-Za-z]/.test(m[1]) && !BOILERPLATE_LABEL_RE.test(m[1])) {
+        vanityHits.push({ idx: i, val: m[1] });
+      }
+    }
+    if (vanityHits.length === 1) {
+      const hit = vanityHits[0];
+      const rest = wsTokens.filter((_, idx) => idx !== hit.idx).join(" ");
+      return {
+        entry: {
+          lineNo,
+          raw: cleaned,
+          kind: "vanity",
+          query: hit.val,
+          steamId: "",
+          customLabel: cleanLabelFragment(rest),
+          fallbackLabel: hit.val,
+        },
+      };
+    }
+  }
+
+  return {
+    error: {
+      lineNo,
+      raw: cleaned,
+      reason: "未能识别为 Steam 主页链接、17 位 SteamID、好友代码或自定义 ID。",
+    },
+  };
+}
+
+/**
+ * Parse forgiving multi-line family member input.
+ * Supports full/scheme-less Steam profile URLs, 17-digit SteamID64, Steam
+ * friend codes, Steam2/Steam3 IDs, bare vanity handles, optional nicknames
+ * before/after the identifier, and accidental multi-URL paste on a single line.
+ */
+export function parseFamilyMemberLines(rawText) {
+  const lines = String(rawText || "").replace(/\r\n?/g, "\n").split("\n");
+  const entries = [];
+  const errors = [];
+  const seenKeys = new Set();
+  let truncatedCount = 0;
+
+  const pushParsed = parsed => {
+    if (parsed.skip) return;
+    if (parsed.error) {
+      errors.push(parsed.error);
+      return;
+    }
+    const e = parsed.entry;
+    const dedupKey = e.steamId ? `sid:${e.steamId}` : `vanity:${e.query.toLowerCase()}`;
+    if (seenKeys.has(dedupKey)) return;
+    seenKeys.add(dedupKey);
+    if (entries.length >= MAX_LOCAL_MEMBERS) {
+      truncatedCount += 1;
+      return;
+    }
+    entries.push(e);
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineNo = i + 1;
+    const rawLine = lines[i].replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+    if (!rawLine || rawLine.startsWith("#") || rawLine.startsWith("//")) continue;
+
+    // Handle accidental paste of multiple Steam URLs or multiple 17-digit IDs on one line
+    const urlMatches = [...rawLine.matchAll(STEAM_URL_GLOBAL_RE)];
+    if (urlMatches.length >= 2) {
+      for (const m of urlMatches) pushParsed(parseSingleEntry(m[0], lineNo));
+      continue;
+    }
+    const sidMatches = [...rawLine.matchAll(STEAM_ID64_GLOBAL_RE)];
+    if (sidMatches.length >= 2 && urlMatches.length === 0) {
+      for (const m of sidMatches) pushParsed(parseSingleEntry(m[1], lineNo));
+      continue;
+    }
+    pushParsed(parseSingleEntry(rawLine, lineNo));
+  }
+
+  return { entries, errors, truncatedCount, maxMembers: MAX_LOCAL_MEMBERS };
+}
+
+function getCurrentUserSteamId() {
   const st = defaultSession.getSessionState();
-  return st.mode === "authenticated" && Boolean(defaultSession.getAuthToken());
+  if (st.mode === "authenticated") {
+    const u = st.user;
+    if (u?.steam_id && /^\d{17}$/.test(String(u.steam_id))) return String(u.steam_id);
+    if (Array.isArray(u?.identities)) {
+      const steamIdent = u.identities.find(x => x?.provider === "steam" && /^\d{17}$/.test(String(x.provider_uid || "")));
+      if (steamIdent) return String(steamIdent.provider_uid);
+    }
+    return "";
+  }
+  if (st.mode === "preview_steam") {
+    const sid = String(st.previewSteam?.steamId || "");
+    return /^\d{17}$/.test(sid) ? sid : "";
+  }
+  return "";
 }
 
-function mapFamilyError(code, fallbackMsg, retryAfter = 0) {
+function shouldIncludeCurrentSessionAsMe() {
+  const st = defaultSession.getSessionState();
+  return st.mode === "authenticated" || st.mode === "preview_steam";
+}
+
+function currentSessionDisplayName() {
+  const st = defaultSession.getSessionState();
+  if (st.mode === "authenticated") return st.user?.display_name || st.user?.handle || "我";
+  if (st.mode === "preview_steam") return st.previewSteam?.displayName || st.previewSteam?.steamId || "我";
+  return "我";
+}
+
+function mapLookupError(code, retryAfter = 0) {
   switch (code) {
-    case "invalid_group_name": return "请输入 1 至 60 字的家庭组名称.";
-    case "invalid_invite_code": return "邀请码无效或已重置, 请向创建者获取新链接.";
-    case "group_not_found": return "未找到该家庭组, 可能已被解散或无权访问.";
-    case "group_full": return "该家庭组成员人数已达上限 (最多 8 人).";
-    case "max_groups_reached": return "已达到可加入或创建的家庭组数量上限.";
-    case "member_already_exists": return "该 Steam 账号已在当前家庭组中.";
-    case "creator_required": return "仅家庭组创建者可执行此操作.";
-    case "creator_must_dissolve": return "创建者不能直接退出, 如需结束请解散家庭组.";
-    case "invalid_id": return "请输入有效的 17 位 Steam ID 或 Steam 个人主页链接.";
-    case "private_library": return "对方 Steam 游戏详情未设为公开, 暂时无法读取.";
-    case "vanity_not_found": return "未找到对应的 Steam 主页, 请检查链接或 17 位 Steam ID.";
-    case "sync_cooldown":
+    case "private_or_empty":
+      return "Steam 游戏详情未公开（或库内暂无可见作品）";
+    case "invalid_id":
+      return "未找到对应的 Steam 主页，请检查链接或 ID";
     case "rate_limited":
-      return retryAfter > 0 ? `操作过于频繁, 请在 ${retryAfter} 秒后重试.` : "操作过于频繁, 请稍后重试.";
-    case "owner_role_required": return "当前账号无权修改此项设置.";
-    default: return fallbackMsg || "操作未能完成, 请稍后重试.";
+      return retryAfter > 0 ? `请求过于频繁，请 ${retryAfter} 秒后重试` : "请求过于频繁，请稍后重试";
+    case "upstream_timeout":
+      return "连接 Steam 超时，请稍后重试";
+    case "network_error":
+      return "网络连接失败，请稍后重试";
+    default:
+      return "暂时无法读取该成员的 Steam 游戏库";
   }
 }
 
-async function familyFetch(endpoint, { method = "GET", body = null } = {}) {
-  if (!isAuthed()) {
-    throw new Error("请先登录后再操作.");
-  }
+async function fetchPublicSteamLibrary(query) {
   const apiBase = defaultSession.getApiBase();
   const fetchImpl = defaultSession.getFetchImpl();
-  const timeoutMs = defaultSession.getTimeoutMs();
-  const token = defaultSession.getAuthToken();
+  const timeoutMs = Math.max(defaultSession.getTimeoutMs(), 15_000);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutMs, 20_000));
-  const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
-  if (body !== null) headers["Content-Type"] = "application/json";
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(`${apiBase}${endpoint}`, {
-      method,
-      headers,
-      body: body !== null ? JSON.stringify(body) : undefined,
+    const res = await fetchImpl(`${apiBase}/v1/public-steam-library?id=${encodeURIComponent(query)}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
       credentials: "omit",
       signal: controller.signal,
     });
@@ -160,50 +565,168 @@ async function familyFetch(endpoint, { method = "GET", body = null } = {}) {
     try { data = await res.json(); } catch { data = null; }
     if (!res.ok || data?.ok === false) {
       const retry = Number(data?.retry_after_sec || res.headers?.get?.("retry-after") || 0) || 0;
-      const err = new Error(mapFamilyError(data?.error, data?.message, retry));
-      err.code = data?.error || `HTTP_${res.status}`;
-      err.status = res.status;
-      err.retryAfterSec = retry;
-      throw err;
+      const code = data?.error || `HTTP_${res.status}`;
+      return {
+        ok: false,
+        steamId: String(data?.steam_id || data?.steamid || ""),
+        errorCode: code,
+        error: mapLookupError(code, retry),
+      };
     }
-    return data || { ok: true };
+    const rawIds = Array.isArray(data?.app_ids)
+      ? data.app_ids
+      : (Array.isArray(data?.owned_steam) ? data.owned_steam : (Array.isArray(data?.appids) ? data.appids : []));
+    const appIds = [...new Set(rawIds.map(Number).filter(n => Number.isInteger(n) && n > 0 && n < 4294967295))];
+    return {
+      ok: true,
+      steamId: String(data?.steam_id || data?.steamid || ""),
+      displayName: String(data?.display_name || data?.persona_name || "").trim(),
+      appIds,
+      gameCount: appIds.length,
+      syncedAt: String(data?.fetched_at || new Date().toISOString()),
+    };
   } catch (err) {
     if (controller.signal.aborted || err?.name === "AbortError") {
-      throw new Error("连接超时, 请稍后重试.");
+      return { ok: false, steamId: "", errorCode: "upstream_timeout", error: mapLookupError("upstream_timeout") };
     }
-    if (err instanceof TypeError) {
-      throw new Error("网络连接失败, 请检查网络后重试.");
-    }
-    throw err;
+    return { ok: false, steamId: "", errorCode: "network_error", error: mapLookupError("network_error") };
   } finally {
     clearTimeout(timer);
   }
 }
 
-export function extractInviteCode(raw) {
-  const s = String(raw || "").trim();
-  if (!s) return "";
-  let cand = s;
-  const joinMatch = /[?&#]join=([A-Za-z0-9_-]{6,24})/i.exec(s);
-  if (joinMatch) cand = joinMatch[1];
-  const norm = cand.toUpperCase().replace(/[\s-]+/g, "");
-  return INVITE_CODE_RE.test(norm) ? norm : "";
+async function fetchEntriesWithConcurrency(entries, mySeq) {
+  const results = new Array(entries.length);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < entries.length) {
+      const idx = cursor;
+      cursor += 1;
+      if (mySeq !== opSeq) return;
+      const entry = entries[idx];
+      const resp = await fetchPublicSteamLibrary(entry.query);
+      if (mySeq !== opSeq) return;
+      const steamId = resp.steamId || entry.steamId || "";
+      const label = entry.customLabel || resp.displayName || entry.fallbackLabel || defaultSteamLabel(steamId || entry.query);
+      results[idx] = {
+        id: `lm-${idx + 1}`,
+        input: entry.raw,
+        query: entry.query,
+        kind: entry.kind,
+        steamId,
+        label,
+        customLabel: entry.customLabel || "",
+        fallbackLabel: entry.fallbackLabel || "",
+        appIds: resp.ok ? resp.appIds : [],
+        gameCount: resp.ok ? resp.gameCount : 0,
+        status: resp.ok ? "ok" : "error",
+        errorCode: resp.ok ? "" : resp.errorCode,
+        error: resp.ok ? "" : resp.error,
+        syncedAt: resp.ok ? resp.syncedAt : new Date().toISOString(),
+      };
+      state.progressDone += 1;
+      emit();
+    }
+  };
+  const nWorkers = Math.min(FETCH_CONCURRENCY, Math.max(1, entries.length));
+  await Promise.all(Array.from({ length: nWorkers }, () => worker()));
+  return results.filter(Boolean);
+}
+
+function deduplicateResolvedMembers(rawMembers) {
+  const out = [];
+  const bySteamId = new Map();
+  for (const m of rawMembers) {
+    if (m.steamId) {
+      const existing = bySteamId.get(m.steamId);
+      if (existing) {
+        if (!existing.customLabel && m.customLabel) {
+          existing.customLabel = m.customLabel;
+          existing.label = m.customLabel;
+        }
+        if (existing.status !== "ok" && m.status === "ok") {
+          existing.appIds = m.appIds;
+          existing.gameCount = m.gameCount;
+          existing.status = "ok";
+          existing.error = "";
+          existing.errorCode = "";
+          existing.syncedAt = m.syncedAt;
+        }
+        continue;
+      }
+      bySteamId.set(m.steamId, m);
+    }
+    out.push(m);
+  }
+  return out.map((m, idx) => ({ ...m, id: `lm-${idx + 1}` }));
+}
+
+function getEffectiveMembers() {
+  hydrateFromStorage();
+  const st = defaultSession.getSessionState();
+  if (st.mode === "viewing_public_profile") return [];
+  const mySteamId = getCurrentUserSteamId();
+  const includeMe = shouldIncludeCurrentSessionAsMe();
+  const out = [];
+  if (includeMe && state.members.length > 0) {
+    out.push({
+      id: "me",
+      label: currentSessionDisplayName(),
+      isMe: true,
+      steamId: mySteamId,
+      status: "ok",
+      error: "",
+      errorCode: "",
+      gameCount: defaultSession.getActiveOwnedWorkIds().size,
+    });
+  }
+  for (const m of state.members) {
+    if (includeMe && mySteamId && m.steamId && m.steamId === mySteamId) {
+      // Already represented by `me` (preserve user's own full multi-platform library without double-counting)
+      continue;
+    }
+    out.push({
+      id: m.id,
+      label: m.label,
+      isMe: false,
+      steamId: m.steamId,
+      query: m.query,
+      input: m.input,
+      status: m.status,
+      error: m.error,
+      errorCode: m.errorCode,
+      gameCount: m.gameCount,
+      syncedAt: m.syncedAt,
+    });
+  }
+  return out;
+}
+
+export function hasLocalFamily() {
+  hydrateFromStorage();
+  return state.members.length > 0;
 }
 
 export function getFamilyState() {
-  const g = activeGroup();
+  hydrateFromStorage();
+  const effectiveMembers = getEffectiveMembers();
+  const okCount = state.members.filter(m => m.status === "ok").length;
+  const errCount = state.members.filter(m => m.status !== "ok").length;
   return {
     loaded: state.loaded,
-    loading: state.loading,
     busy: state.busy,
+    progressDone: state.progressDone,
+    progressTotal: state.progressTotal,
     error: state.error,
     notice: state.notice,
-    groups: state.groups,
-    group: g,
-    activeGroupId: g?.id || null,
-    myMemberId: g?.my_member_id || null,
-    recentGames: state.recentGames,
-    summary: state.summary,
+    rawText: state.rawText,
+    members: effectiveMembers,
+    savedMembers: state.members,
+    hasMembers: state.members.length > 0,
+    okMemberCount: okCount,
+    errorMemberCount: errCount,
+    parseErrors: state.parseErrors,
+    updatedAt: state.updatedAt,
     seq: state.seq,
   };
 }
@@ -221,319 +744,183 @@ export function clearFamilyNotice() {
   emit();
 }
 
-export async function loadFamilyGroup({ force = false, groupId = null } = {}) {
-  if (!isAuthed()) {
-    resetState({ notify: false });
-    return getFamilyState();
-  }
-  const targetGid = groupId || state.activeGroupId;
-  if (!force && state.loaded && (!groupId || groupId === state.activeGroupId)) {
-    return getFamilyState();
-  }
-  if (inFlightLoad && !force && !groupId) return inFlightLoad;
-  const gen = authGeneration;
-  state.loading = true;
-  state.error = "";
-  const qs = targetGid ? `?group_id=${encodeURIComponent(targetGid)}` : "";
-  const task = (async () => {
-    try {
-      const data = await familyFetch(`/v1/me/family${qs}`);
-      if (gen !== authGeneration || !isAuthed()) return getFamilyState();
-      applyPayload(data);
-      return getFamilyState();
-    } catch (err) {
-      if (gen !== authGeneration) return getFamilyState();
-      if (err?.status === 404 && targetGid) {
-        state.activeGroupId = null;
-        try {
-          const fallback = await familyFetch("/v1/me/family");
-          if (gen === authGeneration && isAuthed()) applyPayload(fallback);
-          return getFamilyState();
-        } catch { /* fall through */ }
-      }
-      state.error = err?.message || "家庭组数据加载失败, 请稍后重试.";
-      return getFamilyState();
-    } finally {
-      if (gen === authGeneration) {
-        state.loading = false;
-        inFlightLoad = null;
-        emit();
-      }
-    }
-  })();
-  inFlightLoad = task;
-  return task;
+export function loadFamilyGroup() {
+  hydrateFromStorage();
+  return getFamilyState();
 }
 
-async function runMutation(fn) {
-  if (!isAuthed()) throw new Error("请先登录后再操作.");
-  const gen = authGeneration;
+export async function saveLocalFamilyLines(rawText) {
+  hydrateFromStorage();
+  const text = String(rawText || "");
+  const parsed = parseFamilyMemberLines(text);
+  state.rawText = text;
+  state.parseErrors = parsed.errors;
+
+  if (!parsed.entries.length) {
+    state.error = parsed.errors.length
+      ? `第 ${parsed.errors[0].lineNo} 行无法识别：${parsed.errors[0].reason}`
+      : "请至少输入一位家庭成员的 Steam 主页地址、17 位 SteamID、好友代码或自定义 ID（一行一个）。";
+    state.notice = "";
+    emit();
+    return getFamilyState();
+  }
+
+  const mySeq = ++opSeq;
   state.busy = true;
+  state.progressDone = 0;
+  state.progressTotal = parsed.entries.length;
   state.error = "";
   state.notice = "";
   emit();
+
   try {
-    const out = await fn(gen);
-    return out;
-  } catch (err) {
-    if (gen === authGeneration) state.error = err?.message || "操作失败, 请稍后重试.";
-    throw err;
+    const fetched = await fetchEntriesWithConcurrency(parsed.entries, mySeq);
+    if (mySeq !== opSeq) return getFamilyState();
+    const deduped = deduplicateResolvedMembers(fetched);
+    state.members = deduped;
+    state.updatedAt = new Date().toISOString();
+    rebuildAppSets();
+    const savedOk = persistLocalState();
+
+    const okCount = deduped.filter(m => m.status === "ok").length;
+    const failCount = deduped.length - okCount;
+    const parts = [];
+    if (okCount > 0) parts.push(`已读取 ${okCount} 位成员的公开 Steam 游戏库`);
+    if (failCount > 0) parts.push(`${failCount} 位成员暂未读取成功`);
+    if (parsed.errors.length > 0) parts.push(`${parsed.errors.length} 行格式未识别`);
+    if (parsed.truncatedCount > 0) parts.push(`超出上限的 ${parsed.truncatedCount} 行已忽略（最多 ${MAX_LOCAL_MEMBERS} 位）`);
+    if (!savedOk) parts.push("浏览器存储空间不足，本次记录仅在当前页面生效");
+
+    if (okCount === 0) {
+      const firstErr = deduped.find(m => m.status !== "ok");
+      state.error = firstErr
+        ? `未能读取到任何公开游戏库：「${firstErr.label}」${firstErr.error}。`
+        : "未能读取到任何公开游戏库，请检查成员链接或隐私设置。";
+      state.notice = "";
+    } else {
+      state.notice = `${parts.join("，")}。相关信息仅存储于本地。`;
+      state.error = "";
+    }
+    return getFamilyState();
   } finally {
-    if (gen === authGeneration) {
+    if (mySeq === opSeq) {
       state.busy = false;
       emit();
     }
   }
 }
 
-export async function selectFamilyGroup(groupId) {
-  if (!groupId || groupId === state.activeGroupId) return getFamilyState();
-  state.activeGroupId = groupId;
-  return loadFamilyGroup({ force: true, groupId });
+export async function refreshLocalFamily() {
+  hydrateFromStorage();
+  if (!state.rawText.trim() && !state.members.length) return getFamilyState();
+  const text = state.rawText.trim() || state.members.map(m => m.input || m.query).join("\n");
+  return saveLocalFamilyLines(text);
 }
 
-export async function createFamilyGroup(rawName) {
-  const name = String(rawName || "").trim();
-  if (!name) throw new Error("请输入家庭组名称.");
-  return runMutation(async gen => {
-    const res = await familyFetch("/v1/me/family", { method: "POST", body: { name } });
-    if (gen !== authGeneration) return getFamilyState();
-    const gid = res.group?.id || null;
-    if (gid) {
-      state.activeGroupId = gid;
-      try { await familyFetch(`/v1/me/family/${encodeURIComponent(gid)}/sync`, { method: "POST", body: {} }); } catch { /* non-fatal initial sync */ }
-    }
-    const fresh = await familyFetch(gid ? `/v1/me/family?group_id=${encodeURIComponent(gid)}` : "/v1/me/family");
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      state.notice = "家庭组已创建, 并已同步你的游戏库.";
-    }
-    return getFamilyState();
-  });
-}
-
-export async function joinFamilyGroup(rawCodeOrUrl) {
-  const code = extractInviteCode(rawCodeOrUrl);
-  if (!code) throw new Error("请输入有效的邀请码或邀请链接.");
-  return runMutation(async gen => {
-    const res = await familyFetch("/v1/me/family/join", { method: "POST", body: { invite_code: code } });
-    if (gen !== authGeneration) return getFamilyState();
-    const gid = res.group_id || null;
-    if (gid) {
-      state.activeGroupId = gid;
-      if (!res.already_member) {
-        try { await familyFetch(`/v1/me/family/${encodeURIComponent(gid)}/sync`, { method: "POST", body: {} }); } catch { /* ignore cooldown */ }
-      }
-    }
-    const fresh = await familyFetch(gid ? `/v1/me/family?group_id=${encodeURIComponent(gid)}` : "/v1/me/family");
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      state.notice = res.already_member ? "你已在该家庭组中." : "已加入家庭组.";
-    }
-    return getFamilyState();
-  });
-}
-
-export async function refreshFamilyGroup() {
-  const g = activeGroup();
-  if (!g) throw new Error("当前未加入任何家庭组.");
-  return runMutation(async gen => {
-    const prevTotal = Object.keys(state.gamesBySteam).length + Object.keys(state.gamesByWork).length;
-    await familyFetch(`/v1/me/family/${encodeURIComponent(g.id)}/sync`, { method: "POST", body: {} });
-    if (gen !== authGeneration) return getFamilyState();
-    const fresh = await familyFetch(`/v1/me/family?group_id=${encodeURIComponent(g.id)}`);
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      const nextTotal = Object.keys(state.gamesBySteam).length + Object.keys(state.gamesByWork).length;
-      const diff = Math.max(0, nextTotal - prevTotal);
-      state.notice = diff > 0 ? `已刷新全组游戏库, 新增 ${diff} 项.` : "已刷新全组游戏库.";
-    }
-    return getFamilyState();
-  });
-}
-
-export async function addFamilyMember(rawSteamInput, displayName = "") {
-  const g = activeGroup();
-  if (!g) throw new Error("当前未加入任何家庭组.");
-  const cleaned = parseSteamIdentifier(rawSteamInput);
-  if (!cleaned) throw new Error("请输入有效的 17 位 Steam ID 或 Steam 个人主页链接.");
-  return runMutation(async gen => {
-    const body = { id: rawSteamInput.trim() };
-    if (displayName.trim()) body.display_name = displayName.trim();
-    const res = await familyFetch(`/v1/me/family/${encodeURIComponent(g.id)}/members`, {
-      method: "POST",
-      body,
-    });
-    if (gen !== authGeneration) return getFamilyState();
-    const fresh = await familyFetch(`/v1/me/family?group_id=${encodeURIComponent(g.id)}`);
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      const nm = res.member?.display_name || "新成员";
-      state.notice = `已添加成员「${nm}」, 读取到 ${res.added_games ?? 0} 款 Steam 作品.`;
-    }
-    return getFamilyState();
-  });
-}
-
-export async function removeFamilyMember(memberId) {
-  const g = activeGroup();
-  if (!g || !memberId) throw new Error("无法识别目标成员.");
-  return runMutation(async gen => {
-    await familyFetch(`/v1/me/family/${encodeURIComponent(g.id)}/members/${encodeURIComponent(memberId)}`, {
-      method: "DELETE",
-    });
-    if (gen !== authGeneration) return getFamilyState();
-    const fresh = await familyFetch(`/v1/me/family?group_id=${encodeURIComponent(g.id)}`);
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      state.notice = "已移除该成员.";
-    }
-    return getFamilyState();
-  });
-}
-
-export async function resetFamilyInviteCode() {
-  const g = activeGroup();
-  if (!g) throw new Error("当前未加入任何家庭组.");
-  return runMutation(async gen => {
-    await familyFetch(`/v1/me/family/${encodeURIComponent(g.id)}`, {
-      method: "PATCH",
-      body: { reset_invite_code: true },
-    });
-    if (gen !== authGeneration) return getFamilyState();
-    const fresh = await familyFetch(`/v1/me/family?group_id=${encodeURIComponent(g.id)}`);
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      state.notice = "邀请链接已重置, 旧链接已失效.";
-    }
-    return getFamilyState();
-  });
-}
-
-export async function updateFamilySettings({ name, include_owner_vault } = {}) {
-  const g = activeGroup();
-  if (!g) throw new Error("当前未加入任何家庭组.");
-  const body = {};
-  if (name !== undefined) body.name = String(name).trim();
-  if (include_owner_vault !== undefined && isOwner()) body.include_owner_vault = Boolean(include_owner_vault);
-  return runMutation(async gen => {
-    await familyFetch(`/v1/me/family/${encodeURIComponent(g.id)}`, { method: "PATCH", body });
-    if (gen !== authGeneration) return getFamilyState();
-    const fresh = await familyFetch(`/v1/me/family?group_id=${encodeURIComponent(g.id)}`);
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      state.notice = include_owner_vault !== undefined
-        ? (include_owner_vault ? "已将多平台收藏纳入当前家庭组共享库." : "已关闭多平台库共享.")
-        : "家庭组设置已保存.";
-    }
-    return getFamilyState();
-  });
-}
-
-export async function leaveFamilyGroup() {
-  const g = activeGroup();
-  if (!g) throw new Error("当前未加入任何家庭组.");
-  return runMutation(async gen => {
-    await familyFetch(`/v1/me/family/${encodeURIComponent(g.id)}/members/me`, { method: "DELETE" });
-    if (gen !== authGeneration) return getFamilyState();
-    state.activeGroupId = null;
-    const fresh = await familyFetch("/v1/me/family");
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      state.notice = "已退出该家庭组.";
-    }
-    return getFamilyState();
-  });
-}
-
-export async function dissolveFamilyGroup() {
-  const g = activeGroup();
-  if (!g) throw new Error("当前未加入任何家庭组.");
-  return runMutation(async gen => {
-    await familyFetch(`/v1/me/family/${encodeURIComponent(g.id)}`, { method: "DELETE" });
-    if (gen !== authGeneration) return getFamilyState();
-    state.activeGroupId = null;
-    const fresh = await familyFetch("/v1/me/family");
-    if (gen === authGeneration) {
-      applyPayload(fresh);
-      state.notice = "家庭组已解散.";
-    }
-    return getFamilyState();
-  });
+export function clearLocalFamily() {
+  opSeq += 1;
+  state.busy = false;
+  state.progressDone = 0;
+  state.progressTotal = 0;
+  state.rawText = "";
+  state.members = [];
+  state.parseErrors = [];
+  state.updatedAt = "";
+  state.error = "";
+  state.notice = "已清空本地家庭组信息。";
+  memberAppSets.clear();
+  workInfoCache.clear();
+  removeStorage(STORAGE_KEY);
+  emit();
+  return getFamilyState();
 }
 
 /**
  * Resolve full family holdings for a catalog work `w`.
- * Enforces strict Steam Family Sharing (cat 62) separation between
- * `shareableCopies` and `totalCopies`.
+ * Combines current active session's own holdings (if signed in / previewing)
+ * with all synced local family members. Strictly enforces Steam Family Sharing
+ * (category 62, `work.support & 256`) to separate `shareableCopies` from
+ * `totalCopies`.
  */
 export function getWorkFamilyInfo(w) {
-  if (!w || !isAuthed()) return null;
-  const g = activeGroup();
-  if (!g) return null;
+  if (!w) return null;
+  hydrateFromStorage();
+  if (!state.members.length) return null;
+  const st = defaultSession.getSessionState();
+  if (st.mode === "viewing_public_profile") return null;
+
   const cached = workInfoCache.get(w.id);
   if (cached !== undefined) return cached;
 
-  const myMemberId = g.my_member_id || "";
   const catalogSteamShareable = Boolean((w.support || 0) & STEAM_FAMILY_BIT);
+  const effectiveMembers = getEffectiveMembers();
+  const mySteamId = getCurrentUserSteamId();
+  const includeMe = shouldIncludeCurrentSessionAsMe();
+
   const allOwners = new Set();
   const shareableOwners = new Set();
   const shareModes = new Set();
   const modesByMember = new Map();
-  let hasRecent = false;
-  let latestAddedAt = 0;
+  const memberMeta = new Map();
 
-  const addMemberMode = (mid, mode) => {
+  for (let i = 0; i < effectiveMembers.length; i += 1) {
+    memberMeta.set(effectiveMembers[i].id, { ...effectiveMembers[i], order: i });
+  }
+
+  const addMode = (mid, mode) => {
     if (!modesByMember.has(mid)) modesByMember.set(mid, new Set());
-    if (mode && SHAREABLE_MODES.has(mode)) modesByMember.get(mid).add(mode);
+    if (mode && SHAREABLE_MODES.has(mode)) {
+      modesByMember.get(mid).add(mode);
+      shareModes.add(mode);
+    }
   };
 
-  // 1. Steam holdings matched through work.stAll AppIDs
-  const stAll = Array.isArray(w.stAll) ? w.stAll : [];
-  for (let i = 0; i < stAll.length; i += 1) {
-    const aidStr = String(stAll[i]?.[0] ?? "");
-    if (!/^\d+$/.test(aidStr)) continue;
-    const slot = state.gamesBySteam[aidStr];
-    if (!slot) continue;
-    const isSteamShareable = slot.steam_shareable === false
-      ? false
-      : slot.steam_shareable === true
-        ? true
-        : catalogSteamShareable;
-    const slotOwners = Array.isArray(slot.owners) ? slot.owners : [];
-    for (const mid of slotOwners) {
-      allOwners.add(mid);
-      if (isSteamShareable) {
-        shareableOwners.add(mid);
-        shareModes.add("steam_family");
-        addMemberMode(mid, "steam_family");
+  // 1. Current user's own holdings (Steam + Switch virtual card / cartridge + GOG DRM-free)
+  if (includeMe && Array.isArray(w.ownVers) && w.ownVers.length > 0) {
+    allOwners.add("me");
+    for (const v of w.ownVers) {
+      const store = v[0];
+      const sm = v[2];
+      if (store === "steam") {
+        if (sm === "steam_family" || catalogSteamShareable) {
+          shareableOwners.add("me");
+          addMode("me", "steam_family");
+        }
+      } else if (sm && SHAREABLE_MODES.has(sm)) {
+        shareableOwners.add("me");
+        addMode("me", sm);
+      } else if (store === "nintendo_eshop") {
+        shareableOwners.add("me");
+        addMode("me", "switch_virtual_card");
+      } else if (store === "gog") {
+        shareableOwners.add("me");
+        addMode("me", "gog_drm_free");
       }
-    }
-    if (slot.is_recent) {
-      hasRecent = true;
-      if (Number(slot.latest_added_at || 0) > latestAddedAt) latestAddedAt = Number(slot.latest_added_at);
     }
   }
 
-  // 2. Non-Steam holdings matched directly by work_id
-  const wSlot = state.gamesByWork[w.id];
-  if (wSlot) {
-    const wOwners = Array.isArray(wSlot.owners) ? wSlot.owners : [];
-    const wShareOwners = new Set(Array.isArray(wSlot.shareable_owners) ? wSlot.shareable_owners : []);
-    const wModes = Array.isArray(wSlot.share_modes) ? wSlot.share_modes.filter(m => SHAREABLE_MODES.has(m)) : [];
-    for (const mid of wOwners) {
-      allOwners.add(mid);
-      if (wShareOwners.has(mid)) {
-        shareableOwners.add(mid);
-        for (const m of wModes) {
-          shareModes.add(m);
-          addMemberMode(mid, m);
+  // 2. Local family members matched via w.stAll Steam AppIDs
+  const stAll = Array.isArray(w.stAll) ? w.stAll : [];
+  if (stAll.length > 0) {
+    for (const m of state.members) {
+      if (m.status !== "ok") continue;
+      if (includeMe && mySteamId && m.steamId && m.steamId === mySteamId) continue;
+      const appSet = memberAppSets.get(m.id);
+      if (!appSet || appSet.size === 0) continue;
+      let ownsSteam = false;
+      for (let i = 0; i < stAll.length; i += 1) {
+        const aidStr = String(stAll[i]?.[0] ?? "");
+        if (aidStr && appSet.has(aidStr)) {
+          ownsSteam = true;
+          break;
         }
       }
-    }
-    if (wSlot.is_recent) {
-      hasRecent = true;
-      if (Number(wSlot.latest_added_at || 0) > latestAddedAt) latestAddedAt = Number(wSlot.latest_added_at);
+      if (!ownsSteam) continue;
+      allOwners.add(m.id);
+      if (catalogSteamShareable) {
+        shareableOwners.add(m.id);
+        addMode(m.id, "steam_family");
+      }
     }
   }
 
@@ -544,12 +931,12 @@ export function getWorkFamilyInfo(w) {
 
   const ownerList = [...allOwners]
     .map(mid => {
-      const m = memberById.get(mid);
+      const meta = memberMeta.get(mid);
       return {
         id: mid,
-        name: m?.display_name || "成员",
-        isMe: Boolean(m?.is_me || mid === myMemberId),
-        order: m ? m.order : 999,
+        name: meta?.label || (mid === "me" ? "我" : "成员"),
+        isMe: mid === "me",
+        order: meta ? meta.order : 999,
         shareable: shareableOwners.has(mid),
         modes: [...(modesByMember.get(mid) || [])],
       };
@@ -571,20 +958,23 @@ export function getWorkFamilyInfo(w) {
     otherOwners,
     otherShareableOwners,
     shareModes: [...shareModes],
-    hasRecent,
-    latestAddedAt,
+    hasRecent: false,
+    latestAddedAt: 0,
   };
   workInfoCache.set(w.id, info);
   return info;
 }
 
 /**
- * Cross-site indicator guard: returns borrowable family info ONLY when
- * authenticated, in a group, user does NOT own the work, and >= 1 OTHER member
- * holds a genuinely shareable copy.
+ * Cross-site indicator guard: returns borrowable family info ONLY when a local
+ * family list is saved, user does NOT own the work, and >= 1 OTHER member holds
+ * a genuinely shareable copy (Cat-62 verified).
  */
 export function getShareableFamilyInfoForWork(w) {
-  if (!w || !isAuthed()) return null;
+  if (!w) return null;
+  hydrateFromStorage();
+  if (!state.members.length) return null;
+  if (defaultSession.getSessionState().mode === "viewing_public_profile") return null;
   if (w.ownVers?.length > 0 || defaultSession.getActiveOwnedWorkIds().has(w.id)) return null;
   const info = getWorkFamilyInfo(w);
   if (!info || info.otherShareableCopies < 1) return null;
@@ -597,7 +987,9 @@ export function getShareableFamilyInfoForWork(w) {
 
 export function buildFamilyCatalogIndex(works) {
   const map = new Map();
-  if (!isAuthed() || !activeGroup() || !Array.isArray(works)) return map;
+  hydrateFromStorage();
+  if (!state.members.length || !Array.isArray(works)) return map;
+  if (defaultSession.getSessionState().mode === "viewing_public_profile") return map;
   for (let i = 0; i < works.length; i += 1) {
     const w = works[i];
     if (!w) continue;
@@ -632,7 +1024,10 @@ export function renderWorkHeroFamilyBadge(w) {
 }
 
 export function renderWorkInfoboxFamily(w) {
-  if (!w || !isAuthed() || !activeGroup()) return "";
+  if (!w) return "";
+  hydrateFromStorage();
+  if (!state.members.length) return "";
+  if (defaultSession.getSessionState().mode === "viewing_public_profile") return "";
   if (w.ownVers?.length > 0 || defaultSession.getActiveOwnedWorkIds().has(w.id)) return "";
   const info = getWorkFamilyInfo(w);
   if (!info || info.otherTotalCopies < 1) return "";
@@ -657,7 +1052,6 @@ export function renderWorkInfoboxFamily(w) {
     </section>`;
   }
 
-  // Honest non-shareable note when peer owns e.g. RDR2 / GTA V / PS5-only
   const holders = info.otherOwners.map(o => esc(o.name)).join("、");
   return `<section class="infobox-family is-nonshareable">
     <h3>家庭组</h3>
@@ -668,14 +1062,8 @@ export function renderWorkInfoboxFamily(w) {
   </section>`;
 }
 
-// Keep family store synchronized with session auth lifecycle
-onSessionChange(st => {
-  if (st.mode !== "authenticated") {
-    authGeneration += 1;
-    resetState({ notify: true });
-    return;
-  }
-  if (!state.loaded && !state.loading) {
-    void loadFamilyGroup();
-  }
+// Recompute cached family work lookups whenever session ownership changes
+onSessionChange(() => {
+  workInfoCache.clear();
+  if (state.members.length > 0) emit();
 });

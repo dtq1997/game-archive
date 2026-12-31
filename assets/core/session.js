@@ -674,7 +674,10 @@ export function createSessionController(initialConfig = {}) {
           usePre ? prefetchedAuth.mePromise : requestWorker("/v1/me", { auth: true, tokenOverride: token }),
           usePre ? prefetchedAuth.overlayPromise : requestWorker("/v1/me/overlay", { auth: true, tokenOverride: token }),
         ]);
-        await hydrateAuthenticatedUser(token, meData?.user || meData, overlayData, epoch, usePre ? prefetchedAuth.vaultPromise : null);
+        const resolvedUser = meData?.user
+          ? { ...meData.user, ...(Array.isArray(meData.identities) ? { identities: meData.identities } : {}) }
+          : meData;
+        await hydrateAuthenticatedUser(token, resolvedUser, overlayData, epoch, usePre ? prefetchedAuth.vaultPromise : null);
         return getSessionState();
       } catch (err) {
         if (err?.code === "UNAUTHORIZED" && epoch === authEpoch) {
