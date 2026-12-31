@@ -690,7 +690,7 @@ const ASSET_VER = (() => {
     const m = /[?&]v=([^&#]+)/.exec(src);
     if (m) return m[1];
   } catch { /* non-browser */ }
-  return "20261231-r53";
+  return "20261231-r54";
 })();
 const CACHE_PREFIX = "ludex-data-";
 const CACHE_NAME = CACHE_PREFIX + ASSET_VER;

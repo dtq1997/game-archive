@@ -1542,36 +1542,141 @@ footer.colophon {
   .addon-end {margin-left:auto}
 }
 
-/* Round 47/49: Work Spectrum Profile (Ordered Axes + Discrete Play Modes), 6-Axis Honor Hexagon & Entity Honors */
+/* Round 47/54: Work Star-Line Profile (Unified 4-Stop Editorial Ledger), 6-Axis Honor Hexagon & Entity Honors */
 .spectrum-panel {
-  display:grid;
-  grid-template-columns:repeat(2, minmax(0, 1fr));
-  gap:12px 20px;
-  padding:14px 16px;
   background:var(--surface, #fffefa);
   border:1px solid var(--line);
   border-radius:8px;
+  box-shadow:var(--shadow-paper);
+  padding:4px 20px;
 }
-.spectrum-panel.is-count-3 .spec-row:last-child {grid-column:1 / -1}
-.spec-row {display:flex;flex-direction:column;gap:6px;min-width:0}
-.spec-head {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px}
-.spec-name {font-weight:600;color:var(--ink)}
-.spec-val-link {font-size:12.5px;font-weight:600;color:var(--green);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.spec-val-link:hover {text-decoration:underline;text-underline-offset:3px}
-.spec-val-muted {font-size:12px;color:var(--soft)}
-.spec-track {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px}
-.spec-track.is-open {display:flex;align-items:center}
-.spec-open-pill {display:inline-block;padding:2px 9px;border-radius:10px;background:var(--paper);border:1px solid var(--line);font-size:11.5px;color:var(--soft)}
-.spec-pole {font-size:11px;color:var(--soft);white-space:nowrap}
-.spec-rail {position:relative;height:14px;display:flex;align-items:center}
-.spec-rail-line {width:100%;height:2px;background:var(--line);border-radius:2px}
-.spec-tick {position:absolute;top:50%;width:6px;height:6px;border-radius:50%;background:var(--paper);border:1.5px solid #c9c3b6;transform:translate(-50%,-50%)}
-.spec-tick.is-active {border-color:var(--green);background:var(--green)}
-.spec-dot {position:absolute;top:50%;width:11px;height:11px;border-radius:50%;background:var(--green);border:2px solid var(--surface, #fffefa);box-shadow:0 0 0 1.5px var(--green);transform:translate(-50%,-50%)}
-.spec-mode-list {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.spec-mode-tag {display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:var(--paper);border:1px solid var(--line);font-size:12px;line-height:1.45;color:var(--ink);text-decoration:none;transition:border-color .15s,color .15s,background .15s}
-a.spec-mode-tag:hover {border-color:var(--green);color:var(--green);background:#edf6f3}
-.spec-mode-tag.is-static {color:var(--soft)}
+.spec-row {
+  display:grid;
+  grid-template-columns:76px minmax(0, 1fr) 144px;
+  grid-template-areas:"name track note";
+  align-items:center;
+  gap:14px;
+  padding:13px 0;
+  border-bottom:1px solid #eee8dc;
+  min-width:0;
+}
+.spec-row:last-child {border-bottom:0}
+.spectrum-panel.is-no-notes .spec-row {
+  grid-template-columns:76px minmax(0, 1fr);
+  grid-template-areas:"name track";
+}
+.spec-name {
+  grid-area:name;
+  font-family:var(--serif);
+  font-size:13.5px;
+  font-weight:600;
+  color:var(--ink);
+  letter-spacing:.04em;
+  white-space:nowrap;
+}
+.spec-track {
+  grid-area:track;
+  position:relative;
+  display:grid;
+  grid-template-columns:repeat(4, minmax(0, 1fr));
+  align-items:start;
+  min-width:0;
+}
+.spec-rail {
+  position:absolute;
+  top:8px;
+  left:12.5%;
+  right:12.5%;
+  height:1px;
+  background:#ded8ca;
+  pointer-events:none;
+}
+.spec-rail.is-dashed {
+  background:repeating-linear-gradient(90deg, #d7d0c0 0 4px, transparent 4px 8px);
+}
+.spec-span {
+  position:absolute;
+  top:7.5px;
+  height:2px;
+  background:rgb(18 93 76 / 35%);
+  pointer-events:none;
+}
+.spec-stop {
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:6px;
+  z-index:1;
+  min-width:0;
+  text-decoration:none;
+}
+.spec-node {
+  width:16px;
+  height:16px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  position:relative;
+}
+.spec-diamond {
+  width:6px;
+  height:6px;
+  transform:rotate(45deg);
+  background:var(--surface, #fffefa);
+  border:1.3px solid #c9c2b4;
+  transition:border-color .15s,background .15s;
+}
+.spec-stop.is-hit .spec-diamond {
+  width:7px;
+  height:7px;
+  background:var(--green);
+  border-color:var(--green);
+}
+.spec-halo {
+  position:absolute;
+  width:13px;
+  height:13px;
+  transform:rotate(45deg);
+  border:1px solid rgb(18 93 76 / 42%);
+  background:rgb(18 93 76 / 6%);
+}
+.spec-lbl {
+  font-size:12px;
+  line-height:1.25;
+  color:#9c9588;
+  white-space:nowrap;
+  transition:color .15s;
+}
+.spec-stop.is-hit .spec-lbl {
+  color:var(--green);
+  font-weight:600;
+}
+a.spec-stop.is-hit:hover .spec-lbl {
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.spec-note {
+  grid-area:note;
+  font-size:12px;
+  color:var(--soft);
+  text-align:right;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+a.spec-note:hover {
+  color:var(--green);
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.spec-note.is-open {
+  color:var(--gold);
+  font-weight:600;
+}
+a.spec-note.is-open:hover {
+  color:var(--gold);
+}
 
 .honor-hex-wrap {
   display:flex;
@@ -1610,8 +1715,14 @@ a.spec-mode-tag:hover {border-color:var(--green);color:var(--green);background:#
 .entity-honors .record {padding:8px 0}
 
 @media(max-width:720px){
-  .spectrum-panel {grid-template-columns:1fr;gap:12px;padding:12px}
-  .spectrum-panel.is-count-3 .spec-row:last-child {grid-column:auto}
+  .spectrum-panel {padding:4px 14px}
+  .spec-row,
+  .spectrum-panel.is-no-notes .spec-row {
+    grid-template-columns:minmax(0, 1fr) auto;
+    grid-template-areas:"name note" "track track";
+    gap:8px 10px;
+    padding:11px 0;
+  }
   .honor-hex-wrap {flex-direction:column;align-items:stretch;gap:10px;padding:12px}
   .honor-hex-svg {align-self:center;width:236px;height:200px}
   .honor-hex-stats {grid-template-columns:1fr}

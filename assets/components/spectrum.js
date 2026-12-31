@@ -1,147 +1,227 @@
 /**
- * Editorial Multi-Dimensional Spectrum Profile & Optional 6-Axis Honor Hexagon
+ * Editorial Multi-Dimensional Star-Line Profile & Optional 6-Axis Honor Hexagon
  * for `#work` detail pages.
  *
  * Design principles:
- *   1. Three naturally ordered axes (`制作体制`, `游玩时长`, `知名度`) are rendered
- *      as parallel 4-step coordinate bars; `游玩方式` is rendered as clickable
- *      discrete mode tags linked to catalog filters.
+ *   1. All four dimensions (`制作体制`, `游玩时长`, `知名度`, `游玩方式`) share one
+ *      unified 4-stop horizontal star-line grammar: the first three illuminate a
+ *      single category stop, while `游玩方式` illuminates one or more stops
+ *      (connecting adjacent active modes with a fine filament).
  *   2. Missing dimensions are omitted cleanly rather than rendered as empty tracks;
  *      the whole spectrum block is hidden when fewer than 2 dimensions have data.
  *   3. A true 6-axis polygon radar (`获奖领域分布`) is rendered inside the Honors
  *      section when a work holds awards or nominations across >= 3 of the 6 domains.
  */
 
-import { MP_BITS, REACH_KEY_BY_TIER, REACH_LABEL_BY_TIER, SCALE_KEY_BY_TIER, SCALE_LABEL_BY_TIER } from "../core/fields.js";
+import { MP_BITS, REACH_KEY_BY_TIER, SCALE_KEY_BY_TIER } from "../core/fields.js";
 import { esc } from "../core/format.js";
 import { path } from "../core/router.js";
 
-const SCALE_STOPS = ["个人", "独立团队", "中型制作", "大型厂商"];
-const DUR_STOPS = ["5 小时内", "5–15 小时", "15–40 小时", "40 小时以上"];
-const REACH_STOPS = ["小众", "小有名气", "知名", "广为人知"];
+const SCALE_STOPS = [
+  { label: "个人", title: "个人或微型团队" },
+  { label: "独立团队", title: "独立团队" },
+  { label: "中型制作", title: "中型制作" },
+  { label: "大型厂商", title: "大型厂商主力团队" },
+];
+const SCALE_NOTES = { 1: "个人或微型团队", 4: "主力团队" };
 
-function resolveDurationAxis(w) {
+const DUR_STOPS = [
+  { label: "短篇", title: "5 小时内" },
+  { label: "中短篇", title: "5–15 小时" },
+  { label: "中长篇", title: "15–40 小时" },
+  { label: "长篇", title: "40 小时以上" },
+];
+
+const REACH_STOPS = [
+  { label: "小众", title: "小众" },
+  { label: "小有名气", title: "小有名气" },
+  { label: "知名", title: "知名" },
+  { label: "广为人知", title: "广为人知" },
+];
+
+const MODE_STOPS = [
+  { label: "单人", title: "单人游玩" },
+  { label: "本地多人", title: "同屏 / 本地多人" },
+  { label: "在线合作", title: "在线合作" },
+  { label: "在线对战", title: "在线对战" },
+];
+
+function resolveDurationRow(w) {
   if (!w || !w.ptMode) return null;
   if (w.ptMode === 5) {
-    return { pos: 0, special: "无固定时长", label: "无固定时长", href: path("works", { dur: "open" }) };
+    return {
+      name: "游玩时长",
+      stops: DUR_STOPS,
+      hits: [],
+      open: true,
+      note: "∞ 无固定时长",
+      noteHref: path("works", { dur: "open" }),
+    };
   }
   if ((w.ptMode === 1 || w.ptMode === 2 || w.ptMode === 3) && w.ptMain > 0) {
     const h = w.ptMain;
     const hrs = h >= 10 ? `${Math.round(h)} 小时` : `${h.toFixed(1).replace(/\.0$/, "")} 小时`;
-    if (h < 5) return { pos: 1, label: `短篇 · 约 ${hrs}`, href: path("works", { dur: "short" }) };
-    if (h < 15) return { pos: 2, label: `中短篇 · 约 ${hrs}`, href: path("works", { dur: "medium" }) };
-    if (h < 40) return { pos: 3, label: `中长篇 · 约 ${hrs}`, href: path("works", { dur: "long" }) };
-    return { pos: 4, label: `长篇 · 约 ${hrs}`, href: path("works", { dur: "xlong" }) };
+    let idx = 3;
+    let durKey = "xlong";
+    if (h < 5) { idx = 0; durKey = "short"; }
+    else if (h < 15) { idx = 1; durKey = "medium"; }
+    else if (h < 40) { idx = 2; durKey = "long"; }
+    const href = path("works", { dur: durKey });
+    return {
+      name: "游玩时长",
+      stops: DUR_STOPS,
+      hits: [{ idx, href }],
+      note: `约 ${hrs}`,
+      noteHref: href,
+    };
   }
   if (w.ptMode === 4 && w.ptBucket > 0) {
-    if (w.ptBucket === 1) return { pos: 1, label: "短篇 · 5 小时内", href: path("works", { dur: "short" }) };
-    if (w.ptBucket === 2) return { pos: 2, label: "偏短 · 约 2–10 小时", href: "" };
-    if (w.ptBucket === 3) return { pos: 3, label: "中等 · 约 10–30 小时", href: "" };
-    if (w.ptBucket === 4) return { pos: 4, label: "偏长 · 约 30–50 小时", href: "" };
-    if (w.ptBucket === 5) return { pos: 4, label: "长篇 · 40 小时以上", href: path("works", { dur: "xlong" }) };
+    const map = {
+      1: { idx: 0, note: "5 小时内", href: path("works", { dur: "short" }) },
+      2: { idx: 1, note: "约 2–10 小时", href: "" },
+      3: { idx: 2, note: "约 10–30 小时", href: "" },
+      4: { idx: 3, note: "约 30–50 小时", href: "" },
+      5: { idx: 3, note: "40 小时以上", href: path("works", { dur: "xlong" }) },
+    };
+    const item = map[w.ptBucket];
+    if (!item) return null;
+    return {
+      name: "游玩时长",
+      stops: DUR_STOPS,
+      hits: [{ idx: item.idx, href: item.href }],
+      note: item.note,
+      noteHref: item.href,
+    };
   }
   return null;
 }
 
-function resolvePlayModeChips(w) {
+function resolvePlayModeRow(w) {
   const packed = w?.mpPacked || 0;
   const m = packed & 0xfff;
-  if (!m) return [];
-  if (m === MP_BITS.SINGLE) {
-    return [{ label: "仅单人", href: path("works", { mp: "single_only" }) }];
-  }
+  if (!m) return null;
+
   const cMax = (packed >> 12) & 0xf;
   const hasSingle = Boolean(m & MP_BITS.SINGLE);
   const hasCouch = Boolean(m & MP_BITS.COUCH);
   const hasLocalCoop = Boolean(m & MP_BITS.LOCAL_COOP);
   const hasLocalVs = Boolean(m & MP_BITS.LOCAL_VS);
   const hasLan = Boolean(m & MP_BITS.LAN_WIRELESS);
+  const hasSplit = Boolean(m & MP_BITS.SPLITSCREEN);
   const hasOnline = Boolean(m & (MP_BITS.ONLINE | MP_BITS.ONLINE_COOP | MP_BITS.ONLINE_VS));
   const hasOnlineCoop = Boolean(m & MP_BITS.ONLINE_COOP);
   const hasOnlineVs = Boolean(m & MP_BITS.ONLINE_VS);
   const hasMandatory = Boolean(m & MP_BITS.COOP_MANDATORY);
   const hasRemote = Boolean(m & MP_BITS.REMOTE_SHARE);
-  const hasLocal = hasCouch || hasLocalCoop || hasLocalVs || hasLan;
+  const hasCrossplay = Boolean(m & MP_BITS.CROSSPLAY);
+  const hasLocal = hasCouch || hasLocalCoop || hasLocalVs || hasLan || hasSplit;
+  const hasGenericOnline = hasOnline && !hasOnlineCoop && !hasOnlineVs;
 
-  const chips = [];
+  const hits = [];
   if (hasSingle) {
-    chips.push({ label: "单人", href: path("works", { mp: "single" }) });
-  } else if (hasOnline && !hasLocal) {
-    chips.push({ label: hasMandatory ? "必须联机合作" : "仅限联机", href: "" });
-  } else if (hasMandatory) {
-    chips.push({
-      label: "必须合作",
-      href: path("works", { mp: hasLocalCoop ? "local_coop" : (hasOnlineCoop ? "online_coop" : "couch") }),
+    hits.push({
+      idx: 0,
+      href: path("works", { mp: m === MP_BITS.SINGLE ? "single_only" : "single" }),
     });
   }
-  if (hasCouch) {
-    const lbl = cMax >= 3 ? `同屏 2–${cMax} 人` : (cMax === 2 ? "同屏 2 人" : "同屏多人");
-    chips.push({ label: lbl, href: path("works", { mp: cMax >= 4 ? "couch_4p" : "couch" }) });
+  if (hasLocal) {
+    let localHref = "";
+    if (hasCouch) localHref = path("works", { mp: cMax >= 4 ? "couch_4p" : "couch" });
+    else if (hasLocalCoop) localHref = path("works", { mp: "local_coop" });
+    else if (hasLocalVs) localHref = path("works", { mp: "local_vs" });
+    else if (hasLan) localHref = path("works", { mp: "lan_wireless" });
+    hits.push({ idx: 1, href: localHref });
   }
-  if (hasLocalCoop) {
-    chips.push({ label: "本地合作", href: path("works", { mp: "local_coop" }) });
-  }
-  if (hasLocalVs) {
-    chips.push({ label: "本地对抗", href: path("works", { mp: "local_vs" }) });
-  }
-  if (hasLan) {
-    chips.push({ label: "多机无线", href: path("works", { mp: "lan_wireless" }) });
-  }
-  if (hasOnlineCoop && !(hasMandatory && !hasSingle && !hasLocal)) {
-    chips.push({ label: "在线合作", href: path("works", { mp: "online_coop" }) });
+  if (hasOnlineCoop || (hasGenericOnline && hasMandatory)) {
+    hits.push({ idx: 2, href: path("works", { mp: "online_coop" }) });
   }
   if (hasOnlineVs) {
-    chips.push({ label: "在线对战", href: path("works", { mp: "online_vs" }) });
+    hits.push({ idx: 3, href: path("works", { mp: "online_vs" }) });
   }
-  if (hasOnline && !hasOnlineCoop && !hasOnlineVs && (hasSingle || hasLocal)) {
-    chips.push({ label: "在线多人", href: "" });
+
+  let note = "";
+  let noteHref = "";
+  if (m === MP_BITS.SINGLE) {
+    note = "仅单人";
+    noteHref = path("works", { mp: "single_only" });
+  } else {
+    const parts = [];
+    if (hasCouch && cMax >= 3) parts.push(`同屏 2–${cMax} 人`);
+    else if (hasCouch && cMax === 2) parts.push("同屏 2 人");
+    if (hasMandatory) parts.push("必须合作");
+    else if (hasOnline && !hasSingle && !hasLocal) parts.push("仅限联机");
+    if (!parts.length && hasLocalCoop && hasLocalVs) parts.push("本地合作/对抗");
+    else if (!parts.length && hasLan && !hasCouch && !hasLocalCoop && !hasLocalVs) parts.push("多机无线");
+    if (hasGenericOnline && !hasMandatory && (hasSingle || hasLocal) && parts.length < 2) {
+      parts.push("含在线联机");
+    }
+    if (hasRemote && parts.length < 2) parts.push("远程同乐");
+    if (!parts.length && hasCrossplay) parts.push("跨平台联机");
+    note = parts.slice(0, 2).join(" · ");
+    if (hasRemote && parts.length === 1 && parts[0] === "远程同乐") {
+      noteHref = path("works", { mp: "remote_share" });
+    }
   }
-  if (hasRemote && chips.length < 5) {
-    chips.push({ label: "远程同乐", href: path("works", { mp: "remote_share" }) });
+
+  if (!hits.length) {
+    if (!note) note = hasOnline ? "仅限在线联机" : "多人游玩";
+    return {
+      name: "游玩方式",
+      cls: "spec-row-modes",
+      stops: MODE_STOPS,
+      hits: [],
+      open: true,
+      note,
+      noteHref,
+    };
   }
-  if (!chips.length) {
-    if (m & MP_BITS.SPLITSCREEN) chips.push({ label: "分屏多人", href: "" });
-    else if (m & MP_BITS.CROSSPLAY) chips.push({ label: "跨平台联机", href: "" });
-  }
-  return chips;
+
+  return {
+    name: "游玩方式",
+    cls: "spec-row-modes",
+    stops: MODE_STOPS,
+    hits,
+    note,
+    noteHref,
+  };
 }
 
-function renderAxisRow(name, leftLbl, rightLbl, stops, axis) {
-  const valid = axis.pos >= 1 && axis.pos <= 4;
-  const pct = valid ? ((axis.pos - 1) / 3) * 100 : -1;
-  const valHtml = axis.href
-    ? `<a class="spec-val-link" href="${esc(axis.href)}">${esc(axis.label)}</a>`
-    : `<span class="spec-val-muted">${esc(axis.label)}</span>`;
-  const dots = stops.map((lbl, idx) => {
-    const active = valid && axis.pos === idx + 1;
-    const left = (idx / 3) * 100;
-    return `<span class="spec-tick${active ? " is-active" : ""}" style="left:${left}%" title="${esc(lbl)}"></span>`;
+function renderStarRow(row, showNotes) {
+  const hitByIdx = new Map(row.hits.map(h => [h.idx, h]));
+  const spans = [];
+  for (let i = 0; i < row.stops.length - 1; i++) {
+    if (hitByIdx.has(i) && hitByIdx.has(i + 1)) {
+      const leftPct = 12.5 + i * 25;
+      spans.push(`<span class="spec-span" style="left:${leftPct}%;width:25%" aria-hidden="true"></span>`);
+    }
+  }
+  const stopsHtml = row.stops.map((st, idx) => {
+    const hit = hitByIdx.get(idx);
+    const inner = `<span class="spec-node" aria-hidden="true">${hit ? '<span class="spec-halo"></span>' : ""}<span class="spec-diamond"></span></span><span class="spec-lbl">${esc(st.label)}</span>`;
+    if (hit && hit.href) {
+      return `<a class="spec-stop is-hit" href="${esc(hit.href)}" title="${esc(st.title || st.label)}">${inner}</a>`;
+    }
+    return `<span class="spec-stop${hit ? " is-hit" : ""}" title="${esc(st.title || st.label)}">${inner}</span>`;
   }).join("");
-  const trackHtml = axis.special
-    ? `<div class="spec-track is-open"><span class="spec-open-pill">${esc(axis.special)}</span></div>`
-    : `<div class="spec-track">
-        <span class="spec-pole spec-pole-l">${esc(leftLbl)}</span>
-        <div class="spec-rail" aria-hidden="true">
-          <div class="spec-rail-line"></div>
-          ${dots}
-          ${valid ? `<span class="spec-dot" style="left:${pct}%"></span>` : ""}
-        </div>
-        <span class="spec-pole spec-pole-r">${esc(rightLbl)}</span>
-      </div>`;
-  return `<div class="spec-row">
-    <div class="spec-head"><span class="spec-name">${esc(name)}</span>${valHtml}</div>
-    ${trackHtml}
-  </div>`;
-}
 
-function renderPlayModeRow(chips) {
-  const tags = chips.map(c => (c.href
-    ? `<a class="spec-mode-tag" href="${esc(c.href)}">${esc(c.label)}</a>`
-    : `<span class="spec-mode-tag is-static">${esc(c.label)}</span>`
-  )).join("");
-  return `<div class="spec-row spec-row-modes">
-    <div class="spec-head"><span class="spec-name">游玩方式</span></div>
-    <div class="spec-mode-list">${tags}</div>
+  let noteHtml = "";
+  if (showNotes) {
+    const cls = `spec-note${row.open ? " is-open" : ""}`;
+    if (row.note && row.noteHref) {
+      noteHtml = `<a class="${cls}" href="${esc(row.noteHref)}">${esc(row.note)}</a>`;
+    } else {
+      noteHtml = `<span class="${cls}">${esc(row.note || "")}</span>`;
+    }
+  }
+
+  return `<div class="spec-row${row.cls ? ` ${row.cls}` : ""}">
+    <span class="spec-name">${esc(row.name)}</span>
+    <div class="spec-track">
+      <span class="spec-rail${row.open ? " is-dashed" : ""}" aria-hidden="true"></span>
+      ${spans.join("")}
+      ${stopsHtml}
+    </div>
+    ${noteHtml}
   </div>`;
 }
 
@@ -150,34 +230,38 @@ export function workSpectrumProfile(w) {
   const rows = [];
   const sc = w.scaleTier || 0;
   if (sc >= 1 && sc <= 4) {
-    rows.push(renderAxisRow("制作体制", "个人", "大型厂商", SCALE_STOPS, {
-      pos: sc,
-      label: SCALE_LABEL_BY_TIER[sc],
-      href: path("works", { scale: SCALE_KEY_BY_TIER[sc] }),
-    }));
+    const href = path("works", { scale: SCALE_KEY_BY_TIER[sc] });
+    rows.push({
+      name: "制作体制",
+      stops: SCALE_STOPS,
+      hits: [{ idx: sc - 1, href }],
+      note: SCALE_NOTES[sc] || "",
+      noteHref: SCALE_NOTES[sc] ? href : "",
+    });
   }
-  const durAxis = resolveDurationAxis(w);
-  if (durAxis) {
-    rows.push(renderAxisRow("游玩时长", "短篇", "长篇", DUR_STOPS, durAxis));
-  }
+  const durRow = resolveDurationRow(w);
+  if (durRow) rows.push(durRow);
+
   const rc = w.reachTier || 0;
   if (rc >= 1 && rc <= 4) {
-    rows.push(renderAxisRow("知名度", "小众", "广为人知", REACH_STOPS, {
-      pos: rc,
-      label: REACH_LABEL_BY_TIER[rc],
-      href: path("works", { reach: REACH_KEY_BY_TIER[rc] }),
-    }));
+    const href = path("works", { reach: REACH_KEY_BY_TIER[rc] });
+    rows.push({
+      name: "知名度",
+      stops: REACH_STOPS,
+      hits: [{ idx: rc - 1, href }],
+      note: "",
+    });
   }
-  const modeChips = resolvePlayModeChips(w);
-  if (modeChips.length) {
-    rows.push(renderPlayModeRow(modeChips));
-  }
+  const modeRow = resolvePlayModeRow(w);
+  if (modeRow) rows.push(modeRow);
 
   if (rows.length < 2) return "";
 
+  const showNotes = rows.some(r => Boolean(r.note));
+  const body = rows.map(r => renderStarRow(r, showNotes)).join("");
   return `<section class="block spectrum-block" aria-label="作品概况标尺">
     <h2>作品概况</h2>
-    <div class="spectrum-panel is-count-${rows.length}">${rows.join("")}</div>
+    <div class="spectrum-panel is-count-${rows.length}${showNotes ? "" : " is-no-notes"}">${body}</div>
   </section>`;
 }
 
