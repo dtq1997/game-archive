@@ -690,7 +690,7 @@ const ASSET_VER = (() => {
     const m = /[?&]v=([^&#]+)/.exec(src);
     if (m) return m[1];
   } catch { /* non-browser */ }
-  return "20261231-r61";
+  return "20261231-r62";
 })();
 let DATA_GEN = (() => {
   try {

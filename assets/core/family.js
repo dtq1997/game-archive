@@ -180,13 +180,15 @@ function cleanLabelFragment(raw) {
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/^\s*(?:\d{1,2}\s*[.、)\]]|[-*•·])\s*/, "")
     .trim();
-  // Strip outer quotes, brackets, and separator punctuation repeatedly
+  // Strip outer quotes, brackets, arrows, and separator punctuation repeatedly
   let prev = "";
   while (s && s !== prev) {
     prev = s;
     s = s
-      .replace(/^[\s:：\-—–|,，;；"'`<>（）()[\]【】]+/, "")
-      .replace(/[\s:：\-—–|,，;；"'`<>（）()[\]【】]+$/, "")
+      .replace(/^(?:->|=>|→|➜)+/, "")
+      .replace(/(?:->|=>|→|➜)+$/, "")
+      .replace(/^[\s:：\-—–|｜,，;；、"'`<>（）()[\]【】=]+/, "")
+      .replace(/[\s:：\-—–|｜,，;；、"'`<>（）()[\]【】=]+$/, "")
       .trim();
   }
   if (!s || BOILERPLATE_LABEL_RE.test(s)) return "";
@@ -340,7 +342,7 @@ function parseSingleEntry(rawLine, lineNo) {
   if (!body) return { skip: true };
 
   // 4. Steam 32-bit friend code (5-10 standalone digits in [10000, 4294967294])
-  const fcMatch = /(?:^|[\s:：\-—–|,，;；"'`<>（）()[\]【】])(\d{5,10})(?=$|[\s:：\-—–|,，;；"'`<>（）()[\]【】])/.exec(body);
+  const fcMatch = /(?:^|[\s:：\-—–|｜,，;；、"'`<>（）()[\]【】=→➜])(\d{5,10})(?=$|[\s:：\-—–|｜,，;；、"'`<>（）()[\]【】=→➜])/.exec(body);
   if (fcMatch) {
     const digits = fcMatch[1];
     const acc = BigInt(digits);
@@ -362,7 +364,7 @@ function parseSingleEntry(rawLine, lineNo) {
     }
   }
 
-  // 5. Bare vanity handle (optionally paired with a nickname on the same line)
+  // 5. Bare vanity handle (optionally paired with a custom nickname on the same line)
   const singleVanity = VANITY_TOKEN_RE.exec(body.replace(/^["'`<>]+|["'`<>]+$/g, ""));
   if (singleVanity && !/^\d+$/.test(singleVanity[1])) {
     return {
@@ -378,8 +380,8 @@ function parseSingleEntry(rawLine, lineNo) {
     };
   }
 
-  // Explicit delimiter split (e.g. "小明：gabelogannewell", "Alice - alice_id", "gabelogannewell（小明）")
-  const explicitParts = body.split(/\s*(?:[:：=|,，]|—|–|\s-\s)\s*/).map(s => s.trim()).filter(Boolean);
+  // Explicit delimiter split (e.g. "小明：iamcxds", "杨成浪:iamcxds", "Alice - alice_id", "小王\tiamcxds", "小王->iamcxds")
+  const explicitParts = body.split(/\s*(?:[:：=|｜,，\t]|->|=>|→|➜|—|–|\s-\s)\s*/).map(s => s.trim()).filter(Boolean);
   if (explicitParts.length === 2) {
     const [left, right] = explicitParts;
     const rightMatch = VANITY_TOKEN_RE.exec(right);
@@ -410,6 +412,22 @@ function parseSingleEntry(rawLine, lineNo) {
         },
       };
     }
+  }
+
+  // Non-ASCII custom name joined directly to an ASCII vanity by hyphen (e.g. "小王-iamcxds")
+  const cjkHyphenMatch = /^([^\x00-\x7F].*?)\s*[-—–]\s*@?([A-Za-z][A-Za-z0-9_-]{1,63})$/.exec(body);
+  if (cjkHyphenMatch) {
+    return {
+      entry: {
+        lineNo,
+        raw: cleaned,
+        kind: "vanity",
+        query: cjkHyphenMatch[2],
+        steamId: "",
+        customLabel: cleanLabelFragment(cjkHyphenMatch[1]),
+        fallbackLabel: cjkHyphenMatch[2],
+      },
+    };
   }
 
   // Whitespace-separated label + ASCII vanity handle (e.g. "小明 gabelogannewell" or "gabelogannewell (小明)")
@@ -484,15 +502,28 @@ export function parseFamilyMemberLines(rawText) {
     const rawLine = lines[i].replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
     if (!rawLine || rawLine.startsWith("#") || rawLine.startsWith("//")) continue;
 
-    // Handle accidental paste of multiple Steam URLs or multiple 17-digit IDs on one line
+    // Handle accidental paste of multiple Steam URLs or multiple 17-digit IDs on one line,
+    // preserving any preceding custom name before each URL/ID (e.g. "小明：url1 小红：url2")
     const urlMatches = [...rawLine.matchAll(STEAM_URL_GLOBAL_RE)];
     if (urlMatches.length >= 2) {
-      for (const m of urlMatches) pushParsed(parseSingleEntry(m[0], lineNo));
+      let prevEnd = 0;
+      for (const m of urlMatches) {
+        const afterStart = rawLine.slice(m.index);
+        const fullUrl = /^[^\s,，;；<>()（）[\]【】"'`]+/.exec(afterStart)?.[0] || m[0];
+        const seg = rawLine.slice(prevEnd, m.index + fullUrl.length).trim();
+        prevEnd = m.index + fullUrl.length;
+        pushParsed(parseSingleEntry(seg, lineNo));
+      }
       continue;
     }
     const sidMatches = [...rawLine.matchAll(STEAM_ID64_GLOBAL_RE)];
     if (sidMatches.length >= 2 && urlMatches.length === 0) {
-      for (const m of sidMatches) pushParsed(parseSingleEntry(m[1], lineNo));
+      let prevEnd = 0;
+      for (const m of sidMatches) {
+        const seg = rawLine.slice(prevEnd, m.index + m[1].length).trim();
+        prevEnd = m.index + m[1].length;
+        pushParsed(parseSingleEntry(seg, lineNo));
+      }
       continue;
     }
     pushParsed(parseSingleEntry(rawLine, lineNo));
@@ -667,13 +698,17 @@ function getEffectiveMembers() {
   if (st.mode === "viewing_public_profile") return [];
   const mySteamId = getCurrentUserSteamId();
   const includeMe = shouldIncludeCurrentSessionAsMe();
+  const selfEntry = includeMe && mySteamId
+    ? state.members.find(m => m.steamId && m.steamId === mySteamId)
+    : null;
   const out = [];
   if (includeMe && state.members.length > 0) {
     out.push({
       id: "me",
-      label: currentSessionDisplayName(),
+      label: selfEntry?.customLabel || currentSessionDisplayName(),
       isMe: true,
       steamId: mySteamId,
+      query: selfEntry?.query || mySteamId,
       status: "ok",
       error: "",
       errorCode: "",
@@ -749,7 +784,17 @@ export function loadFamilyGroup() {
   return getFamilyState();
 }
 
-export async function saveLocalFamilyLines(rawText) {
+function findCachedOkMember(entry) {
+  const qLow = entry.query.toLowerCase();
+  for (const prev of state.members) {
+    if (prev.status !== "ok") continue;
+    if (entry.steamId && prev.steamId && prev.steamId === entry.steamId) return prev;
+    if (prev.query && prev.query.toLowerCase() === qLow) return prev;
+  }
+  return null;
+}
+
+export async function saveLocalFamilyLines(rawText, { forceRefresh = false } = {}) {
   hydrateFromStorage();
   const text = String(rawText || "");
   const parsed = parseFamilyMemberLines(text);
@@ -759,24 +804,60 @@ export async function saveLocalFamilyLines(rawText) {
   if (!parsed.entries.length) {
     state.error = parsed.errors.length
       ? `第 ${parsed.errors[0].lineNo} 行无法识别：${parsed.errors[0].reason}`
-      : "请至少输入一位家庭成员的 Steam 主页地址、17 位 SteamID、好友代码或自定义 ID（一行一个）。";
+      : "请至少输入一位家庭成员（例如「小明：https://steamcommunity.com/id/ming」，一行一个）。";
     state.notice = "";
     emit();
     return getFamilyState();
   }
 
+  // Reuse already-loaded ok libraries when the user only edited member names or added someone new
+  const reusedByIdx = new Map();
+  const toFetchEntries = [];
+  const toFetchIndices = [];
+  for (let i = 0; i < parsed.entries.length; i += 1) {
+    const entry = parsed.entries[i];
+    const cached = !forceRefresh ? findCachedOkMember(entry) : null;
+    if (cached) {
+      const steamId = cached.steamId || entry.steamId || "";
+      const label = entry.customLabel || (cached.customLabel ? entry.fallbackLabel : cached.label) || entry.fallbackLabel || defaultSteamLabel(steamId || entry.query);
+      reusedByIdx.set(i, {
+        ...cached,
+        id: `lm-${i + 1}`,
+        input: entry.raw,
+        query: entry.query,
+        kind: entry.kind,
+        steamId,
+        label,
+        customLabel: entry.customLabel || "",
+        fallbackLabel: entry.fallbackLabel || "",
+      });
+    } else {
+      toFetchEntries.push(entry);
+      toFetchIndices.push(i);
+    }
+  }
+
   const mySeq = ++opSeq;
-  state.busy = true;
-  state.progressDone = 0;
-  state.progressTotal = parsed.entries.length;
-  state.error = "";
-  state.notice = "";
-  emit();
+  if (toFetchEntries.length > 0) {
+    state.busy = true;
+    state.progressDone = 0;
+    state.progressTotal = toFetchEntries.length;
+    state.error = "";
+    state.notice = "";
+    emit();
+  }
 
   try {
-    const fetched = await fetchEntriesWithConcurrency(parsed.entries, mySeq);
+    const fetchedList = toFetchEntries.length > 0
+      ? await fetchEntriesWithConcurrency(toFetchEntries, mySeq)
+      : [];
     if (mySeq !== opSeq) return getFamilyState();
-    const deduped = deduplicateResolvedMembers(fetched);
+
+    const merged = new Array(parsed.entries.length);
+    for (const [idx, m] of reusedByIdx.entries()) merged[idx] = m;
+    for (let k = 0; k < toFetchIndices.length; k += 1) merged[toFetchIndices[k]] = fetchedList[k];
+
+    const deduped = deduplicateResolvedMembers(merged.filter(Boolean));
     state.members = deduped;
     state.updatedAt = new Date().toISOString();
     rebuildAppSets();
@@ -785,7 +866,11 @@ export async function saveLocalFamilyLines(rawText) {
     const okCount = deduped.filter(m => m.status === "ok").length;
     const failCount = deduped.length - okCount;
     const parts = [];
-    if (okCount > 0) parts.push(`已读取 ${okCount} 位成员的公开 Steam 游戏库`);
+    if (toFetchEntries.length === 0 && okCount > 0) {
+      parts.push(`已更新 ${okCount} 位成员信息`);
+    } else if (okCount > 0) {
+      parts.push(`已读取 ${okCount} 位成员的公开 Steam 游戏库`);
+    }
     if (failCount > 0) parts.push(`${failCount} 位成员暂未读取成功`);
     if (parsed.errors.length > 0) parts.push(`${parsed.errors.length} 行格式未识别`);
     if (parsed.truncatedCount > 0) parts.push(`超出上限的 ${parsed.truncatedCount} 行已忽略（最多 ${MAX_LOCAL_MEMBERS} 位）`);
@@ -814,7 +899,7 @@ export async function refreshLocalFamily() {
   hydrateFromStorage();
   if (!state.rawText.trim() && !state.members.length) return getFamilyState();
   const text = state.rawText.trim() || state.members.map(m => m.input || m.query).join("\n");
-  return saveLocalFamilyLines(text);
+  return saveLocalFamilyLines(text, { forceRefresh: true });
 }
 
 export function clearLocalFamily() {

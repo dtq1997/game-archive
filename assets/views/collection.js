@@ -15,6 +15,7 @@ import {
   clearLocalFamily,
   getFamilyState,
   loadFamilyGroup,
+  parseFamilyMemberLines,
   refreshLocalFamily,
   saveLocalFamilyLines,
 } from "../core/family.js";
@@ -184,6 +185,13 @@ function bindFamilyPanelEvents() {
     }
   });
 
+  document.addEventListener("input", e => {
+    if (e.target.matches?.("#fam-members-textarea")) {
+      const host = document.getElementById("fam-live-preview");
+      if (host) host.innerHTML = renderLiveParsePreview(e.target.value);
+    }
+  });
+
   document.addEventListener("submit", async e => {
     const form = e.target.closest("[data-fam-form='local-save']");
     if (!form || form.dataset.pending === "1") return;
@@ -221,22 +229,49 @@ function renderFamilyParseWarnings(famState) {
   return `<div class="fam-warn-box" role="status"><strong>部分条目未读取成功</strong><ul>${issues.join("")}</ul></div>`;
 }
 
+function formatParsedTargetHint(e) {
+  if (e.kind === "vanity") return e.query;
+  if (e.kind === "friend_code") return `好友代码 → …${e.steamId.slice(-4)}`;
+  return e.steamId ? `…${e.steamId.slice(-4)}` : e.query;
+}
+
+function renderLiveParsePreview(rawText) {
+  const txt = String(rawText || "");
+  if (!txt.trim()) return "";
+  const parsed = parseFamilyMemberLines(txt);
+  if (!parsed.entries.length && !parsed.errors.length) return "";
+  const chips = parsed.entries.map(e => {
+    const name = e.customLabel || e.fallbackLabel;
+    const hint = formatParsedTargetHint(e);
+    const showHint = hint && hint !== name;
+    return `<span class="fam-preview-chip${e.customLabel ? " is-named" : ""}"><b>${esc(name)}</b>${showHint ? `<small>${esc(hint)}</small>` : ""}</span>`;
+  });
+  for (const err of parsed.errors.slice(0, 3)) {
+    chips.push(`<span class="fam-preview-chip is-err" title="${esc(err.reason)}">第 ${err.lineNo} 行未识别</span>`);
+  }
+  const summary = parsed.entries.length
+    ? `将识别 ${parsed.entries.length} 位成员${parsed.errors.length ? `（另有 ${parsed.errors.length} 行待修正）` : ""}`
+    : `${parsed.errors.length} 行暂未识别`;
+  return `<div class="fam-preview-head">${esc(summary)}</div><div class="fam-preview-list">${chips.join("")}</div>`;
+}
+
 function renderFamilyEntryForm(famState, { inline = false } = {}) {
   const busyText = famState.progressTotal > 0
     ? `正在读取 (${famState.progressDone} / ${famState.progressTotal})…`
     : "正在读取…";
   const valueText = famState.rawText || (famState.savedMembers || []).map(m => m.input || m.query).join("\n");
   const placeholder = [
-    "https://steamcommunity.com/id/ming",
-    "https://steamcommunity.com/profiles/76561198…",
-    "小明 76561198…",
+    "小明：https://steamcommunity.com/id/ming",
+    "阿强:https://steamcommunity.com/profiles/76561198…",
     "老李 88123456",
+    "https://steamcommunity.com/id/alice",
   ].join("\n");
 
   const formHtml = `<form class="fam-entry-form" data-fam-form="local-save">
-    <label class="fam-field-label" for="fam-members-textarea">家庭组成员（一行一个）</label>
+    <label class="fam-field-label" for="fam-members-textarea">家庭组成员（一行一个，可自定义名称）</label>
     <textarea id="fam-members-textarea" class="fam-textarea" name="members_text" rows="${inline ? 5 : 6}" spellcheck="false" autocomplete="off" placeholder="${esc(placeholder)}">${esc(valueText)}</textarea>
-    <p class="fam-input-hint">支持直接粘贴每个人的 Steam 主页地址、17 位 SteamID、好友代码或自定义 ID，也可在行首或行尾加备注名（如「小明 https://steamcommunity.com/id/ming」）。成员的 Steam「游戏详情」隐私需设为公开。</p>
+    <div id="fam-live-preview" class="fam-live-preview" aria-live="polite">${renderLiveParsePreview(valueText)}</div>
+    <p class="fam-input-hint">支持「成员名：主页地址」「成员名:地址」「成员名 地址」等写法（也可只贴主页地址、17 位 SteamID、好友代码或自定义 ID），自定义名称会显示在成员筛选、作品卡片和详情页中。成员的 Steam「游戏详情」隐私需设为公开。</p>
     <div class="fam-form-actions">
       <button type="submit" class="acct-btn-primary" ${famState.busy ? "disabled" : ""}>${famState.busy ? esc(busyText) : "读取并保存家庭组"}</button>
       ${inline ? `<button type="button" class="acct-btn-outline" data-fam-cancel-edit ${famState.busy ? "disabled" : ""}>取消</button>` : ""}
@@ -324,7 +359,8 @@ async function familyView(ctx) {
       const active = famMember === m.id;
       const href = change(ctx, { mode: "family", fam_member: active ? null : m.id, page: null });
       const cnt = memberWorkCounts.get(m.id) ?? m.gameCount ?? 0;
-      return `<a class="fam-member-pill${active ? " is-active" : ""}" href="${esc(href)}"${active ? ' aria-current="true"' : ""}>
+      const subTip = m.steamId ? `${m.label} · SteamID ${m.steamId}` : m.label;
+      return `<a class="fam-member-pill${active ? " is-active" : ""}" href="${esc(href)}" title="${esc(subTip)}"${active ? ' aria-current="true"' : ""}>
         <span class="fam-av fam-av-mono" aria-hidden="true">${esc(String(m.label || "友").slice(0, 1))}</span>
         <span>${esc(m.label)}</span>${m.isMe ? `<em class="fam-me-tag">我</em>` : ""}<b>${fmtNum(cnt)}</b>
       </a>`;
