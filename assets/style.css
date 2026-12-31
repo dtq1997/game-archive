@@ -543,7 +543,7 @@ td small {display:block;margin-top:4px;font-size:12px}
 .card-head-meta {display:inline-flex;align-items:center;gap:5px;flex:none}
 .card-yr {font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
 .badge-win,.badge-nom,.badge-low,.spec-zh,.spec-share {display:inline-flex;align-items:center;font-size:11.5px;line-height:1.3;padding:1px 6px;border-radius:10px;white-space:nowrap}
-.badge-win {background:#fdf5df;color:#8a5a00;border:1px solid #ead49b;font-weight:600}
+.badge-win {background:transparent;color:var(--soft);border:1px solid var(--line);font-weight:400;gap:3px}
 .badge-nom {background:var(--wash);color:var(--soft);border:1px solid var(--line)}
 .badge-low {background:#e6f4ee;color:var(--green);border:1px solid #a6d1c3;font-weight:600}
 .card-meta {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-start;gap:3px 8px;font-size:12.5px}
@@ -855,8 +855,8 @@ footer.colophon {
   box-shadow: 0 12px 28px rgb(18 28 24 / 13%), 0 2px 6px rgb(18 28 24 / 7%);
 }
 .reputation .rep-honor {
-  color: var(--gold);
-  font-weight: 600;
+  color: inherit;
+  font-weight: 400;
 }
 .reading > .block + .block {
   padding-top: 28px;
@@ -1030,12 +1030,13 @@ footer.colophon {
   box-shadow: 0 10px 22px rgb(18 28 24 / 13%), 0 2px 6px rgb(18 28 24 / 7%);
 }
 .badge-win {
-  background: var(--gold-wash);
-  color: var(--gold);
-  border-color: var(--gold-line);
+  background: transparent;
+  color: var(--soft);
+  border-color: var(--line);
+  font-weight: 400;
   gap: 3px;
 }
-.badge-win .ico-trophy {width:11px;height:11px;flex:none}
+.badge-win .ico-trophy {width:11px;height:11px;flex:none;opacity:.8}
 
 /* 9. Local Saved Views & Topbar Customization Controls */
 .topbar-cust-btn {
@@ -1742,43 +1743,6 @@ a.spec-note.is-open:hover {
   color:var(--gold);
 }
 
-.honor-hex-wrap {
-  display:flex;
-  align-items:center;
-  gap:20px;
-  padding:16px 20px;
-  margin-bottom:18px;
-  background:var(--surface, #fffefa);
-  border:1px solid var(--gold-line);
-  border-radius:8px;
-  box-shadow:var(--shadow-paper);
-}
-.honor-hex-svg {flex:0 0 auto;max-width:100%;height:auto}
-.hex-ring {fill:none;stroke:#eae3d3;stroke-width:.85;stroke-dasharray:2 2.5}
-.hex-ring.is-outer {fill:rgb(244 241 234 / 38%);stroke:#dcd4c2;stroke-width:1;stroke-dasharray:none}
-.hex-spoke {stroke:#ece6d8;stroke-width:.9}
-.hex-center {fill:#d8d0be}
-.hex-poly-nom {fill:rgba(140,98,27,.11);stroke:#b89249;stroke-width:1.35;stroke-dasharray:3.5 2.5;stroke-linejoin:round}
-.hex-poly-win {fill:rgba(140,98,27,.26);stroke:var(--gold);stroke-width:1.85;stroke-linejoin:round}
-.hex-node-nom {fill:var(--surface, #fffefa);stroke:#9a7228;stroke-width:1.4}
-.hex-halo-win {fill:rgb(140 98 27 / 10%);stroke:rgb(140 98 27 / 44%);stroke-width:1}
-.hex-node-win {fill:var(--gold);stroke:var(--surface, #fffefa);stroke-width:.9}
-.hex-lbl {font-size:11.5px;fill:#756e62;font-family:var(--sans)}
-.hex-lbl.is-hit {fill:var(--ink);font-weight:600}
-.honor-hex-meta {flex:1 1 200px;min-width:0;display:flex;flex-direction:column;gap:8px}
-.honor-hex-title {font-family:var(--serif);font-size:15px;font-weight:700;letter-spacing:.04em;color:var(--ink)}
-.honor-hex-title small {font-family:var(--sans);font-weight:400;letter-spacing:0;color:var(--soft);margin-left:6px;font-size:12px}
-.honor-hex-legend {display:flex;flex-wrap:wrap;gap:14px;font-size:11.5px;color:var(--soft)}
-.honor-hex-legend span {display:inline-flex;align-items:center;gap:6px}
-.hex-sw-win, .hex-sw-nom {display:inline-block;width:7px;height:7px;transform:rotate(45deg);margin-inline:2px}
-.hex-sw-win {background:var(--gold);border:1.2px solid var(--gold);box-shadow:0 0 0 2px rgb(140 98 27 / 16%)}
-.hex-sw-nom {background:var(--surface, #fffefa);border:1.4px solid #b58c3f}
-.honor-hex-stats {display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:5px 14px;font-size:12px}
-.hex-stat-item {display:flex;justify-content:space-between;gap:6px;padding:4px 0;border-bottom:1px solid #eee8dc}
-.hex-stat-item span {color:var(--soft)}
-.hex-stat-item strong {color:var(--ink);font-weight:500;white-space:nowrap}
-.hex-win-cnt {color:var(--gold);font-weight:600}
-
 .nominee-ent-link {font-size:12px;color:var(--green);margin-left:5px;white-space:nowrap}
 .nominee-ent-link:hover {text-decoration:underline;text-underline-offset:2px}
 .entity-honors .record {padding:8px 0}
@@ -1866,9 +1830,6 @@ a.spec-note.is-open:hover {
     gap:8px 10px;
     padding:11px 0;
   }
-  .honor-hex-wrap {flex-direction:column;align-items:stretch;gap:10px;padding:12px}
-  .honor-hex-svg {align-self:center;width:252px;height:202px}
-  .honor-hex-stats {grid-template-columns:1fr}
 }
 @media(max-width:550px){
   .skel-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}

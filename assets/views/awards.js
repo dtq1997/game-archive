@@ -5,7 +5,6 @@ import { path, to, change } from "../core/router.js";
 import { parseFacetsFromParams, priceFilter, workResults } from "../core/filter.js";
 import { page, tabs, tokens, section, select, searchInput, heading } from "../components/ui.js";
 import { renderRichInline } from "../components/profile.js";
-import { honorHexagon } from "../components/spectrum.js";
 import { countOwnedForIds } from "../core/overlay.js";
 import { getActiveOwnedWorkIds, isGuest } from "../core/session.js";
 import { getShareableFamilyInfoForWork, renderFamilyPill } from "../core/family.js";
@@ -211,10 +210,8 @@ export async function honors(detail, releaseId = "") {
   }
   if (!errs && !awardItems.length && !poolItems.length && !resItems.length) return "";
   const awardSub = winCnt ? `${awardItems.length} 条 · 获奖 ${winCnt}` : `${awardItems.length} 条`;
-  const hexHtml = honorHexagon(awardRaw);
   const parts = [
     errs,
-    hexHtml,
     honorSubgroup("奖项记录", awardSub, awardItems, 10),
     honorSubgroup("展映、榜单", `${poolItems.length} 条`, poolItems, 10),
     honorSubgroup("专著书单、深度演讲", `${resItems.length} 条`, resItems, 10),
