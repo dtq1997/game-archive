@@ -341,14 +341,14 @@ function ceremony(d, ed, rows, ctx) {
   const owned = countOwnedForIds(works.map(w => w.id), getActiveOwnedWorkIds());
   const steam = works.filter(w => w.stAll.length).length;
   const other = works.filter(w => !w.stAll.length && (w.acqMask & otherChannels)).length;
-  const count = line(ctx.partial ? "" : fmtNum(rows.length) + " 条记录", works.length && `共 ${works.length} 部作品`,
+  const count = line(ctx.partial ? "" : fmtNum(rows.length) + " 条记录", works.length && `已建作品页 ${works.length} 部`,
     !guest && works.length && `已拥有 ${owned} 部`, works.length && `Steam 收录 ${steam} 部`, other && `其他平台或渠道 ${other} 部`);
   const detail = line(name !== series.name && name, date);
   const notice = note?.replace(/按 PROJECT\.md 第 \d+ 节/g, "");
   const sources = groupBy(rows, r => r[12] !== url && r[12]);
   const shared = [...sources].filter(([, items]) => items.length >= 4);
   const reference = shared.length === 1 ? shared[0][0] : "";
-  const eyebrow = line("历届奖项", year && `${year} 年度`, completeness[status] || status);
+  const eyebrow = line("历届奖项", year && `${year} 年度`, ed[10] === 0 && status === "partial" ? "" : completeness[status] || status);
   const banner = `<header class="ceremony">
     <p class="eyebrow">${esc(eyebrow)}</p>
     <div class="section-heading"><h2>${esc(title)}</h2>${external(url, url?.includes("wikipedia.org") ? "参考来源" : "来源页面")}${external(reference, "补充来源")}</div>
