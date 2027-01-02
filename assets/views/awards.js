@@ -353,11 +353,12 @@ function ceremony(d, ed, rows, ctx) {
     igf: year >= 2002 && year <= 2026 && "当届报名名单",
     js13k: year >= 2012 && year <= 2026 && "当届参赛名单",
     wodicon: year >= 2009 && year <= 2026 && "当届参赛名单",
+    famitsu: year >= 2005 && year <= 2009 && "当届公开票选表",
     bic: year >= 2023 && year <= 2026 && "当届 Steam 专场名单",
     amaze: year >= 2022 && year <= 2026 && "当届提交名单",
     "ludum-dare": ["3", "8", "8_5", "10_5", "36"].includes(ed[0].split(":")[1]) && "当届参赛档案",
   }[sid];
-  const entries = entryLabel ? `<a href="${esc(path("pools", { pool: sid === "bic" ? "bic-steam" : sid + "-entrants", year }))}">${entryLabel}</a>` : "";
+  const entries = entryLabel ? `<a href="${esc(path("pools", { pool: sid === "famitsu" ? "famitsu-ballot" : sid === "bic" ? "bic-steam" : sid + "-entrants", year }))}">${entryLabel}</a>` : "";
   const banner = `<header class="ceremony">
     <p class="eyebrow">${esc(eyebrow)}</p>
     <div class="section-heading"><h2>${esc(title)}</h2>${external(url, url?.includes("wikipedia.org") ? "参考来源" : "来源页面")}${external(reference, "补充来源")}${entries}</div>
