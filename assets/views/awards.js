@@ -349,9 +349,17 @@ function ceremony(d, ed, rows, ctx) {
   const shared = [...sources].filter(([, items]) => items.length >= 4);
   const reference = shared.length === 1 ? shared[0][0] : "";
   const eyebrow = line("历届奖项", year && `${year} 年度`, ed[10] === 0 && status === "partial" ? "" : completeness[status] || status);
+  const entryLabel = {
+    igf: year >= 2002 && year <= 2026 && "当届报名名单",
+    js13k: year >= 2012 && year <= 2026 && "当届参赛名单",
+    wodicon: year >= 2009 && year <= 2026 && "当届参赛名单",
+    amaze: year >= 2022 && year <= 2026 && "当届提交名单",
+    "ludum-dare": ["3", "8", "8_5", "10_5", "36"].includes(ed[0].split(":")[1]) && "当届参赛档案",
+  }[sid];
+  const entries = entryLabel ? `<a href="${esc(path("pools", { pool: sid + "-entrants", year }))}">${entryLabel}</a>` : "";
   const banner = `<header class="ceremony">
     <p class="eyebrow">${esc(eyebrow)}</p>
-    <div class="section-heading"><h2>${esc(title)}</h2>${external(url, url?.includes("wikipedia.org") ? "参考来源" : "来源页面")}${external(reference, "补充来源")}</div>
+    <div class="section-heading"><h2>${esc(title)}</h2>${external(url, url?.includes("wikipedia.org") ? "参考来源" : "来源页面")}${external(reference, "补充来源")}${entries}</div>
     ${detail ? `<p class="ceremony-detail">${esc(detail)}</p>` : ""}${notice ? `<p class="muted">${esc(notice)}</p>` : ""}
     <p class="ceremony-stats">${esc(count)}</p></header>`;
   if (!rows.length && ctx.partial) return banner + page(ctx, rows);
